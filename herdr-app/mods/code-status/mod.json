@@ -3,5 +3,12 @@
   "cloned_from": {
     "name": "workspace-status",
     "version": "0.1.20"
-  }
+  },
+  "palette": [
+    {
+      "title": "Python: Select Environment",
+      "command": "code-status.python_environment",
+      "words": "venv virtual interpreter"
+    }
+  ]
 }

@@ -1,0 +1,4 @@
+Visual Studio Code Codicons by Microsoft Corporation and contributors.
+Source: https://github.com/microsoft/vscode-codicons/tree/48337cb/src/icons
+Unmodified SVG artwork, licensed under Creative Commons Attribution 4.0 International.
+https://creativecommons.org/licenses/by/4.0/

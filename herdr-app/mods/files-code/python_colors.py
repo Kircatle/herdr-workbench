@@ -127,7 +127,10 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).parent))
     from definition import python_script
     try:
-        script = python_script(path, root, text)
+        options = {"pythonProject": str(root)} if "--project" in sys.argv[4:] else {}
+        if "--interpreter" in sys.argv[4:]:
+            options["pythonInterpreter"] = sys.argv[sys.argv.index("--interpreter", 4) + 1]
+        script = python_script(path, root, text, options)
     except (ValueError, ImportError):
         print("null")
         sys.exit(0)

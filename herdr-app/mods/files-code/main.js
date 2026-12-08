@@ -4,9 +4,10 @@ import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, Editor } from "gpui-base";
 import { spaces, panes, focused, exec, home, pickFolder, readTextFile, watchFolder, theme, settings, window, checking, nextCommand, props, run, shared, setShared } from "herdr";
 
-import { absolute, cursorPosition, definition, sourceTokens } from "./navigation.js";
+import { absolute, canResolve, configuredServer, cursorPosition, definition, LanguageService, pythonProject, sourceTokens } from "./navigation.js";
 
 import { FileEdit, diskText, readDraft } from "./edit.js";
+import { CompletionMenu } from "./completion.js";
 import { SourcePreview } from "./preview.js";
 import { DocumentGit } from "./git-lines.js";
 import { GitTree, byName, pathKey } from "./git-tree.js";
@@ -246,6 +247,7 @@ export default class Files extends View {
         }
         if (command === "save" && this.selected()) this.edit?.save(cx);
         if (command === "definition" && this.selected()) this.jump(cx);
+        if (command === "complete" && this.selected()) this.completion?.trigger(cx);
         if (command === "back" && this.selected()) this.back(cx);
         if (command === "focus") (this.edit?.state ?? this.handle).focus();
       }
@@ -275,7 +277,9 @@ export default class Files extends View {
       }
       this.show(first, cx, null, false, initial);
       cx.timer.every(5000, cx => {
-        if (window()?.active !== false && this.selected()) this.refreshDocument(cx);
+        if (!this.selected() || !this.rich) return;
+        this.refreshLanguageServer(cx);
+        if (window()?.active !== false) this.refreshDocument(cx);
       });
       return;
     }
@@ -656,6 +660,8 @@ export default class Files extends View {
   }
 
   show(path, cx, target = null, discard = false, initial = null) {
+    this.languageReady = false; this.server = null; this.languageError = null;
+    this.completion?.dismiss(); this.completion = null;
     this.edit?.release(!discard); this.edit = null;
     this.rich?.release(); this.rich = null; this.plain = false;
     const request = this.openRequest = {};
@@ -686,10 +692,11 @@ export default class Files extends View {
       this.edit.file = path;
       this.source = this.edit.state.value();
       this.rich = new SourcePreview(this, this.source, target);
+      this.completion = new CompletionMenu(this, cx);
       this.rich.git = new DocumentGit(this.rich, this.edit.path, on);
       this.rich.git.refresh(cx);
       this.publishBufferMark();
-      this.enrich(cx);
+      this.refreshLanguageServer(cx);
       if (target) this.message = "Line " + (target.line + 1) + ", column " + (target.character + 1);
       if (this.selected()) this.edit.state.focus();
       cx.notify();
@@ -698,8 +705,49 @@ export default class Files extends View {
     else cx.spawn(async cx => display(await readDocument(absolute(root, path), on), cx));
   }
 
+  refreshLanguageServer(cx) {
+    const rich = this.rich, path = this.edit.path;
+    if (rich.readingConfig) return;
+    rich.readingConfig = true;
+    cx.spawn(async cx => {
+      let server = null, error = null;
+      try {
+        server = await configuredServer(path);
+        if (/\.py[wi]?$/i.test(path)) {
+          if (rich.pythonRoot === undefined)
+            rich.pythonRoot = await pythonProject(this.root, this.on, this.document?.file ?? this.file);
+          if (rich.pythonRoot) {
+            rich.envKey = JSON.stringify([this.on ?? null, rich.pythonRoot]);
+            rich.interpreter = shared("files-code.pythonEnvironments")?.[rich.envKey]?.interpreter ?? null;
+            server = { ...server, pythonProject: rich.pythonRoot, pythonInterpreter: rich.interpreter };
+          }
+        }
+      }
+      catch (e) { error = String(e).replace(/^Error: /, ""); }
+      rich.readingConfig = false;
+      if (this.rich !== rich || rich.closed) return;
+      const key = JSON.stringify([server, error]);
+      if (rich.configKey === key) { rich.service?.keepWarm(); return; }
+      if (this.languageReady) {
+        this.completion.dismiss(cx); this.lookup = null; this.message = null;
+        rich.dismiss(cx); rich.cache.clear(); rich.semantic = []; rich.runCache = [];
+      }
+      rich.configKey = key; rich.semanticSupported = undefined;
+      this.server = server; this.languageError = error; this.languageReady = true;
+      rich.canNavigate = canResolve(path) || Boolean(server);
+      rich.service?.close();
+      rich.service = rich.canNavigate && !error ? new LanguageService(this.root, this.on, path, server) : null;
+      this.completion.enabled = rich.canNavigate || Boolean(error);
+      this.completion.retryAfter = 0;
+      this.completion.run(cx);
+      this.enrich(cx);
+      cx.notify();
+    });
+  }
+
   bufferChanged(value, cx) {
     if (value === this.source) return;
+    const previous = this.source;
     this.source = value;
     this.publishBufferMark();
     if (this.edit?.dirty) this.pin();
@@ -707,6 +755,8 @@ export default class Files extends View {
     if (!this.rich) return;
     const rich = this.rich;
     rich.update(value, cx);
+    this.completion?.changed(previous, cx);
+    this.completion?.observeCaret(cx);
     rich.git.changed(cx);
     rich.analysisDelay?.cancel();
     rich.analysisDelay = cx.timer.after(650, cx => {
@@ -724,28 +774,32 @@ export default class Files extends View {
 
   enrich(cx) {
     const rich = this.rich;
-    if (!rich) return;
+    if (!rich || !this.languageReady) return;
     if (rich.analyzing) { rich.analyzeAgain = true; return; }
     const dark = settings().dark, { root, on, file } = this;
     // Bound the external analysis, while the editor always owns the entire file.
     const limit = Math.max(400000, this.edit.state.selected_range().end + 2000);
-    const source = this.source.slice(0, limit), key = JSON.stringify([on, root, file, dark]);
+    const snapshot = this.source, source = snapshot.slice(0, limit), server = this.server;
+    const configKey = rich.configKey;
+    const key = JSON.stringify([on, root, file, dark, configKey]);
     const cached = this.tokenCache.get(key);
     if (cached?.source === source) {
-      rich.setTokens(cached.rows, source);
+      rich.setTokens(cached.rows, source, cached.semantic);
       if (Date.now() - cached.time < 60000) return;
     }
     const dirty = this.edit.dirty;
     rich.analyzing = true;
     cx.spawn(async cx => {
       try {
-        const info = await sourceTokens(root, on, file, source, dark, dirty);
-        if (this.rich !== rich || info?.source !== source || this.source.slice(0, limit) !== source) return;
-        rich.setTokens(info.rows, source);
+        const semantic = rich.canNavigate && !this.languageError && rich.semanticSupported !== false;
+        const info = await sourceTokens(root, on, file, source, dark, dirty, server, snapshot, semantic, rich.service);
+        if (this.rich !== rich || this.source !== snapshot || rich.configKey !== configKey) return;
+        rich.semanticSupported = info.supported;
+        rich.setTokens(info.rows, source, info.semantic);
         if (source.length <= 100000) {
           this.tokenCache.delete(key);
           if (this.tokenCache.size >= 10) this.tokenCache.delete(this.tokenCache.keys().next().value);
-          this.tokenCache.set(key, { source, rows: info.rows, time: Date.now() });
+          this.tokenCache.set(key, { source, rows: info.rows, semantic: info.semantic, time: Date.now() });
         }
         cx.notify();
       } catch {
@@ -769,7 +823,8 @@ export default class Files extends View {
   }
 
   jump(cx) {
-    if (!this.rich?.canNavigate || this.lookup) return;
+    if (!this.rich?.canNavigate || this.lookup || !this.languageReady) return;
+    if (this.languageError) { this.message = this.languageError; cx.notify(); return; }
     const { start, end } = this.edit.state.selected_range();
     if (start >= this.source.length) return;
     const pos = cursorPosition(this.source, start);
@@ -782,7 +837,7 @@ export default class Files extends View {
     this.message = "Finding definition…"; cx.notify();
     cx.spawn(async cx => {
       try {
-        const dest = await definition(context.cwd, context.on, origin.path, pos, line, false,
+        const dest = await definition(this.rich.service, pos, line, false,
           this.edit.dirty ? this.source : null);
         if (this.lookup !== request || !this.current(context)) return;
         if (!dest) { this.message = "No definition found for " + token; return; }
@@ -802,6 +857,7 @@ export default class Files extends View {
 
   toggleSource(cx) {
     if (!this.rich) return;
+    this.completion?.dismiss(cx);
     this.plain = !this.plain;
     this.rich.dismiss(cx);
     if (!this.plain) this.rich.followSelection(true);
@@ -810,6 +866,7 @@ export default class Files extends View {
   }
 
   close() {
+    this.completion?.dismiss();
     editors.delete(this);
     this.actions?.reset();
     if (this.document && this.resumeKey && this.edit) {
@@ -969,6 +1026,8 @@ export default class Files extends View {
   }
 
   render(cx) {
+    if (this.rich?.envKey && this.rich.interpreter !==
+        (shared("files-code.pythonEnvironments")?.[this.rich.envKey]?.interpreter ?? null)) this.refreshLanguageServer(cx);
     if (this.document) {
       if (!this.paneId && !checking()) { this.bindDocument(); this.publishFile(); this.publishBufferMark(); }
       if (this.treeNavigation) {
@@ -985,6 +1044,8 @@ export default class Files extends View {
       && branch.terminal === focused()?.terminal && (!this.context?.machine || (branch.on === this.on && branch.cwd
         && (branch.cwd === this.root || branch.cwd.startsWith(this.root.replace(/\/$/, "") + "/"))));
     const semantic = this.rich && !this.plain;
+    if (this.completion?.request && !this.completion.current(this.completion.request)) this.completion.dismiss();
+    this.completion?.observeCaret(cx);
     const editor = () => Editor.new(this.edit.state).font_family(font.font_family).text_size(font.font_size);
     const header = h_flex().h(42).flex_none().px(10).gap(5).items_center().border_b(1).border_color(t.border)
         .when(Boolean(this.actions), el => el.on_mouse_down("right", (_e, cx) => this.actions.openMenu("", true, cx)))
@@ -1000,10 +1061,12 @@ export default class Files extends View {
         })));
     return v_flex().id("files").size_full().min_h(0).rounded(10).overflow_hidden().bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(13)
       .track_focus(this.handle)
+      .when(Boolean(this.completion?.items), el => this.completion.bindMenu(el))
       .when(Boolean(this.press), el => el
         .on_window_mouse_move((e, cx) => this.dragMove(e, cx))
         .on_window_mouse_up("left", (_e, cx) => this.dragEnd(cx, true)))
       .on_key_down((e, cx) => {
+        if (this.completion?.key(e, cx)) return;
         if (this.actions?.key(e, cx)) return;
         if (e.key.toLowerCase() === "f12" && this.rich?.canNavigate) {
           cx.stop_propagation(); this.jump(cx);
@@ -1020,7 +1083,10 @@ export default class Files extends View {
           });
         }
       })
-      .on_key_up((_e, cx) => { if (semantic && this.rich?.followSelection()) cx.notify(); })
+      .on_key_up((_e, cx) => {
+        if (semantic && this.rich?.followSelection()) cx.notify();
+        this.completion?.observeCaret(cx);
+      })
       .child(this.actions ? this.actions.anchor(header, "") : header)
       .when(Boolean(this.actions && this.context?.machine), el => el.child(this.hostSelector(t)))
       .when(Boolean(showBranch), el => el.child(h_flex().h(26).flex_none().px(12).gap(6).items_center().border_b(1)
@@ -1047,18 +1113,33 @@ export default class Files extends View {
           .child(div().id("go-definition").cursor_pointer().px(5).rounded(4).text_size(12).text_color(t.accent)
             .hover(s => s.bg(t.hover)).on_click((_e, cx) => this.jump(cx)).child("Go to Definition"))
           .child(div().text_size(11).text_color(t.dim).child("F12")))
+        .when(Boolean(this.completion?.enabled), bar => bar.child(div().id("complete-file").cursor_pointer()
+          .px(5).rounded(4).text_size(12).text_color(t.accent).hover(s => s.bg(t.hover))
+          .tooltip("Show completions (Ctrl+Space)").on_click((_e, cx) => {
+            this.edit.state.focus(); this.completion.trigger(cx);
+          }).child("Complete")))
         .child(div().flex_1()).child(div().id("source-mode").cursor_pointer()
           .text_color(t.muted).text_size(11).px(5).tooltip(this.plain ? "Show syntax colors" : "Show native editor and folding")
           .on_click((_e,cx)=>this.toggleSource(cx)).child(this.plain ? "Symbol view" : "Text view"))))
       .when(Boolean(this.edit?.notice), el => el.child(div().px(12).py(3).text_size(12)
         .text_color(this.edit.error ? t.ansi1 : t.muted).child(this.edit.notice)))
       .when(Boolean(this.message), el => el.child(div().px(12).py(2).text_size(11).text_color(t.muted).child(this.message ?? "")))
+      .when(Boolean(this.completion?.notice), el => el.child(div().px(12).py(2).text_size(11)
+        .text_color(t.muted).child(this.completion.notice)))
       .when(Boolean(this.file), el => el.child(this.edit
-        ? semantic ? this.rich.render(t, editor()) : v_flex().id("source-view").flex_1().min_h(0)
+        ? semantic ? this.rich.render(t, editor()) : v_flex().id("source-view").relative().flex_1().min_h(0)
+          .on_size_change((size, cx) => {
+            if (!this.completion) return;
+            const zoom = settings().zoom || 1;
+            this.completion.nativeSize = { width: size.width / zoom, height: size.height / zoom };
+            if (this.completion.items) cx.notify();
+          })
           .on_mouse_up("left", (e, cx) => {
+            this.completion?.observeCaret(cx);
             if (window()?.platform === "macos" ? e.modifiers.platform : e.modifiers.control) this.jump(cx);
           })
           .child(editor().flex_1().min_h(0))
+          .when(Boolean(this.completion?.items), el => el.child(this.completion.popup()))
         : div().p(12).text_color(t.dim).child(this.fileError || "Loading file…")));
   }
 }

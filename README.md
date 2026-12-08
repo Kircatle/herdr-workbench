@@ -131,7 +131,42 @@ The workspace and screenshots were tested on macOS with **Herdr Desktop 0.1.20**
 
 - **Git and Python.** Install Git for change markers. Several file operations and navigation helpers invoke `python3` by name. On Windows, check that `python3 --version` prints a version in a new terminal, even if you used `py -3` for the installer. The native Windows file tree also uses Windows PowerShell (`powershell.exe`).
 - **Syntax highlighting.** TextMate highlighting uses Node.js and grammars from a local VS Code or Cursor installation. The helper searches macOS application bundles and `/usr/share/{code,cursor}/resources/app` on Linux. Native Windows editor directories are outside its search paths.
-- **Go to definition.** Python uses Jedi accessible to `python3 -I` or bundled with the VS Code Python extension. JavaScript and TypeScript use the TypeScript language service. Go, Rust, Swift, C/C++, and Lua use `gopls`, `rust-analyzer`, `sourcekit-lsp`, `clangd`, and `lua-language-server` respectively. Install the tool for the language you use on the machine that holds the project.
+- **Language servers.** The selected server provides completions, F12 definitions, and documentation on hover. In **Symbol view**, semantic tokens from the server color identifiers over the file’s syntax highlighting. Servers can implement any subset of these LSP features. Go, Rust, Swift, C/C++, and Lua use `gopls`, `rust-analyzer`, `sourcekit-lsp`, `clangd`, and `lua-language-server` respectively. Install the server on the machine that holds the project.
+
+### Autocomplete
+
+Start typing a name or type a dot after an object. Suggestions use the current editor buffer, including unsaved changes. **Ctrl+Space** or **Complete** in the editor toolbar opens the list manually. Use **↑/↓** to select, **Tab**, **Enter**, or a click to insert, and **Esc** to dismiss. Undo reverses the insertion in one step.
+
+Opening a file starts its language tools in the background. Python tabs in the same project and environment share a language server. As you type more letters, the editor filters available suggestions immediately and asks the server for additional matches when needed.
+
+Suggestions use VS Code’s Codicons for symbol kinds, including methods, properties, fields, and classes. [Codicons attribution](herdr-app/assets/codicons/NOTICE.txt)
+
+### Choose a Python environment
+
+In a Python project, click the Python version and environment name at the bottom right, or **Select Python environment** if nothing is selected. Pick a virtual environment from the project folder, browse to another folder, or enter its path. For SSH projects, enter the path on the remote machine. The editor remembers your choice per project and machine and uses its installed packages for completions, hover, highlighting, and **F12**. Choose **Automatic** to return to the project's `.venv` or the configured server default.
+
+### Choose a language server
+
+The default configuration is `[]`, which enables automatic selection. Python looks for `basedpyright-langserver`, then `pyright-langserver`, then Jedi. Jedi can also come from the VS Code Python extension. For Python semantic highlighting, install BasedPyright with `uv tool install basedpyright`. JavaScript and TypeScript use `typescript-language-server` when available and otherwise use the TypeScript language service.
+
+To select a server explicitly, edit `language-servers.json` next to `keys.json` in the Herdr profile (normally `~/.config/herdr-app/`). The first matching extension selects a command to run over stdio. The focused file checks the configuration every five seconds, including when it has unsaved edits. Reopening a file also loads it immediately. Existing installations with only `completion-servers.json` read that file for all language features.
+
+```json
+[
+  {
+    "extensions": ["py", "pyi", "pyw"],
+    "languageId": "python",
+    "command": ["basedpyright-langserver", "--stdio"]
+  },
+  {
+    "extensions": ["yaml", "yml"],
+    "languageId": "yaml",
+    "command": ["yaml-language-server", "--stdio"]
+  }
+]
+```
+
+To switch Python engines, install the replacement on the project machine and change only the Python entry's `command`, for example to `["pyright-langserver", "--stdio"]`. Remove that entry to restore automatic selection. Each entry also accepts optional `settings` for workspace configuration and `initializationOptions` for the LSP handshake.
 
 ## Agents and SSH
 

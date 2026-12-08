@@ -1,6 +1,7 @@
-import { View, div, svg } from "gpui-kit";
+import { View, div, image, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { spaces, agents, theme, run, window, keys, focused, panes, shared, setShared, exec, checking } from "herdr";
+import { spaces, agents, theme, run, window, keys, focused, panes, shared, setShared, exec, checking, openOverlay, props, nextCommand } from "herdr";
+import { EnvironmentMenu, environmentLabel, environmentRequest, selectedEnvironment } from "./python-environment.js";
 
 function formatShortcut(keys, mac) {
   const labels = mac
@@ -52,9 +53,46 @@ function formatShortcut(keys, mac) {
 export default class WorkspaceStatus extends View {
   init(_props, cx) {
     if (checking()) return;
+    const project = props()?.pythonProject;
+    if (project) { this.menu = new EnvironmentMenu(project, cx); return; }
+    cx.spawn(async () => {
+      for (;;) if (await nextCommand() === "python_environment") this.openEnvironment();
+    });
     cx.timer.every(4000, cx => {
       if (window()?.visible !== false) this.refreshBranch(cx, true);
     });
+  }
+
+  openEnvironment() {
+    if (this.pythonProject) openOverlay({ mod: "code-status", kind: "dialog", width: 550,
+      props: { pythonProject: this.pythonProject } });
+  }
+
+  refreshPython(root, file, on, poll, cx) {
+    const key = JSON.stringify([on ?? null, root, file]);
+    if (this.pythonContext?.key !== key) {
+      this.pythonContext = { key };
+      this.pythonProject = null;
+    } else if (!poll || this.pythonContext.busy || Date.now() < this.pythonContext.next) return;
+    if (!root) return;
+    const context = this.pythonContext;
+    context.busy = true;
+    cx.spawn(async cx => {
+      let found;
+      try { found = await environmentRequest("project", root, on, file); }
+      catch { /* Python or the remote host may be unavailable. Retry on a later poll. */ }
+      context.busy = false;
+      context.next = Date.now() + 30000;
+      if (this.pythonContext !== context || found === undefined) return;
+      const project = found && { ...found, on };
+      if (JSON.stringify(project) !== JSON.stringify(this.pythonProject)) {
+        this.pythonProject = project; cx.notify();
+      }
+    });
+  }
+
+  close() {
+    if (this.menu) { this.menu.closed = true; this.menu.input.release(); }
   }
 
   refreshBranch(cx, poll = false) {
@@ -75,6 +113,7 @@ export default class WorkspaceStatus extends View {
       if (remote) { on = remote.machine; cwd = remote.root; }
     }
     if (pane?.mod === "files-code" && !doc) cwd = null;
+    this.refreshPython(doc?.root ?? cwd, doc?.file ?? "", on, poll, cx);
     const key = JSON.stringify([on, cwd]), target = focus?.pane ?? focus?.terminal;
     if (key !== this.branchContext?.key) {
       this.branchContext = { key, cwd, on };
@@ -108,6 +147,7 @@ export default class WorkspaceStatus extends View {
   }
 
   render(cx) {
+    if (this.menu) return this.menu.render(theme());
     if (!checking()) {
       this.refreshBranch(cx);
       const focus = focused();
@@ -123,6 +163,8 @@ export default class WorkspaceStatus extends View {
     const space = spaces().find(s => s.active);
     const list = agents();
     const needs = list.filter(a => a.status === "blocked").length;
+    const project = this.pythonProject;
+    const environment = project && (selectedEnvironment(project.root, project.on) ?? project.automatic);
     const label = (icon, text) => h_flex().gap(6).items_center().child(svg(`mods/workspace-chrome/${icon}.svg`).size(13)).child(text);
     return h_flex().size_full().px(14).gap(16).items_center().bg(t.chrome).border_t(1).border_color(t.border).text_size(11.8).text_color(t.muted)
       .child(label(space?.machine ? "server" : "monitor", space?.machine ?? "This computer"))
@@ -132,6 +174,11 @@ export default class WorkspaceStatus extends View {
       .child(h_flex().gap(6).items_center().child(div().size(6).rounded(3).bg(t.dim)).child(`${list.length} ${list.length === 1 ? "agent" : "agents"}`)
         .when(needs > 0, el => el.child(div().text_color(t.blocked).child(`· ${needs} ${needs === 1 ? "needs" : "need"} you`))))
       .child(div().flex_1())
+      .when(Boolean(project), el => el.child(h_flex().id("python-environment").px(6).h_full().gap(5).items_center()
+        .cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground))
+        .tooltip(environment?.interpreter ?? "Select Python environment").on_click(() => this.openEnvironment())
+        .child(image("assets/vscode-icons/file_type_python.svg").size(15)).child(environmentLabel(environment))
+        .child(svg("mods/files-code/chevron-down.svg").size(10))))
       .child(div().id("palette").text_color(t.dim).on_click(() => run("app.palette")).child(this.hint(t)));
   }
 }

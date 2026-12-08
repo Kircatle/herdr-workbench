@@ -34,6 +34,8 @@ def build_plan(profile, cursor, args):
         keys.setdefault(section, {}).update(bindings)
 
     files = {keys_path: encode(keys)}
+    if not any((profile / filename).exists() for filename in ("language-servers.json", "completion-servers.json")):
+        files[profile / "language-servers.json"] = b"[]\n"
     for folder in ("layouts", "mods", "assets"):
         for src in (PACKAGE / folder).rglob("*"):
             if src.suffix in {".js", ".cjs", ".py", ".svg", ".json", ".txt"} and src.is_file():

@@ -1,11 +1,15 @@
-"""Resolve a Files selection on the machine that owns the file."""
+"""Look up symbols and completions on the machine that owns the file."""
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
-from urllib.parse import unquote, urlsplit
+import time
+from threading import Timer
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
 
 
 def project_root(path, fallback, markers):
@@ -19,7 +23,21 @@ def utf16_size(text):
     return len(text.encode("utf-16-le")) // 2
 
 
-def python_script(path, root, text):
+def changed_range(old, new):
+    first = len(os.path.commonprefix((old, new)))
+    a, b = len(old), len(new)
+    while a > first and b > first and old[a - 1] == new[b - 1]:
+        a -= 1
+        b -= 1
+
+    def position(index):
+        line_start = old.rfind("\n", 0, index) + 1
+        return {"line": old.count("\n", 0, index), "character": utf16_size(old[line_start:index])}
+
+    return {"range": {"start": position(first), "end": position(a)}, "text": new[first:b]}
+
+
+def python_script(path, root, text, options=None):
     # The official VS Code Python extension ships Jedi, including its dependencies.
     try:
         import jedi
@@ -27,22 +45,31 @@ def python_script(path, root, text):
         bundles = (Path.home() / ".vscode/extensions").glob("ms-python.python-*/python_files/lib/jedilsp")
         bundles = sorted(bundles, key=lambda p: p.stat().st_mtime, reverse=True)
         if not bundles:
-            raise ValueError("Python definitions require Jedi or the VS Code Python extension.")
+            raise ValueError("Install Jedi or the VS Code Python extension for Python language tools.")
         sys.path.insert(0, str(bundles[0]))
         import jedi
-    root = project_root(path, root, ("pyproject.toml", "setup.py", "setup.cfg", ".git"))
-    env = root / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    options = options or {}
+    root = (Path(options["pythonProject"]) if options.get("pythonProject") else
+            project_root(path, root, ("pyproject.toml", "setup.py", "setup.cfg", ".git")))
+    env = python_interpreter(root, options)
     project = jedi.Project(str(root), environment_path=str(env) if env.is_file() else None,
                            added_sys_path=[str(root), str(root / "src")])
     return jedi.Script(code=text, path=str(path), project=project)
 
 
-def python_symbol(path, root, line, character, text, hover=False):
-    script = python_script(path, root, text)
+def python_symbol(path, root, line, character, text, mode, options=None):
+    script = python_script(path, root, text, options)
     source_line = text.split("\n")[line]
     column = len(source_line.encode("utf-16-le")[:2 * character].decode("utf-16-le"))
+    if mode == "completion":
+        items = []
+        for match in script.complete(line + 1, column):
+            start = column - match.get_completion_prefix_length()
+            items.append({"label": match.name, "kind": python_completion_kind(match),
+                          "start": utf16_size(source_line[:start])})
+        return items
     matches = script.goto(line + 1, column, follow_imports=True, follow_builtin_imports=True)
-    if hover:
+    if mode == "hover":
         if not matches:
             matches = script.infer(line + 1, column)
         if matches:
@@ -63,13 +90,37 @@ def python_symbol(path, root, line, character, text, hover=False):
                     "character": utf16_size(declaration[:match.column]), "name": match.name}
 
 
-# Other installed language servers speak the same definition protocol.
+# Jedi reports custom descriptors such as cached_property as functions.
+def python_completion_kind(match):
+    kind = match.type
+    if kind in ("function", "statement"):
+        parent = match.parent()
+        if parent and parent.type == "class":
+            if kind == "statement":
+                return "field"
+            for line in reversed(match.get_line_code(before=6).splitlines()[:-1]):
+                if not line.lstrip().startswith("@"):
+                    break
+                if re.search(r"(?:^@|\.)(?:\w*_)?(?:classproperty|property)\b", line.strip()):
+                    return "property"
+            return "method"
+    return {"statement": "variable", "instance": "variable", "param": "variable",
+            "path": "file"}.get(kind, kind)
+
+
+LSP_KINDS = ("text", "text", "method", "function", "constructor", "field", "variable",
+             "class", "interface", "module", "property", "unit", "value", "enum", "keyword",
+             "snippet", "color", "file", "reference", "folder", "enumMember", "constant",
+             "struct", "event", "operator", "typeParameter")
+
+
+# File extensions with built-in language server commands and project markers.
 SERVERS = {
     "go": ("go", ["gopls"], ["go.work", "go.mod"]),
     "rs": ("rust", ["rust-analyzer"], ["Cargo.toml"]),
     "swift": ("swift", ["sourcekit-lsp"], ["Package.swift"]),
-    "c": ("c", ["clangd"], ["compile_commands.json", "compile_flags.txt", "CMakeLists.txt"]),
-    "cpp": ("cpp", ["clangd"], ["compile_commands.json", "compile_flags.txt", "CMakeLists.txt"]),
+    "c": ("c", ["clangd", "--completion-parse=always"], ["compile_commands.json", "compile_flags.txt", "CMakeLists.txt"]),
+    "cpp": ("cpp", ["clangd", "--completion-parse=always"], ["compile_commands.json", "compile_flags.txt", "CMakeLists.txt"]),
     "lua": ("lua", ["lua-language-server"], [".luarc.json"]),
 }
 for suffix in ("cc", "cxx", "hpp", "hh", "hxx", "h"):
@@ -77,9 +128,15 @@ for suffix in ("cc", "cxx", "hpp", "hh", "hxx", "h"):
 
 
 def executable(name):
-    return (shutil.which(name) or next((str(p) for p in
-        [Path.home() / ".local/share/nvim/mason/bin" / name, Path.home() / ".cargo/bin" / name,
-         Path("/opt/homebrew/bin") / name, Path("/usr/local/bin") / name] if os.access(p, os.X_OK)), None))
+    found = shutil.which(name)
+    if found:
+        return found
+    home = Path.home()
+    folders = [home / ".local/bin", home / ".local/share/nvim/mason/bin", home / ".cargo/bin",
+               Path("/opt/homebrew/bin"), Path("/usr/local/bin")]
+    folders.extend(sorted((home / ".nvm/versions/node").glob("v*/bin"),
+                          key=lambda p: p.stat().st_mtime, reverse=True))
+    return shutil.which(name, path=os.pathsep.join(map(str, folders)))
 
 
 def rpc_send(proc, payload):
@@ -88,13 +145,13 @@ def rpc_send(proc, payload):
     proc.stdin.flush()
 
 
-def rpc_response(proc, request_id):
+def rpc_response(proc, request_id, settings):
     while True:
         length = None
         while True:
             header = proc.stdout.readline()
             if not header:
-                raise ValueError("The language server exited before returning a definition.")
+                raise ValueError("The language server exited before responding.")
             if header in (b"\n", b"\r\n"):
                 break
             key, _, value = header.partition(b":")
@@ -105,8 +162,15 @@ def rpc_response(proc, request_id):
         msg = json.loads(proc.stdout.read(length))
         if "method" in msg:
             if "id" in msg:
-                result = ([None] * len(msg["params"]["items"])
-                          if msg["method"] == "workspace/configuration" else None)
+                result = None
+                if msg["method"] == "workspace/configuration":
+                    result = []
+                    for query in msg["params"]["items"]:
+                        section = settings
+                        for part in (query.get("section") or "").split("."):
+                            if part:
+                                section = section.get(part) if isinstance(section, dict) else None
+                        result.append(section)
                 rpc_send(proc, {"id": msg["id"], "result": result})
         elif msg.get("id") == request_id:
             if msg.get("error"):
@@ -114,35 +178,199 @@ def rpc_response(proc, request_id):
             return msg.get("result")
 
 
-def lsp_definition(path, root, line, character, text, provider, hover=False):
-    language, argv, markers = provider
-    binary = executable(argv[0])
-    if not binary:
-        raise ValueError(f"{argv[0]} is required for {language} definitions.")
-    root = project_root(path, root, (*markers, ".git"))
-    folder = {"uri": root.as_uri(), "name": root.name}
-    uri = path.as_uri()
-    proc = subprocess.Popen([binary, *argv[1:]], cwd=root, stdin=subprocess.PIPE,
-                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    try:
+# The color names match the dark and light editor token palettes.
+SEMANTIC_ROLES = {
+    "namespace": "module", "module": "module", "type": "type", "class": "type",
+    "enum": "type", "interface": "type", "struct": "type", "typeParameter": "type",
+    "parameter": "variable", "variable": "variable", "property": "variable", "member": "variable",
+    "enumMember": "constant", "event": "function", "function": "function", "method": "function",
+    "macro": "function", "decorator": "function", "label": "variable",
+    "keyword": "keyword", "modifier": "keyword", "comment": "comment", "string": "string",
+    "number": "number", "regexp": "string", "operator": "operator",
+}
+LEXICAL_ROLES = {"keyword", "modifier", "comment", "string", "number", "regexp", "operator"}
+
+
+def semantic_rows(data, legend, text):
+    lines = text.split("\n")
+    rows = [[] for _ in lines]
+    types = legend["tokenTypes"]
+    modifiers = legend.get("tokenModifiers", [])
+    readonly = (1 << modifiers.index("readonly")) if "readonly" in modifiers else 0
+    row = column = 0
+    line_width = utf16_size(lines[0])
+    for offset in range(0, len(data) - 4, 5):
+        dr, dc, length, index, flags = data[offset:offset + 5]
+        row += dr
+        column = dc if dr else column + dc
+        if row >= len(lines):
+            break
+        if dr:
+            line_width = utf16_size(lines[row])
+        if not 0 <= index < len(types) or not 0 <= column < column + length <= line_width:
+            continue
+        name = types[index]
+        color = SEMANTIC_ROLES.get(name)
+        if color:
+            if name in ("property", "variable") and flags & readonly:
+                color = "constant"
+            rows[row].append([column, column + length, color, int(name not in LEXICAL_ROLES)])
+    return rows
+
+
+def python_interpreter(root, options):
+    if options.get("pythonInterpreter"):
+        interpreter = Path(options["pythonInterpreter"])
+        if not interpreter.is_file():
+            raise ValueError(f"Python environment is unavailable: {interpreter}. Select another in the status bar.")
+        return interpreter
+    return root / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+
+
+class LspSession:
+    def __init__(self):
+        self.proc = None
+        self.backend = None
+        self.documents = {}
+        self.version = 0
+        self.request_id = 1
+        self.completion_context = {}
+
+    def start(self, path, root, provider, options):
+        self.started_at = time.time()
+        language, argv, markers = provider
+        self.language = language
+        self.backend = (language, tuple(argv))
+        binary = executable(argv[0])
+        if not binary:
+            raise ValueError(f"Could not find {argv[0]} for {language}.")
+        options = options or {}
+        root = (Path(options["pythonProject"]) if language == "python" and options.get("pythonProject") else
+                project_root(path, root, (*markers, ".git")))
+        settings = dict(options.get("settings", {}))
+        init_options = options.get("initializationOptions")
+        env = os.environ.copy()
+        if language == "python":
+            local_python = python_interpreter(root, options)
+            if local_python.is_file():
+                chosen = bool(options.get("pythonInterpreter"))
+                interpreter = str(local_python)
+                python_settings = settings.setdefault("python", {})
+                if chosen or "pythonPath" not in python_settings:
+                    python_settings["pythonPath"] = interpreter
+                if chosen:
+                    env["VIRTUAL_ENV"] = str(local_python.parent.parent)
+                    env["PATH"] = str(local_python.parent) + os.pathsep + env.get("PATH", os.defpath)
+                if Path(binary).stem == "pylsp" or "pylsp" in argv:
+                    jedi = settings.setdefault("pylsp", {}).setdefault("plugins", {}).setdefault("jedi", {})
+                    if chosen or "environment" not in jedi:
+                        jedi["environment"] = interpreter
+                if Path(binary).stem == "jedi-language-server" or "jedi_language_server" in argv:
+                    init_options = dict(init_options or {})
+                    workspace = init_options.setdefault("workspace", {})
+                    if chosen or "environmentPath" not in workspace:
+                        workspace["environmentPath"] = interpreter
+        if language == "go":
+            settings["gopls"] = {"semanticTokens": True, **settings.get("gopls", {})}
+        folder = {"uri": root.as_uri(), "name": root.name}
+        # npm language servers use /usr/bin/env node, including in a desktop session
+        # where the selected Node installation may be missing from PATH.
+        if not shutil.which("node"):
+            node = executable("node")
+            if node:
+                env["PATH"] = str(Path(node).parent) + os.pathsep + env.get("PATH", os.defpath)
+        proc = subprocess.Popen([binary, *argv[1:]], cwd=root, env=env, stdin=subprocess.PIPE,
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        self.proc = proc
+        self.settings = settings
+        capabilities = {"general": {"positionEncodings": ["utf-16"]}, "workspace": {"configuration": True},
+                        "textDocument": {"definition": {"linkSupport": True}, "hover": {"contentFormat": ["markdown", "plaintext"]},
+                                         "completion": {"contextSupport": True, "completionItemKind": {"valueSet": list(range(1, 26))},
+                                                        "completionItem": {"snippetSupport": False, "insertReplaceSupport": True}},
+                                         "semanticTokens": {"requests": {"full": True, "range": True}, "formats": ["relative"],
+                                                            "tokenTypes": list(SEMANTIC_ROLES), "tokenModifiers": ["readonly"],
+                                                            "overlappingTokenSupport": False, "multilineTokenSupport": False}}}
         rpc_send(proc, {"id": 1, "method": "initialize", "params": {
             "processId": os.getpid(), "rootUri": folder["uri"], "workspaceFolders": [folder],
-            "capabilities": {"general": {"positionEncodings": ["utf-16"]},
-                             "textDocument": {"definition": {"linkSupport": True}, "hover": {"contentFormat": ["markdown", "plaintext"]}}}}})
-        rpc_response(proc, 1)
+            "initializationOptions": init_options, "capabilities": capabilities}})
+        offered = rpc_response(proc, 1, settings)["capabilities"]
+        if offered.get("positionEncoding", "utf-16") != "utf-16":
+            raise ValueError("The language server did not negotiate UTF-16 positions.")
         rpc_send(proc, {"method": "initialized", "params": {}})
-        document = {"uri": uri, "languageId": language, "version": 1, "text": text}
-        rpc_send(proc, {"method": "textDocument/didOpen", "params": {"textDocument": document}})
-        rpc_send(proc, {"id": 2, "method": "textDocument/hover" if hover else "textDocument/definition", "params": {
-            "textDocument": {"uri": uri}, "position": {"line": line, "character": character}}})
-        locations = rpc_response(proc, 2) or []
-        if hover:
+        if settings:
+            rpc_send(proc, {"method": "workspace/didChangeConfiguration", "params": {"settings": settings}})
+        self.offered = offered
+
+    def sync(self, path, language, text):
+        uri = path.as_uri()
+        previous = self.documents.get(uri)
+        if previous == text:
+            return
+        self.version += 1
+        sync = self.offered.get("textDocumentSync", 0)
+        kind = sync.get("change", 0) if isinstance(sync, dict) else sync
+        if previous is None or not kind:
+            if previous is not None:
+                self.forget(uri)
+            elif path.is_file() and path.stat().st_ctime >= self.started_at:
+                # Some servers cache imports that were missing when the project opened.
+                rpc_send(self.proc, {"method": "workspace/didChangeWatchedFiles", "params": {
+                    "changes": [{"uri": uri, "type": 1}]}})
+            if len(self.documents) >= 48:
+                self.forget(next(iter(self.documents)))
+            doc = {"uri": uri, "languageId": language, "version": self.version, "text": text}
+            rpc_send(self.proc, {"method": "textDocument/didOpen", "params": {"textDocument": doc}})
+        else:
+            edit = changed_range(previous, text) if kind == 2 else {"text": text}
+            rpc_send(self.proc, {"method": "textDocument/didChange", "params": {
+                "textDocument": {"uri": uri, "version": self.version}, "contentChanges": [edit]}})
+        self.documents[uri] = text
+
+    def forget(self, uri):
+        if self.documents.pop(uri, None) is not None and self.proc and self.proc.poll() is None:
+            rpc_send(self.proc, {"method": "textDocument/didClose", "params": {"textDocument": {"uri": uri}}})
+
+    def query(self, path, language, text, mode, line, character):
+        self.sync(path, language, text)
+        uri = path.as_uri()
+        method = mode
+        params = {"textDocument": {"uri": uri}}
+        if mode == "tokens":
+            semantic = self.offered.get("semanticTokensProvider") or {}
+            if semantic.get("full") is True or isinstance(semantic.get("full"), dict):
+                method = "semanticTokens/full"
+            elif semantic.get("range") is True or isinstance(semantic.get("range"), dict):
+                method = "semanticTokens/range"
+                lines = text.split("\n")
+                params["range"] = {"start": {"line": 0, "character": 0},
+                                   "end": {"line": len(lines) - 1, "character": utf16_size(lines[-1])}}
+            else:
+                return None
+        else:
+            params["position"] = {"line": line, "character": character}
+            if mode == "completion":
+                trigger = self.completion_context.get("character")
+                supported = (self.offered.get("completionProvider") or {}).get("triggerCharacters", [])
+                if self.completion_context.get("retrigger"):
+                    params["context"] = {"triggerKind": 3}
+                elif trigger and trigger in supported:
+                    params["context"] = {"triggerKind": 2, "triggerCharacter": trigger}
+                else:
+                    params["context"] = {"triggerKind": 1}
+        self.request_id += 1
+        rpc_send(self.proc, {"id": self.request_id, "method": "textDocument/" + method, "params": params})
+        result = rpc_response(self.proc, self.request_id, self.settings)
+        if mode == "tokens":
+            return semantic_rows((result or {}).get("data", []), semantic["legend"], text)
+        locations = result or []
+        if mode == "completion":
+            return locations
+        if mode == "hover":
             if not locations:
                 return None
             contents = locations["contents"]
             blocks = contents if isinstance(contents, list) else [contents]
             parts = [b if isinstance(b, str) else b.get("value", "") for b in blocks]
-            import re
             body = "\n\n".join(parts).strip()
             fence = re.search(r"```[^\n]*\n(.*?)```", body, re.S)
             if fence:
@@ -154,52 +382,209 @@ def lsp_definition(path, root, line, character, text, provider, hover=False):
             target = urlsplit(loc.get("targetUri") or loc["uri"])
             if target.scheme == "file":
                 pos = (loc.get("targetSelectionRange") or loc["range"])["start"]
-                return {"path": unquote(target.path), **pos}
+                host = "//" + target.netloc if target.netloc and target.netloc != "localhost" else ""
+                return {"path": url2pathname(host + target.path), **pos}
+
+    def abort(self):
+        if self.proc:
+            self.proc.kill()
+
+    def close(self):
+        if self.proc:
+            self.proc.terminate()
+            try:
+                self.proc.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait()
+            self.proc.stdin.close()
+            self.proc.stdout.close()
+        self.proc = None
+        self.backend = None
+        self.documents.clear()
+
+
+def lsp_lookup(path, root, line, character, text, provider, mode, options=None, session=None):
+    client = session or LspSession()
+    deadline = Timer(28, client.abort)
+    deadline.daemon = True
+    deadline.start()
+    try:
+        if client.proc and (client.proc.poll() is not None or client.backend != (provider[0], tuple(provider[1]))):
+            client.close()
+        if not client.proc:
+            client.start(path, root, provider, options)
+        return client.query(path, provider[0], text, mode, line, character)
+    except Exception:
+        client.close()
+        raise
     finally:
-        proc.terminate()
-        try:
-            proc.wait(timeout=1)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait()
+        deadline.cancel()
+        if session is None:
+            client.close()
+
+
+def completion_items(items, source_line, line, character):
+    """Reduce each candidate to one supported, undoable UTF-16 edit on this line."""
+    incomplete = isinstance(items, dict) and items.get("isIncomplete", False)
+    if isinstance(items, dict):
+        items = items["items"]
+    encoded = source_line.encode("utf-16-le")
+    before = encoded[:2 * character].decode("utf-16-le")
+    after = source_line[len(before):]
+    word_start = character - utf16_size(re.search(r"[\w$]*$", before)[0])
+    word_end = character + utf16_size(re.match(r"[\w$]*", after)[0])
+    results = []
+    for item in items:
+        if item.get("insertTextFormat") == 2 or item.get("additionalTextEdits") or item.get("command"):
+            continue
+        label = item["label"]
+        edit = item.get("textEdit") or {}
+        value = edit.get("newText", item.get("insertText", label))
+        span = edit.get("range") or edit.get("replace")
+        start, end = item.get("start", word_start), word_end
+        if span:
+            a, b = span["start"], span["end"]
+            if a["line"] != line or b["line"] != line:
+                continue
+            start, end = a["character"], b["character"]
+        if not (0 <= start <= character <= end <= len(encoded) // 2) or not value:
+            continue
+        typed = encoded[2 * start:2 * character].decode("utf-16-le").casefold()
+        candidate = (item.get("filterText") or label).strip().casefold()
+        if typed and typed not in candidate:
+            continue
+        detail = item.get("detail") or (item.get("labelDetails") or {}).get("description") or ""
+        kind = item.get("kind", "text")
+        if isinstance(kind, int):
+            kind = LSP_KINDS[kind] if 0 < kind < len(LSP_KINDS) else "text"
+        results.append(((not candidate.startswith(typed), candidate.startswith("_"), item.get("sortText", "")),
+                        {"label": label.strip(), "filterText": item.get("filterText") or label.strip(),
+                         "kind": kind, "detail": " ".join(detail.split())[:100],
+                         "text": value, "start": start, "end": end}))
+    results.sort(key=lambda pair: pair[0])
+    return {"items": [entry for _, entry in results[:256]], "isIncomplete": incomplete or len(results) > 256}
+
+
+def lookup(path, root, line, character, text, mode, override, extra, buffered, session=None):
+    ext = path.suffix.lower().lstrip(".")
+    if override and override.get("command"):
+        markers = ("pyproject.toml", "pyrightconfig.json") if override["languageId"] == "python" else SERVERS.get(ext, (None, None, ()))[2]
+        return lsp_lookup(path, root, line, character, text,
+                          (override["languageId"], override["command"], markers), mode, override, session)
+    if ext in ("py", "pyi", "pyw"):
+        for name in ("basedpyright-langserver", "pyright-langserver"):
+            if executable(name):
+                return lsp_lookup(path, root, line, character, text,
+                                  ("python", [name, "--stdio"], ["pyproject.toml", "pyrightconfig.json"]), mode, override, session)
+        if mode == "tokens":
+            return None
+        return python_symbol(path, root, line, character, text, mode, override)
+    if ext in ("js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts"):
+        if executable("typescript-language-server"):
+            return lsp_lookup(path, root, line, character, text, (
+                "javascript" if ext in ("js", "mjs", "cjs") else
+                {"tsx": "typescriptreact", "jsx": "javascriptreact"}.get(ext, "typescript"),
+                ["typescript-language-server", "--stdio"], ["tsconfig.json", "jsconfig.json", "package.json"]), mode, session=session)
+        if mode == "tokens" and session is None:
+            return None
+        node = executable("node")
+        if not node:
+            if mode == "tokens":
+                return None
+            raise ValueError("TypeScript language tools require Node.js.")
+        helper = extra[0] if extra else Path(__file__).with_name("typescript.cjs").read_text()
+        if session is not None:
+            if not session.proc or session.proc.poll() is not None or session.backend != "typescript":
+                session.close()
+                session.backend = "typescript"
+                session.proc = subprocess.Popen([node, "-e", helper, str(path), "--serve"], cwd=Path.home(),
+                                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            timer = Timer(24, session.abort)
+            timer.daemon = True
+            timer.start()
+            try:
+                packet = {"row": line, "col": character, "mode": mode, "text": text}
+                session.proc.stdin.write(json.dumps(packet).encode() + b"\n")
+                session.proc.stdin.flush()
+                response = session.proc.stdout.readline()
+                if not response:
+                    raise ValueError("The TypeScript language service exited.")
+                reply = json.loads(response)
+                if "error" in reply:
+                    raise ValueError(reply["error"])
+                return reply["result"]
+            finally:
+                timer.cancel()
+        result = subprocess.run([str(node), "-e", helper, str(path), str(line), str(character), mode,
+                                 "buffer" if buffered else "disk"], cwd=Path.home(), input=text if buffered else None,
+                                capture_output=True, text=True, timeout=24)
+        if result.returncode:
+            raise ValueError(next(iter(result.stderr.strip().splitlines()), "TypeScript lookup failed."))
+        return json.loads(result.stdout)
+    return lsp_lookup(path, root, line, character, text, SERVERS[ext], mode, session=session)
+
+
+def document_request(session, request, root, path, override, extra):
+    mode = request["mode"]
+    path = Path(request.get("path", path))
+    if mode == "closeDocument":
+        session.forget(path.as_uri())
+        return None
+    text = request.get("text")
+    if text is None:
+        text = path.read_text(encoding="utf-8-sig")
+    row, col = request.get("line", 0), request.get("character", 0)
+    session.completion_context = request.get("context") or {}
+    if mode != "tokens":
+        lines = text.split("\n")
+        if not 0 <= row < len(lines) or (mode != "completion" and request["sourceLine"] != lines[row]):
+            raise ValueError("The file changed. Reopen it before jumping.")
+    try:
+        result = lookup(path, root, row, col, text, mode, override, extra, True, session)
+    finally:
+        dot = session.completion_context.get("predictedDot")
+        if dot is not None and path.as_uri() in session.documents:
+            # Other tabs share the Python project, so their imports must see the real buffer.
+            encoded = text.encode("utf-16-le")
+            index = 2 * dot
+            if encoded[index:index + 2] == b".\x00":
+                session.sync(path, session.language, (encoded[:index] + encoded[index + 2:]).decode("utf-16-le"))
+    return completion_items(result, lines[row], row, col) if mode == "completion" else result
 
 
 def main():
     args = sys.argv[1:]
+    if args[0] == "--query":
+        _, root, file, config, *extra = args
+        session = LspSession()
+        try:
+            return document_request(session, json.load(sys.stdin.buffer), Path(root), Path(file), json.loads(config), extra)
+        finally:
+            session.close()
     buffered = args[0] == "--buffer"
     if buffered:
         args = args[1:]
-    hover = args[0] == "--hover"
-    root, file, row, col, expected, *extra = args[1:] if hover else args
+    mode, override = "definition", None
+    if args[0] == "--server":
+        override, args = json.loads(args[1]), args[2:]
+    if args[0] == "--tokens":
+        root, file = args[1:3]
+        return lookup(Path(file).absolute(), Path(root), 0, 0, sys.stdin.buffer.read().decode("utf-8"),
+                      "tokens", override, [], True)
+    if args[0] == "--complete":
+        mode, args = "completion", args[1:]
+    elif args[0] == "--hover":
+        mode, args = "hover", args[1:]
+    root, file, row, col, *extra = args
     path = Path(file).absolute()
     text = sys.stdin.buffer.read().decode("utf-8") if buffered else path.read_text(encoding="utf-8-sig")
     line, character = int(row), int(col)
     lines = text.split("\n")
-    if line >= len(lines) or lines[line] != expected:
+    if not 0 <= line < len(lines) or (mode != "completion" and lines[line] != extra.pop(0)):
         raise ValueError("The file changed. Reopen it before jumping.")
-    ext = path.suffix.lower().lstrip(".")
-    if ext in ("py", "pyi", "pyw"):
-        return python_symbol(path, Path(root), line, character, text, hover)
-    if ext in ("js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts"):
-        if executable("typescript-language-server"):
-            return lsp_definition(path, Path(root), line, character, text, (
-                "javascript" if ext in ("js", "mjs", "cjs") else
-                {"tsx": "typescriptreact", "jsx": "javascriptreact"}.get(ext, "typescript"),
-                ["typescript-language-server", "--stdio"], ["tsconfig.json", "jsconfig.json", "package.json"]), hover)
-        node = executable("node")
-        if not node:
-            versions = (Path.home() / ".nvm/versions/node").glob("v*/bin/node")
-            node = next(iter(sorted(versions, key=lambda p: p.stat().st_mtime, reverse=True)), None)
-        if not node:
-            raise ValueError("TypeScript definitions require Node.js.")
-        helper = extra[0] if extra else Path(__file__).with_name("typescript.cjs").read_text()
-        result = subprocess.run([str(node), "-e", helper, str(path), row, col, "hover" if hover else "definition",
-                                 "buffer" if buffered else "disk"], cwd=Path.home(), input=text if buffered else None,
-                                capture_output=True, text=True, timeout=24)
-        if result.returncode:
-            raise ValueError(result.stderr.strip().splitlines()[0] or "TypeScript lookup failed.")
-        return json.loads(result.stdout)
-    return lsp_definition(path, Path(root), line, character, text, SERVERS[ext], hover)
+    result = lookup(path, Path(root), line, character, text, mode, override, extra, buffered)
+    return completion_items(result, lines[line], line, character) if mode == "completion" else result
 
 
 if __name__ == "__main__":

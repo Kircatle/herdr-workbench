@@ -7,6 +7,11 @@
   "focusable": true,
   "palette": [
     {
+      "title": "Files: Show Completions",
+      "command": "files-code.complete",
+      "words": "autocomplete suggestions IntelliSense Ctrl Space"
+    },
+    {
       "title": "Files: Go to Definition",
       "command": "files-code.definition",
       "words": "F12 symbol declaration"

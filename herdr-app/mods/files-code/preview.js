@@ -25,6 +25,28 @@ const widthOf = line => {
   return expanded.length + (nonAscii.test(expanded) ? expanded.match(wideLetters)?.length ?? 0 : 0);
 };
 
+// LSP spans override only their own intervals. TextMate and the local lexer
+// still supply the colors between them, even when an LSP span cuts a run in two.
+function* overlayTokens(base, semantic) {
+  let i = 0, painted = 0;
+  for (const span of semantic) {
+    const [start, end] = span;
+    while (i < base.length && base[i][0] < start) {
+      const [a, b, kind] = base[i];
+      if (b > painted) yield [Math.max(a, painted), Math.min(b, start), kind];
+      if (b > start) break;
+      i++;
+    }
+    yield span;
+    painted = end;
+    while (i < base.length && base[i][1] <= painted) i++;
+  }
+  for (; i < base.length; i++) {
+    const [a, b, kind] = base[i];
+    yield [Math.max(a, painted), b, kind];
+  }
+}
+
 export class SourcePreview {
   constructor(owner, source, pos) {
     this.owner = owner;
@@ -39,9 +61,10 @@ export class SourcePreview {
     if (pos) this.reveal(pos);
   }
 
-  setTokens(rows, source) {
+  setTokens(rows, source, semantic) {
     // A bounded analysis can stop in the middle of a line.
     this.tokens = source.length === this.source.length ? rows : rows.slice(0, -1);
+    this.semantic = source.length === this.source.length ? semantic : semantic.slice(0, source.split("\n").length - 1);
     this.runCache = [];
   }
 
@@ -64,6 +87,7 @@ export class SourcePreview {
       return next;
     };
     this.tokens = shift(this.tokens);
+    this.semantic = shift(this.semantic);
     // The local lexer runs top to bottom, so only rows above the edit stay valid.
     this.runCache = shift(this.runCache, runs => !runs.fallback);
     this.fallback = this.fallback?.slice(0, same) ?? [];
@@ -116,6 +140,7 @@ export class SourcePreview {
     if (this.owner.selected()) cx.stop_propagation();
     this.owner.edit.state.set_selected_range(this.range());
     this.owner.edit.state.focus();
+    this.owner.completion?.observeCaret(cx);
   }
 
   focusAfterLayout(cx) {
@@ -208,24 +233,24 @@ export class SourcePreview {
     if (this.card) { this.card = null; cx?.notify(); }
   }
 
-  release() { this.closed = true; this.git?.delay?.cancel(); this.analysisDelay?.cancel(); this.sync?.cancel(); this.dismiss(); this.scroll.release(); }
+  release() { this.closed = true; this.service?.close(); this.git?.delay?.cancel(); this.analysisDelay?.cancel(); this.sync?.cancel(); this.dismiss(); this.scroll.release(); }
 
   hover(row, token, cx) {
     const key = row + "/" + token[0];
-    if (this.closed || this.active?.key === key) return;
+    if (this.closed || !this.owner.languageReady || this.owner.languageError || this.owner.completion?.items || this.active?.key === key) return;
     this.dismiss(cx);
     const active = this.active = { key, row, start: token[0], end: token[1] };
     this.delay = cx.timer.after(280, cx => {
       this.delay = null;
       cx.spawn(async cx => {
-        const source = this.source;
+        const source = this.source, configKey = this.configKey;
         let info = this.cache.get(key);
         if (info === undefined) {
           try {
-            info = await definition(this.owner.root, this.owner.on, this.owner.file,
+            info = await definition(this.service,
               { line: row, character: active.start }, this.lines[row], true, this.owner.edit.dirty ? source : null);
           } catch { info = null; }
-          if (this.closed || source !== this.source) return;
+          if (this.closed || source !== this.source || this.configKey !== configKey) return;
           if (this.cache.size >= 150) this.cache.delete(this.cache.keys().next().value);
           this.cache.set(key, info);
         }
@@ -282,12 +307,15 @@ export class SourcePreview {
 
   symbolAt(row, offset) {
     if (!this.canNavigate || offset < 0) return null;
+    for (const token of this.semantic[row] ?? [])
+      if (token[0] <= offset && offset < token[1]) return token[3] ? token : null;
     for (const token of this.tokens[row] ?? this.fallback[row] ?? [])
       if (token[3] && token[0] <= offset && offset < token[1]) return token;
     return null;
   }
 
   pointerDown(e, cx) {
+    this.owner.completion?.dismiss(cx);
     const { row, offset } = this.point(e), line = this.lines[row], base = this.lineStart(row);
     if (e.click_count >= 3) { this.anchor = base; this.end = base + line.length; }
     else if (e.click_count === 2) {
@@ -348,7 +376,8 @@ export class SourcePreview {
       else runs.push({ start, end, column, color, text });
       column += text.length; start = end;
     };
-    for (const [a, b, kind] of analyzed ?? this.fallback[i] ?? []) {
+    const base = analyzed ?? this.fallback[i] ?? [], layer = this.semantic[i];
+    for (const [a, b, kind] of layer?.length ? overlayTokens(base, layer) : base) {
       add(a, colors.foreground);
       add(b, (kind && kind[0] === "#" ? kind : colors[kind]) || colors.foreground);
     }
@@ -480,12 +509,13 @@ export class SourcePreview {
           .on_mouse_down("left", (e, cx) => this.pointerDown(e, cx))
           .on_mouse_move((e, cx) => this.pointerMove(e, cx))
           .on_mouse_up("left", (e, cx) => this.pointerUp(e, cx))
-          .on_scroll_wheel((_e, cx) => { this.dismiss(cx); this.syncScroll(cx); })
+          .on_scroll_wheel((_e, cx) => { this.owner.completion?.dismiss(cx); this.dismiss(cx); this.syncScroll(cx); })
           .child(div().id("source-cell").absolute().top(0).left(0).invisible().child("0".repeat(64))
             .on_size_change(size => { if (size.width > 0) this.cell = size.width / (settings().zoom || 1) / 64; }))
           .child(div().flex_none().h(0).pr(12).invisible().child(this.widthSample))
           .children(rows)))
       .child(Scrollbar.new("source-lines").mode("always").absolute().inset_0())
-      .when(Boolean(this.card),el=>el.child(this.popup(colors,t)));
+      .when(Boolean(this.card && !this.owner.completion?.items),el=>el.child(this.popup(colors,t)))
+      .when(Boolean(this.owner.completion?.items), el => el.child(this.owner.completion.popup(this)));
   }
 }
