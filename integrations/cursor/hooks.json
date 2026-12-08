@@ -1,0 +1,25 @@
+{
+  "hooks": {
+    "beforeSubmitPrompt": [
+      {
+        "command": "python3 \"$HOME/.cursor/herdr-status.py\""
+      }
+    ],
+    "stop": [
+      {
+        "command": "python3 \"$HOME/.cursor/herdr-status.py\""
+      }
+    ],
+    "sessionStart": [
+      {
+        "command": "python3 \"$HOME/.cursor/herdr-status.py\""
+      }
+    ],
+    "sessionEnd": [
+      {
+        "command": "python3 \"$HOME/.cursor/herdr-status.py\""
+      }
+    ]
+  },
+  "version": 1
+}

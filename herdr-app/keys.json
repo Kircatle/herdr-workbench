@@ -1,0 +1,15 @@
+{
+  "global": {
+    "cmd-n": "mod.open:space-new",
+    "cmd-shift-n": "mod.open:remote"
+  },
+  "layout:code-files": {
+    "cmd-t": "code-tabs.new_terminal",
+    "cmd-alt-t": "code-tabs.close_others",
+    "cmd-k cmd-w": "code-tabs.close_all"
+  },
+  "mod:files-code": {
+    "cmd-s": "files-code.save",
+    "ctrl-s": "files-code.save"
+  }
+}

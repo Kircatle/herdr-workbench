@@ -1,0 +1,19 @@
+{
+  "place": "none",
+  "cloned_from": {
+    "name": "files",
+    "version": "0.1.18"
+  },
+  "focusable": true,
+  "palette": [
+    {
+      "title": "Files: Go to Definition",
+      "command": "files-code.definition",
+      "words": "F12 symbol declaration"
+    },
+    {
+      "title": "Files: Go Back",
+      "command": "files-code.back"
+    }
+  ]
+}

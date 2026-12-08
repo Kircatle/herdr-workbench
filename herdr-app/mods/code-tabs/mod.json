@@ -1,0 +1,15 @@
+{
+  "place": "none",
+  "title": "Tabs",
+  "cloned_from": {
+    "name": "tabs",
+    "version": "0.1.20"
+  },
+  "palette": [
+    { "title": "Tabs: Close Others", "command": "code-tabs.close_others", "words": "close other tabs keep this" },
+    { "title": "Tabs: Close to the Right", "command": "code-tabs.close_right", "words": "close tabs right" },
+    { "title": "Tabs: Close to the Left", "command": "code-tabs.close_left", "words": "close tabs left" },
+    { "title": "Tabs: Close All Files", "command": "code-tabs.close_files", "words": "close file tabs editors" },
+    { "title": "Tabs: Close All", "command": "code-tabs.close_all", "words": "close all tabs" }
+  ]
+}

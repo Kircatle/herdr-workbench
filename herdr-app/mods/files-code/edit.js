@@ -1,0 +1,130 @@
+import { div } from "gpui-kit";
+import { EditorState, h_flex } from "gpui-base";
+import { settings, theme, window, writeTextFile } from "herdr";
+import { helperCall, withInput } from "./input.js";
+import { language, palette } from "./syntax.js";
+
+export const editorText = raw => raw.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+
+// Keep the original separators on unchanged lines, including a mixed-ending
+// prefix or suffix when lines are inserted or removed in the middle.
+export function diskText(raw, value) {
+  const bom = raw.startsWith("\uFEFF") ? "\uFEFF" : "";
+  const original = raw.slice(bom.length);
+  const endings = original.match(/\r\n|\r|\n/g) ?? [];
+  const fallback = endings[0] ?? "\n";
+  if (endings.every(e => e === fallback)) return bom + value.replace(/\n/g, fallback);
+  const before = original.split(/\r\n|\r|\n/), after = value.split("\n");
+  let oldEnd = before.length, newEnd = after.length;
+  while (oldEnd && newEnd && before[oldEnd - 1] === after[newEnd - 1]) { oldEnd--; newEnd--; }
+  return bom + after.map((line, i) => {
+    if (i === after.length - 1) return line;
+    const index = i >= newEnd ? oldEnd + i - newEnd : i < oldEnd ? i : -1;
+    return line + (endings[index] ?? fallback);
+  }).join("");
+}
+
+async function writeFile(path, on, text, expected) {
+  if (!on) return writeTextFile(path, text, expected);
+  // The native compare-and-write API is local. Pipe the remote payload
+  // through Herdr Core so file contents never become command-line arguments.
+  await withInput(JSON.stringify({ path, text, expected }), stage => helperCall(["send", on, stage]));
+}
+
+export function readDraft(key) {
+  const saved = localStorage.getItem(key);
+  if (!saved) return null;
+  try { return JSON.parse(saved); } catch { return null; }
+}
+
+function button(id, label, action, accent = false) {
+  const t = theme();
+  return div().id(id).px(9).py(4).flex_none().rounded(5).cursor_pointer()
+    .text_size(12).text_color(accent ? t.accent : t.muted)
+    .hover(s => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => action(cx)).child(label);
+}
+
+export class FileEdit {
+  constructor(path, on, raw, key, draft, changed, saved) {
+    this.path = path; this.on = on; this.key = key;
+    this.raw = draft?.raw ?? raw;
+    this.base = editorText(this.raw);
+    const value = draft?.value ?? this.base;
+    this.dirty = value !== this.base;
+    this.notice = draft ? (raw === this.raw ? "Unsaved draft restored" : "Draft restored · file changed on disk") : "";
+    const font = settings();
+    // The semantic surface paints its own tokens. Avoid a second full native
+    // syntax pass when a large source file is opened solely as its input buffer.
+    const grammar = value.length > 400000 ? "txt" : language(path);
+    this.state = EditorState.new({ value, language: grammar, readonly: false,
+      font_family: font.font_family, font_size: font.font_size, syntax: palette(theme().background) });
+    this.saved = saved;
+    this.restoredDraft = draft ? localStorage.getItem(key) : null;
+    this.state.on("change", (_event, cx) => {
+      if (this.closed) return;
+      const value = this.state.value();
+      this.dirty = value !== this.base;
+      changed(value, cx);
+      this.confirmDiscard = false;
+      if (!this.error) this.notice = "";
+      cx.notify();
+    });
+  }
+
+  save(cx) {
+    if (this.saving) return;
+    const value = this.state.value();
+    if (value === this.base) return;
+    const expected = this.raw, text = diskText(expected, value);
+    this.saving = true; this.pendingRaw = text; this.error = false; this.notice = ""; this.confirmDiscard = false;
+    cx.notify();
+    cx.spawn(async cx => {
+      try {
+        await writeFile(this.path, this.on, text, expected);
+        this.raw = text; this.base = value;
+        if (this.closed) return;
+        this.dirty = this.state.value() !== value;
+        this.clearDraft();
+        this.notice = this.dirty ? "" : "Saved";
+        this.saved(cx);
+      } catch (error) {
+        this.error = true; this.notice = "Save failed · " + (error?.message ?? String(error));
+      } finally { this.pendingRaw = undefined; this.saving = false; cx.notify(); }
+    });
+  }
+
+  clearDraft() {
+    if (this.restoredDraft !== null && localStorage.getItem(this.key) === this.restoredDraft)
+      localStorage.removeItem(this.key);
+    this.restoredDraft = null;
+  }
+
+  release(keepDraft) {
+    // The host can close a tab directly. Recover its unsaved buffer when
+    // that file tab opens again, without writing anything to the project.
+    const value = this.state.value();
+    if (keepDraft && value !== this.base)
+      localStorage.setItem(this.key, JSON.stringify({ file: this.file, raw: this.raw, value, pendingRaw: this.pendingRaw }));
+    else this.clearDraft();
+    this.closed = true;
+    this.state.release();
+  }
+
+  controls(reload) {
+    const t = theme();
+    const shortcut = window()?.platform === "macos" ? "⌘S" : "Ctrl+S";
+    return h_flex().flex_none().items_center().gap(5)
+      .when(this.confirmDiscard, el => el
+        .child(button("edit-keep", "Keep editing", cx => {
+          this.confirmDiscard = false; this.state.focus(); cx.notify();
+        }))
+        .child(button("edit-discard", "Discard changes", reload)))
+      .when(!this.confirmDiscard, el => el
+        .when(this.dirty, row => row.child(div().text_size(11).text_color(t.muted).child("Unsaved")))
+        .child(button("edit-save", this.saving ? "Saving…" : "Save", cx => this.save(cx), true)
+          .tooltip("Save (" + shortcut + ")"))
+        .when(this.dirty && !this.saving, row => row.child(button("edit-revert", "Discard…", cx => {
+          this.confirmDiscard = true; cx.notify();
+        }))));
+  }
+}

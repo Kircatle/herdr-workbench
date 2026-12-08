@@ -1,0 +1,114 @@
+"""Install the Workbench layout into a Herdr profile."""
+
+import argparse
+import json
+import os
+import shutil
+import stat
+import sys
+import tempfile
+from pathlib import Path
+
+
+REPO = Path(__file__).resolve().parent
+PACKAGE = REPO / "herdr-app"
+
+
+def load(path):
+    value = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(value, dict):
+        raise ValueError(f"Expected a JSON object in {path}")
+    return value
+
+
+def encode(value):
+    return (json.dumps(value, indent=2, ensure_ascii=False) + "\n").encode()
+
+
+def build_plan(profile, cursor, args):
+    keys_path = profile / "keys.json"
+    if not keys_path.is_file():
+        raise ValueError(f"Start Herdr once before installing. Expected {keys_path}")
+    keys = load(keys_path)
+    for section, bindings in load(PACKAGE / "keys.json").items():
+        keys.setdefault(section, {}).update(bindings)
+
+    files = {keys_path: encode(keys)}
+    for folder in ("layouts", "mods", "assets"):
+        for src in (PACKAGE / folder).rglob("*"):
+            if src.suffix in {".js", ".cjs", ".py", ".svg", ".json", ".txt"} and src.is_file():
+                files[profile / src.relative_to(PACKAGE)] = src.read_bytes()
+    notes = profile / "AGENTS.local.md"
+    if not notes.exists():
+        files[notes] = (PACKAGE / notes.name).read_bytes()
+    if args.settings:
+        path = profile / "settings.json"
+        settings = load(path) if path.exists() else {}
+        for key, value in load(PACKAGE / path.name).items():
+            if isinstance(value, dict) and isinstance(settings.get(key), dict):
+                settings[key].update(value)
+            else:
+                settings[key] = value
+        files[path] = encode(settings)
+    if args.cursor:
+        integration = REPO / "integrations" / "cursor"
+        path = cursor / "hooks.json"
+        example = load(integration / path.name)
+        config = load(path) if path.exists() else {"version": example["version"]}
+        hooks = config.setdefault("hooks", {})
+        for event, entries in example["hooks"].items():
+            existing = hooks.setdefault(event, [])
+            if not isinstance(existing, list):
+                raise ValueError(f"Expected a hook list for {event} in {path}")
+            existing.extend(hook for hook in entries if hook not in existing)
+        files[path] = encode(config)
+        files[cursor / "herdr-status.py"] = (integration / "herdr-status.py").read_bytes()
+    return files
+
+
+def install(profile, cursor, args):
+    plan = build_plan(profile, cursor, args)
+    changes = {p: data for p, data in plan.items() if not p.exists() or p.read_bytes() != data}
+    originals = [path for path in changes if path.exists()]
+    if originals:
+        base = profile.parent / "herdr-workbench-backups"
+        base.mkdir(parents=True, exist_ok=True)
+        backup = Path(tempfile.mkdtemp(prefix="install-", dir=base))
+        print(f"Backup: {backup}", flush=True)
+        for path in originals:
+            root = cursor if cursor in path.parents else profile
+            group = "cursor" if root == cursor else "herdr-app"
+            copy = backup / group / path.relative_to(root)
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(path, copy)
+
+    # Rename completed files so the running app only sees complete documents.
+    for path, data in changes.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        target = path.resolve() if path.is_symlink() else path
+        with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as tmp:
+            temporary = Path(tmp.name)
+        try:
+            temporary.write_bytes(data)
+            if target.exists():
+                temporary.chmod(stat.S_IMODE(target.stat().st_mode))
+            os.replace(temporary, target)
+        finally:
+            if temporary.exists():
+                temporary.unlink()
+    print(f"{profile}: {len(changes)} files updated")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cursor", action="store_true", help="add Cursor CLI status hooks")
+    parser.add_argument("--settings", action="store_true", help="apply the included display and sound settings")
+    profile = Path(os.environ.get("HERDR_APP_HOME") or Path.home() / ".config" / "herdr-app").expanduser()
+    try:
+        install(profile, Path.home() / ".cursor", parser.parse_args())
+    except (OSError, ValueError, TypeError, AttributeError) as error:
+        sys.exit(f"Installation stopped: {error}")
+
+
+if __name__ == "__main__":
+    main()

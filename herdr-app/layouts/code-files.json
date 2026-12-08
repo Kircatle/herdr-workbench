@@ -1,0 +1,187 @@
+{
+  "id": "root",
+  "cloned_from": {
+    "name": "main",
+    "version": "0.1.18"
+  },
+  "type": "column",
+  "children": [
+    {
+      "id": "workspace-header",
+      "type": "row",
+      "size": {
+        "px": 42
+      },
+      "resizable": false,
+      "children": [
+        {
+          "id": "brand",
+          "type": "block",
+          "content": {
+            "mod": "workspace-chrome"
+          },
+          "size": {
+            "px": 256
+          },
+          "window_drag": true,
+          "resizable": false
+        },
+        {
+          "id": "tabs",
+          "type": "block",
+          "content": {
+            "mod": "code-tabs"
+          },
+          "window_drag": true
+        }
+      ]
+    },
+    {
+      "id": "work-body",
+      "type": "row",
+      "children": [
+        {
+          "id": "panel",
+          "type": "column",
+          "children": [
+            {
+              "id": "panel-body",
+              "type": "stack",
+              "children": [
+                {
+                  "id": "files",
+                  "type": "block",
+                  "content": {
+                    "mod": "files-code"
+                  }
+                },
+                {
+                  "id": "changes",
+                  "type": "block",
+                  "content": {
+                    "mod": "changes"
+                  }
+                }
+              ],
+              "active": "files"
+            }
+          ],
+          "size": {
+            "px": 256
+          },
+          "min": 160,
+          "max": 600,
+          "hidden": false
+        },
+        {
+          "id": "main",
+          "type": "block",
+          "content": {
+            "tab": "active",
+            "pane": {
+              "header": {
+                "content": {
+                  "mod": "pane"
+                },
+                "reveal": "always",
+                "height": 30,
+                "position": "top"
+              },
+              "background": "background",
+              "border": {
+                "width": 1,
+                "color": "border"
+              },
+              "focus": {
+                "width": 1,
+                "color": "accent"
+              },
+              "radius": 10,
+              "gap": 8,
+              "lone": true
+            }
+          }
+        },
+        {
+          "id": "sidebar",
+          "type": "column",
+          "children": [
+            {
+              "id": "sidebar-lists",
+              "type": "column",
+              "children": [
+                {
+                  "id": "spaces",
+                  "type": "block",
+                  "content": {
+                    "mod": "spaces-code"
+                  },
+                  "size": {
+                    "weight": 1
+                  },
+                  "min": 90
+                },
+                {
+                  "id": "agents",
+                  "type": "block",
+                  "content": {
+                    "mod": "agents-limits"
+                  },
+                  "size": {
+                    "weight": 1
+                  },
+                  "min": 90
+                }
+              ]
+            },
+            {
+              "id": "sidebar-footer",
+              "type": "block",
+              "content": {
+                "mod": "workspace-chrome",
+                "props": {
+                  "footer": true
+                }
+              },
+              "size": {
+                "px": 69
+              }
+            }
+          ],
+          "size": {
+            "px": 248
+          },
+          "min": 44,
+          "max": 480,
+          "background": "chrome"
+        }
+      ],
+      "padding": 8,
+      "gap": 8
+    },
+    {
+      "id": "status",
+      "type": "block",
+      "content": {
+        "mod": "code-status"
+      },
+      "size": {
+        "px": 28
+      }
+    }
+  ],
+  "background": "canvas",
+  "terminal_padding": [
+    14,
+    12
+  ],
+  "divider": {
+    "width": 1,
+    "color": "border"
+  },
+  "titlebar": "none",
+  "traffic_lights": [
+    12,
+    16
+  ]
+}

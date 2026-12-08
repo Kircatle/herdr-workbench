@@ -1,0 +1,8 @@
+{
+  "place": "none",
+  "title": "New space",
+  "overlay": { "kind": "dialog", "width": 460 },
+  "palette": [
+    { "title": "New space…", "command": "mod.open", "args": { "name": "space-new" }, "words": "folder open create project home remote" }
+  ]
+}

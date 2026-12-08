@@ -1,0 +1,4 @@
+vscode-icons 13.0.0, by Roberto Huertas and the vscode-icons contributors.
+https://github.com/vscode-icons/vscode-icons
+
+Original icon artwork is provided under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/). Branded artwork is covered by its respective copyright. The original SVGs are unmodified. The filename associations are adapted from the extension and the installed VS Code language contributions.

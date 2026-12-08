@@ -1,0 +1,8 @@
+{
+  "place": "none",
+  "title": "Work on a machine",
+  "overlay": { "kind": "dialog", "width": 540 },
+  "palette": [
+    { "title": "Work on a machine…", "command": "mod.open", "args": { "name": "remote" }, "words": "ssh remote vm server virtual machine agent" }
+  ]
+}
