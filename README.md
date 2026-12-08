@@ -1,73 +1,151 @@
 # Herdr Workbench
 
-Раскладка для [Herdr](https://herdr.dev), в которой файлы проекта, терминалы и агенты живут в одном окне. Откройте файл из дерева слева, отредактируйте его и запустите тесты в панели под кодом. Справа можно переключаться между проектами и следить за работающими агентами.
+A coding workspace for Herdr. Open a file from the tree, edit it, and run tests in a terminal directly below the code. The sidebar keeps your other projects and running agents one click away.
 
-![В Herdr открыт planner.py. Слева видны Git-пометки, а в терминале под редактором прошли три теста.](docs/screenshots/editor-and-tests.png)
+![The Trailhead project in Herdr, with planner.py open above a terminal showing three passing tests.](docs/screenshots/editor-and-tests.png)
 
-## Установка на macOS
+## Install
 
-Понадобятся Herdr с командами `herdr-app` и `hc`, Git и Python 3. Запустите Herdr один раз, чтобы приложение создало профиль, и оставьте окно открытым. Раскладка проверена с Herdr **0.1.20** и herdr-core **0.1.23**.
+Start with **Herdr Desktop**. If you already have the app, go straight to the Workbench download below.
+
+**macOS** (Apple Silicon) and **Linux** (x86-64 or ARM64) use the upstream shell installer. macOS users can also install the Homebrew cask with `brew install --cask herdr-app`. Linux needs a graphical session and a working Vulkan driver.
+
+```sh
+curl -fsSL https://releases.herdr.dev/app/install.sh | sh
+```
+
+**Windows** (x64) uses the upstream PowerShell installer. Open a new PowerShell window afterwards to pick up the updated PATH.
+
+```powershell
+irm https://releases.herdr.dev/app/install.ps1 | iex
+```
+
+Launch Herdr once to create the profile. Keep the window open for the layout-switch command below. You can verify the two CLI commands with `herdr-app --version` and `hc --version`. [Official Herdr installation guide](https://github.com/herdrdev/herdr-app#install)
+
+**Download Workbench.** Run these commands in Terminal or PowerShell. Alternatively, use GitHub’s **Code → Download ZIP**, extract it, and open a shell in the folder containing this README.
 
 ```sh
 git clone https://github.com/Kircatle/herdr-workbench.git
 cd herdr-workbench
-python3 install.py
+```
+
+Choose the [manual installation](#manual-installation) or the [Python installer](#python-installer).
+
+### Manual installation
+
+These steps use the file-copy tools that come with your OS. Workbench adds one layout, eight mods, and a shared icon set. If you have already edited a Workbench mod, save a copy of it before updating.
+
+**1. Copy the layout, mods, and icons.** Run the block for your OS from the repository folder.
+
+**macOS or Linux** · Terminal
+
+```sh
+(
+  set -e
+  appDir="${HERDR_APP_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}/herdr-app}"
+  if [ ! -f "$appDir/keys.json" ]; then
+    echo "Open Herdr once and check the profile path: $appDir" >&2
+    exit 1
+  fi
+  cp -p "$appDir/keys.json" "$appDir/keys.backup-$(date +%Y%m%d-%H%M%S).json"
+  cp -R herdr-app/layouts herdr-app/mods herdr-app/assets "$appDir/"
+  echo "Merge the Workbench shortcuts into $appDir/keys.json"
+)
+```
+
+**Windows** · PowerShell
+
+```powershell
+$appDir = if ($env:HERDR_APP_HOME) {
+    $env:HERDR_APP_HOME
+} elseif ($env:XDG_CONFIG_HOME) {
+    Join-Path $env:XDG_CONFIG_HOME 'herdr-app'
+} else {
+    Join-Path $env:USERPROFILE '.config\herdr-app'
+}
+
+$keys = Join-Path $appDir 'keys.json'
+if (!(Test-Path -LiteralPath $keys -PathType Leaf)) { throw "Open Herdr once and check the profile path: $appDir" }
+Copy-Item -LiteralPath $keys -Destination (Join-Path $appDir "keys.backup-$(Get-Date -Format yyyyMMdd-HHmmss).json") -ErrorAction Stop
+foreach ($dir in 'layouts', 'mods', 'assets') {
+    robocopy ".\herdr-app\$dir" (Join-Path $appDir $dir) /E /NFL /NDL /NJH /NJS /NP
+    if ($LASTEXITCODE -ge 8) { throw "Could not copy $dir (robocopy exit $LASTEXITCODE)" }
+}
+Write-Output "Merge the Workbench shortcuts into $keys"
+```
+
+The default profile is `~/.config/herdr-app` on macOS and Linux, and `%USERPROFILE%\.config\herdr-app` on Windows. When using Herdr Desktop with a WSL distro, run the **Windows** instructions in PowerShell. The desktop app still loads its layout and mods from the Windows profile. [Herdr profile locations](https://github.com/herdrdev/herdr-app/blob/v0.1.20/docs/security.md#what-stays-on-disk) · [Herdr WSL settings](https://github.com/herdrdev/herdr-app/blob/v0.1.20/defaults/AGENTS.md#the-person-settingsjson)
+
+**2. Merge the shortcuts.** Open your profile’s `keys.json` in a text editor alongside the [Workbench key bindings](herdr-app/keys.json). Copy the individual bindings into the matching `global`, `layout:code-files`, and `mod:files-code` objects. Add any missing section once. For a key already present, change its action if you want the Workbench behavior. Keep the rest of your bindings, including the `terminal` section.
+
+The bundled bindings use Mac shortcuts and include **Ctrl+S** for saving. On Linux and Windows, for example, you can use `"ctrl-shift-n": "mod.open:space-new"` under `global` and `"ctrl-shift-t": "code-tabs.new_terminal"` under `layout:code-files`. These reuse Herdr’s familiar new-space and new-tab keys. The **+** menus also give you both actions.
+
+**3. Activate Workbench.** Run this in the same shell on any of the three platforms. The file tree should appear on the left and **Spaces** on the right. If the layout fails to load, `herdr-app status` reports the active layout and any file errors.
+
+```sh
 herdr-app do layout.switch --name code-files
 ```
 
-Установщик копирует раскладку, восемь модов и иконки в `~/.config/herdr-app/`, затем добавляет привязки Workbench в существующий `keys.json`. Из глобальных сочетаний он назначает ⌘N и ⇧⌘N. Перед заменой файлов скрипт сохраняет исходные версии в отдельной папке и печатает её путь. Другой профиль можно указать через `HERDR_APP_HOME`.
+**Optional settings and hooks.** The bundled [agent notes](herdr-app/AGENTS.local.md) can be copied into your profile as `AGENTS.local.md` or merged with your own notes. To match the screenshots, merge the values from [settings.json](herdr-app/settings.json) into the same file in your profile. For Cursor CLI status on macOS, copy [herdr-status.py](integrations/cursor/herdr-status.py) to `~/.cursor/` and append the four [hook entries](integrations/cursor/hooks.json) to their matching event lists in `~/.cursor/hooks.json`. If you have no hooks file yet, copy the supplied one as is.
 
-Чтобы также применить масштаб, параметры терминала и звук со скриншотов или подключить статусы Cursor CLI, укажите нужные флаги. Их можно передавать независимо.
+### Python installer
 
-```sh
-python3 install.py --settings --cursor
-```
+The installer automates the copy and key merge. It saves changed originals in a backup directory beside the profile and prints the path. Run it from the repository folder.
 
-Для обновления выполните `git pull --ff-only` и снова запустите установщик с выбранными флагами. Вернуться к штатной раскладке можно командой `herdr-app do layout.switch --name main`. Прежние глобальные сочетания можно восстановить из резервной копии `herdr-app/keys.json`, созданной при первой установке.
-
-## Открыть проект и поработать с кодом
-
-1. Нажмите **⌘N → Open folder…** и выберите папку проекта. Для проекта с нуля выберите **New folder…**. В правом списке **Spaces** появится отдельное рабочее пространство.
-2. Щёлкните по файлу в дереве. Один щелчок открывает предпросмотр, двойной закрепляет вкладку. Если начать редактировать файл, вкладка тоже закрепится. Нажмите **⌘S**, чтобы записать изменения.
-3. Для перехода к определению поставьте курсор на символ и нажмите **F12**. **⌥←** возвращает к предыдущему месту. Цветные отметки у номеров строк показывают изменения относительно Git.
-4. Нажмите **⇧⌘D**, чтобы открыть терминал снизу, и запустите команду проекта. **⌘D** открывает панель справа, а **⌘T** создаёт отдельную вкладку терминала. При открытии терминала из редактора Workbench вспоминает последнюю папку терминала в этом пространстве.
-
-<img src="docs/screenshots/new-space.png" alt="Диалог New space с выбором домашней, существующей, новой или удалённой папки" width="480">
-
-### Файлы и вкладки
-
-В примере ниже у `planner.py` стоит **M**. Файл уже изменён относительно Git. Выберите **Changes** вверху справа, чтобы посмотреть изменения проекта. В контекстном меню файла можно скопировать путь, переименовать файл или создать соседний. Чтобы переместить файл, перетащите его в другую папку дерева и подтвердите действие.
-
-![Редактор Python с подсветкой, деревом файлов и отметками изменённых строк](docs/screenshots/editor.png)
-
-| Действие | Сочетание на Mac |
+| Platform | Command |
 | --- | --- |
-| Сохранить файл | ⌘S или ⌃S |
-| Новый терминал в текущем пространстве | ⌘T |
-| Терминал справа / снизу | ⌘D / ⇧⌘D |
-| Оставить текущую вкладку, закрыть остальные | ⌥⌘T |
-| Закрыть все вкладки пространства | ⌘K, затем ⌘W |
-| Выбрать проект на другой машине | ⇧⌘N |
+| macOS or Linux | `python3 install.py` |
+| Windows PowerShell | `py -3 install.py` (or `python install.py` with Python 3 on PATH) |
 
-### Подсветка и переход к определению
+If your profile lives outside the default location, set `HERDR_APP_HOME` to its full path before running the installer. This also applies if you set only `XDG_CONFIG_HOME` for Herdr. Add `--settings` to apply the included display and sound settings. On macOS, add `--cursor` for Cursor CLI status hooks. Then run `herdr-app do layout.switch --name code-files`.
 
-Для подсветки TextMate установите Node.js и VS Code или Cursor. Workbench читает грамматики из локальной установки редактора. Для переходов по Python нужен Jedi, доступный интерпретатору `python3 -I`, или расширение Python для VS Code. Для JavaScript и TypeScript используется TypeScript из VS Code или глобальной установки рядом с Node.js.
+**Update or switch back.** After `git pull --ff-only`, repeat your chosen installation method. To switch back to Herdr’s default layout, run `herdr-app do layout.switch --name main`. The global key bindings apply across layouts. Restore the entries from your saved `keys.json` if you want the previous shortcuts back.
 
-Для Go, Rust, Swift, C/C++ и Lua мод использует соответственно `gopls`, `rust-analyzer`, `sourcekit-lsp`, `clangd` и `lua-language-server`. Достаточно установить инструменты для своих языков. Для файлов на SSH-хосте анализ выполняется на этом хосте.
+## Use the workspace
 
-## Агенты и удалённые машины
+1. Click **+** beside **Spaces** and choose **Open folder…**. Pick a project. On macOS, **⌘N** opens the same dialog. On native Windows, use **Open folder…** for an existing directory. The **New folder…** action calls the Unix command `mkdir -p`, so create the folder in Explorer first.
+2. Click a file to preview it. A single click on another file reuses the preview tab. Double-click to keep a file open, or start editing to pin it. Use **Save**, **Ctrl+S**, or **⌘S** on macOS.
+3. Put the cursor on a symbol and press **F12** to go to its definition. In the editor, **Alt+Left** (**⌥←** on Mac) goes back. Git marks changed files in the tree and changed lines beside the line numbers.
+4. Split the editor to open a terminal below it and run your project’s tests. For a separate terminal tab, use **+ → Terminal** in the tab bar. When opened from an editor, it reuses the last terminal directory in that space or falls back to the project folder.
 
-**Запуск агента.** Нажмите **+** в строке вкладок и выберите установленный CLI. Нажмите строку агента в правой панели, чтобы перейти к его терминалу. При наведении на Codex или Cursor появляются доступные сведения о лимитах. Для Codex мод читает данные текущей локальной или удалённой сессии. Для локального Cursor CLI он берёт данные входа из Связки ключей macOS и запрашивает расход у API Cursor. Флаг `--cursor` отдельно подключает четыре события Cursor CLI, чтобы Herdr показывал начало, работу и завершение сессии.
+<img src="docs/screenshots/new-space.png" alt="New space dialog with choices for a home folder, existing folder, new folder, or remote folder" width="470">
 
-**Работа по SSH.** Добавьте хост через **Add machine** или `hc machine add my-server`, где `my-server` — ваш SSH-алиас. Затем нажмите **⇧⌘N**, выберите машину, папку и место запуска терминалов.
+| Action | macOS | Linux or Windows |
+| --- | --- | --- |
+| Open a local or remote project | ⌘N | **Spaces → +** |
+| Open the remote machine picker | ⇧⌘N | **Spaces → + → Folder for a remote machine…** |
+| Open a terminal tab | ⌘T | **+ → Terminal** |
+| Split right / below | ⌘D / ⇧⌘D | Ctrl+Shift+O / Ctrl+Shift+E |
+| Keep only this tab | ⌥⌘T | Right-click the tab → **Close Others** |
+| Close every tab in the space | ⌘K, then ⌘W | Right-click a tab → **Close All** |
 
-| Выбор в диалоге | Где выполняется работа |
+The split shortcuts above are Herdr’s defaults. You can check the bindings on your installation in the command palette. [Linux and Windows default keys](https://github.com/herdrdev/herdr-app/blob/v0.1.20/defaults/keys.json)
+
+In the example below, **M** marks `planner.py` as modified. Click **Changes** in the upper right to review project changes. Right-click a file to rename it or copy its path. Drag it onto a folder and confirm to move it.
+
+![Python editor with syntax highlighting, a modified file in the tree, and change markers beside the edited lines.](docs/screenshots/editor.png)
+
+### Language tools and platform support
+
+The workspace and screenshots were tested on macOS with **Herdr Desktop 0.1.20** and **herdr-core 0.1.23**. The manual copy and update commands were also tested in a Linux container. The Linux desktop session and native Windows installation still need end-to-end testing.
+
+- **Git and Python.** Install Git for change markers. Several file operations and navigation helpers invoke `python3` by name. On Windows, check that `python3 --version` prints a version in a new terminal, even if you used `py -3` for the installer. The native Windows file tree also uses Windows PowerShell (`powershell.exe`).
+- **Syntax highlighting.** TextMate highlighting uses Node.js and grammars from a local VS Code or Cursor installation. The helper searches macOS application bundles and `/usr/share/{code,cursor}/resources/app` on Linux. Native Windows editor directories are outside its search paths.
+- **Go to definition.** Python uses Jedi accessible to `python3 -I` or bundled with the VS Code Python extension. JavaScript and TypeScript use the TypeScript language service. Go, Rust, Swift, C/C++, and Lua use `gopls`, `rust-analyzer`, `sourcekit-lsp`, `clangd`, and `lua-language-server` respectively. Install the tool for the language you use on the machine that holds the project.
+
+## Agents and SSH
+
+Click **+** in the tab bar and choose an installed agent CLI. Click an agent in the sidebar to jump to its terminal. Hover over a Codex or Cursor entry for available usage limits. Codex reads usage from the active session on macOS or Linux. Local Cursor quota lookup uses the macOS Keychain and Cursor’s API. The optional Cursor status hook uses a Unix terminal device.
+
+To work over SSH, add a host with **Add machine** or run `hc machine add my-server`, using your own SSH alias. Open **Folder for a remote machine…**, select the host and project folder, then choose where your terminal or agent will run. The remote folder picker expects a Unix shell on the target.
+
+| Choice | What happens |
 | --- | --- |
-| **This computer** | Терминалы и агенты запускаются локально. Дерево показывает удалённые файлы. В `~/.herdr/remote/` создаётся папка с инструкциями для агента, как работать с проектом через `hc`. |
-| **Имя машины** | Терминалы и агенты запускаются на выбранном хосте в указанной папке. |
+| **This computer** | The terminal or agent runs locally. Files shows the remote project. On a Unix local host, Workbench creates a folder under `~/.herdr/remote/` with instructions for the agent to work through `hc`. |
+| **Machine name** | Herdr starts the terminal or agent in the selected directory on the remote host. Use this option from native Windows to avoid the local Unix folder-creation helper. |
 
-## Состав
+## Repository contents
 
-Раскладка находится в [code-files.json](herdr-app/layouts/code-files.json), настройки клавиатуры — в [keys.json](herdr-app/keys.json). Редактор и дерево файлов реализованы в `files-code`, вкладки и меню — в `code-tabs` и `new-menu-code`, проекты и удалённые подключения — в `spaces-code`, `space-new` и `remote`. За панель агентов отвечает `agents-limits`, за строку состояния — `code-status`. [Исходники модов](herdr-app/mods)
+The [layout](herdr-app/layouts/code-files.json) connects eight [mods](herdr-app/mods). `files-code` provides the file tree and editor. `code-tabs` and `new-menu-code` manage tabs. `spaces-code`, `space-new`, and `remote` open local and remote projects. `agents-limits` and `code-status` draw the agent panel and status bar.
 
-Часть модов адаптирована из поставки Herdr. В репозитории сохранены [лицензия Herdr](third-party/Herdr-LICENSE.txt), [уведомления Lucide](third-party/LICENSE-Lucide.txt) и [атрибуция vscode-icons](herdr-app/assets/vscode-icons/NOTICE.txt).
+Several mods are adapted from Herdr. File icons come from vscode-icons. [Herdr license](third-party/Herdr-LICENSE.txt) · [Lucide notices](third-party/LICENSE-Lucide.txt) · [vscode-icons attribution](herdr-app/assets/vscode-icons/NOTICE.txt)
