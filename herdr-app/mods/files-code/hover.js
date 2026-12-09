@@ -123,7 +123,7 @@ function prose(id, text, format) {
 
 export function hoverPopup(preview, colors, theme, font) {
   const { card, viewSize: view, rowHeight, cell } = preview;
-  const scroll = preview.scroll.offset(), y = card.row * rowHeight - scroll.y;
+  const scroll = preview.scroll.offset(), y = preview.rowTop(card.row) - scroll.y;
   if (!view || y + rowHeight <= 0 || y >= view.height) return div();
   const { blocks, key } = card;
   const length = card.columns ??= blocks.reduce((max, b) => {

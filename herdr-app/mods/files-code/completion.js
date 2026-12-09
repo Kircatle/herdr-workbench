@@ -230,7 +230,7 @@ export class CompletionMenu {
     }
     if (rich?.viewSize) {
       const { width: w, height: h } = rich.viewSize, { line } = this.request.pos;
-      const scroll = rich.scroll.offset(), y = line * rich.rowHeight - scroll.y;
+      const scroll = rich.scroll.offset(), y = rich.rowTop(line) - scroll.y;
       width = Math.min(width, Math.max(1, w - 8));
       x = Math.max(2, Math.min(w - width - 2, rich.gutter + rich.cellsBefore(line, items[0].start) * rich.cell - scroll.x));
       const below = h - y - rich.rowHeight, above = y > below && below < Math.min(count, items.length) * rowHeight + 6;

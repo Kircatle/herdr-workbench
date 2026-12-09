@@ -19,6 +19,16 @@
     {
       "title": "Files: Go Back",
       "command": "files-code.back"
+    },
+    {
+      "title": "Files: Show Next Change",
+      "command": "files-code.next_change",
+      "words": "git diff peek dirty Alt F3"
+    },
+    {
+      "title": "Files: Show Previous Change",
+      "command": "files-code.previous_change",
+      "words": "git diff peek dirty Shift Alt F3"
     }
   ]
 }

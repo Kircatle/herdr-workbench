@@ -1,11 +1,14 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Scrollbar, ScrollHandle } from "gpui-base";
 import { settings, window } from "herdr";
+import { ChangePeek } from "./diff-peek.js";
 import { hoverBlocks, hoverPopup } from "./hover.js";
 import { canResolve, definition } from "./navigation.js";
 import { initialTokens, sourceColors, typeNamesIn } from "./syntax.js";
 
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
+// The gutter strip left of the line numbers that holds the Git change marks.
+const MARK_WIDTH = 12;
 const isMac = () => window()?.platform === "macos";
 const wideLetters = /[\p{Ideographic}\p{Script=Hangul}\p{Script=Hiragana}\p{Script=Katakana}\uFF01-\uFF60]/gu;
 const wideLetter = new RegExp(wideLetters.source, "u");
@@ -78,6 +81,7 @@ export class SourcePreview {
     let same = 0, tail = 0;
     while (same < limit && lines[same] === old[same]) same++;
     while (tail < limit - same && lines[lines.length - 1 - tail] === old[old.length - 1 - tail]) tail++;
+    this.peek?.shift(same, old.length - tail, lines.length - old.length);
     // Lines below an edit keep their analysis until the next one arrives.
     const shift = (rows, keep = () => true) => {
       const next = rows?.slice(0, same) ?? [];
@@ -111,6 +115,84 @@ export class SourcePreview {
   }
 
   lineStart(row) { return this.starts[row]; }
+
+  // Rows below an open change peek sit lower by its height.
+  rowTop(row) {
+    const peek = this.peek;
+    return row * this.rowHeight + (peek && row >= peek.end ? peek.height : 0);
+  }
+
+  rowFromY(y, rowHeight = this.rowHeight) {
+    const peek = this.peek;
+    if (peek && y >= peek.end * rowHeight) y = Math.max(peek.end * rowHeight, y - peek.height);
+    return Math.floor(y / rowHeight);
+  }
+
+  inPeek(y) {
+    const peek = this.peek, top = peek ? peek.end * this.rowHeight : 0;
+    return Boolean(peek) && y >= top && y < top + peek.height;
+  }
+
+  changeAt(row) {
+    const range = this.marks?.rangeAt(row);
+    return range ? range.hunk : this.marks?.deleted.get(row)?.hunk ?? -1;
+  }
+
+  openPeek(index, cx, moveCaret = false) {
+    this.dismiss(cx);
+    this.owner.completion?.dismiss(cx);
+    this.peek = new ChangePeek(this, index);
+    if (moveCaret) this.placeCaret(this.peek.first);
+    this.revealPeek();
+    cx.notify();
+  }
+
+  togglePeek(index, cx) {
+    if (this.peek?.marks === this.marks && this.peek.index === index) this.closePeek(cx);
+    else this.openPeek(index, cx);
+  }
+
+  // VS Code's Show Next Change: from the open peek, else from the caret's line.
+  stepPeek(step, cx) {
+    const hunks = this.marks?.hunks ?? [], total = hunks.length;
+    if (!total) return;
+    let index = -1;
+    if (this.peek?.marks === this.marks) index = (this.peek.index + step + total) % total;
+    else {
+      const row = this.rowAt(this.end);
+      if (step > 0) index = hunks.findIndex(h => h.first + h.count > row);
+      else for (let i = 0; i < total; i++) if (hunks[i].first <= row) index = i;
+      if (index < 0) index = step > 0 ? 0 : total - 1;
+    }
+    this.openPeek(index, cx, true);
+  }
+
+  closePeek(cx) {
+    if (!this.peek) return;
+    this.peek = null;
+    this.owner.edit.state.focus();
+    cx.notify();
+  }
+
+  // Show the change with its peek, scrolling as little as possible.
+  revealPeek() {
+    const peek = this.peek, rowHeight = this.rowHeight;
+    peek.layout(rowHeight, this.viewSize?.height);
+    const height = this.scroll.viewport_size().height || this.owner.previewHeight || 500;
+    const top = Math.max(0, peek.first - 1), y = this.scroll.offset().y, boxTop = this.rowTop(top);
+    const box = Math.min(height, peek.end * rowHeight + peek.height + rowHeight - boxTop);
+    const next = boxTop < y ? boxTop : boxTop + box > y + height ? boxTop + box - height : y;
+    this.first = Math.floor(this.rowFromY(next) / 12) * 12;
+    this.revealEdge = top;
+    this.revealHeight = box;
+    this.scroll.scroll_to_item(1);
+  }
+
+  placeCaret(row) {
+    this.anchor = this.end = this.lineStart(clamp(row, 0, this.lines.length - 1));
+    this.owner.edit.state.set_selected_range(this.range());
+    this.owner.edit.state.focus();
+  }
 
   rowAt(offset) {
     const starts = this.starts;
@@ -159,7 +241,7 @@ export class SourcePreview {
     const rowHeight = this.rowHeight || Math.ceil(settings().font_size * 1.62);
     const height = this.scroll.viewport_size().height || this.owner.previewHeight || 500;
     const page = Math.max(1, Math.floor(height / rowHeight));
-    const top = Math.floor(this.scroll.offset().y / rowHeight);
+    const top = this.rowFromY(this.scroll.offset().y, rowHeight);
     const nextTop = center
       ? clamp(row - Math.floor(page / 2), 0, Math.max(0, this.lines.length - page))
       : clamp(top, Math.max(0, row - page + 1), row);
@@ -167,6 +249,7 @@ export class SourcePreview {
     const edge = center ? (nextTop > top ? nextTop + page - 1 : nextTop) : row;
     this.first = Math.floor(nextTop / 12) * 12;
     this.revealEdge = edge;
+    this.revealHeight = 0;
     this.scroll.scroll_to_item(1);
   }
 
@@ -174,47 +257,64 @@ export class SourcePreview {
     if (this.sync || this.closed) return;
     this.sync = cx.timer.after(20, cx => {
       this.sync = null;
-      const row = Math.floor(this.scroll.offset().y / this.rowHeight);
+      const row = this.rowFromY(this.scroll.offset().y);
       const first = Math.floor(row / 12) * 12;
       if (first !== this.first) { this.first = first; cx.notify(); }
     });
   }
 
   visibleContent(colors,gutter) {
-    const {start,end} = this.visibleRows(), rows=[];
-    if (start) rows.push(div().id("source-before").h(start*this.rowHeight).flex_none());
-    for (let i=start;i<end;i++) rows.push(this.row(i,colors));
-    if (end<this.lines.length) rows.push(div().id("source-after").h((this.lines.length-end)*this.rowHeight).flex_none());
+    const {start,end} = this.visibleRows(), rows=[], peek = this.peek;
+    const before = this.rowTop(start), after = this.rowTop(this.lines.length) - this.rowTop(end);
+    if (before) rows.push(div().id("source-before").h(before).flex_none());
+    for (let i=start;i<end;i++) {
+      rows.push(this.row(i,colors));
+      if (peek && i === peek.end - 1) rows.push(div().id("change-peek-space").h(peek.height).flex_none());
+    }
+    if (after > 0) rows.push(div().id("source-after").h(after).flex_none());
     return rows.concat(this.gutterColumn(start, end, colors, gutter));
   }
 
   // Line numbers are one text block per color, with each line one row high.
+  // An open change peek splits them into the rows above and below it.
   gutterColumn(start, end, colors, gutter) {
-    const rh = this.rowHeight, layers = { plain: [], A: [], M: [] }, out = [];
-    let bar = null;
-    const mark = (i, kind) => {
-      if (bar && (bar.kind !== kind || bar.end !== i)) {
-        out.push(div().absolute().left(1).top(bar.start*rh).h((bar.end-bar.start)*rh).w(4)
-          .bg(bar.kind === "A" ? colors.added : colors.modified).tooltip(bar.kind === "A" ? "Added line" : "Modified line"));
+    const rh = this.rowHeight, below = this.peek?.end ?? -1, out = [];
+    let bar = null, layers = null;
+    const column = (lines, color, top) => div().absolute().top(top).left(0).w(gutter).pr(10).text_right()
+      .line_height(rh + "px").text_color(color).child(lines.join("\n"));
+    const numbers = () => {
+      if (!layers) return;
+      out.push(column(layers.plain, colors.gutter, layers.top));
+      if (layers.added) out.push(column(layers.A, colors.added, layers.top));
+      if (layers.modified) out.push(column(layers.M, colors.modified, layers.top));
+      layers = null;
+    };
+    const mark = (i, range) => {
+      if (bar && (bar.range !== range || bar.end !== i || i === below)) {
+        const added = bar.range.kind === "A";
+        out.push(div().absolute().left(0).top(this.rowTop(bar.start)).h((bar.end-bar.start)*rh).w(MARK_WIDTH).pl(1)
+          .cursor_pointer().tooltip((added ? "Added line" : "Modified line") + " · Click to show the change")
+          .child(div().w(4).h_full().bg(added ? colors.added : colors.modified)));
         bar = null;
       }
-      if (kind) { bar ??= { kind, start: i, end: i }; bar.end = i + 1; }
+      if (range) { bar ??= { range, start: i, end: i }; bar.end = i + 1; }
     };
     for (let i = start; i < end; i++) {
-      const kind = this.marks?.kind(i), deleted = this.marks?.deleted.get(i), n = String(i+1);
+      if (i === below) numbers();
+      const range = this.marks?.rangeAt(i), kind = range?.kind, deleted = this.marks?.deleted.get(i), n = String(i+1);
+      layers ??= { top: this.rowTop(i), plain: [], A: [], M: [] };
       layers.plain.push(kind ? "\u00a0" : n);
       layers.A.push(kind === "A" ? n : "\u00a0");
       layers.M.push(kind === "M" ? n : "\u00a0");
-      mark(i, kind);
-      if (deleted) out.push(div().absolute().left(0).top(i*rh + (deleted.bottom ? rh-3 : 0)).w(8).h(3).bg(colors.deleted)
-        .tooltip("Deleted lines: " + deleted.count));
+      if (kind === "A") layers.added = true;
+      if (kind === "M") layers.modified = true;
+      mark(i, range);
+      if (deleted) out.push(div().absolute().left(0).top(this.rowTop(i)).w(MARK_WIDTH).h(rh).cursor_pointer()
+        .tooltip("Deleted lines: " + deleted.count + " · Click to show the change")
+        .child(div().absolute().left(0).top(deleted.bottom ? rh-3 : 0).w(8).h(3).bg(colors.deleted)));
     }
     mark(end, null);
-    const column = (lines, color) => div().absolute().top(start*rh).left(0).w(gutter).pr(10).text_right()
-      .line_height(rh + "px").text_color(color).child(lines.join("\n"));
-    out.unshift(column(layers.plain, colors.gutter));
-    if (this.marks?.ranges.some(r => r.kind === "A" && r.end > start && r.first < end)) out.push(column(layers.A, colors.added));
-    if (this.marks?.ranges.some(r => r.kind === "M" && r.end > start && r.first < end)) out.push(column(layers.M, colors.modified));
+    numbers();
     return out;
   }
 
@@ -235,7 +335,7 @@ export class SourcePreview {
     if (this.card) { this.card = null; cx?.notify(); }
   }
 
-  release() { this.closed = true; this.service?.close(); this.git?.delay?.cancel(); this.analysisDelay?.cancel(); this.sync?.cancel(); this.dismiss(); this.scroll.release(); }
+  release() { this.closed = true; this.peek = null; this.service?.close(); this.git?.delay?.cancel(); this.analysisDelay?.cancel(); this.sync?.cancel(); this.dismiss(); this.scroll.release(); }
 
   hover(row, token, cx, delay = 280) {
     const key = row + "/" + token[0];
@@ -289,7 +389,7 @@ export class SourcePreview {
     const scroll = this.scroll.offset();
     let row, token;
     if (x >= 0 && x < this.viewSize.width && y >= 0 && y < this.viewSize.height &&
-        y + scroll.y < this.lines.length * this.rowHeight) {
+        y + scroll.y < this.rowTop(this.lines.length) && !this.inPeek(y + scroll.y)) {
       const hit = this.pointAt(x + scroll.x, y + scroll.y, false);
       row = hit.row;
       if (row === card.row && hit.offset >= card.start && hit.offset < card.end) {
@@ -324,7 +424,7 @@ export class SourcePreview {
   }
 
   pointAt(left, top, nearest) {
-    const row = clamp(Math.floor(top / this.rowHeight), 0, this.lines.length - 1);
+    const row = clamp(this.rowFromY(top), 0, this.lines.length - 1);
     const cell = (left - this.gutter) / this.cell, line = this.lines[row];
     if (cell < 0) return { row, offset: nearest ? 0 : -1 };
     let column = 0, x = 0;
@@ -359,6 +459,14 @@ export class SourcePreview {
 
   pointerDown(e, cx) {
     this.owner.completion?.dismiss(cx);
+    const zoom = settings().zoom || 1, x = e.local_position.x / zoom, y = e.local_position.y / zoom;
+    if (this.inPeek(y)) return;
+    const change = x < MARK_WIDTH ? this.changeAt(this.rowFromY(y)) : -1;
+    if (change >= 0) {
+      if (this.owner.selected()) cx.stop_propagation();
+      this.togglePeek(change, cx);
+      return;
+    }
     const { row, offset } = this.point(e), line = this.lines[row], base = this.lineStart(row);
     if (e.click_count >= 3) { this.anchor = base; this.end = base + line.length; }
     else if (e.click_count === 2) {
@@ -386,7 +494,8 @@ export class SourcePreview {
       return;
     }
     if (this.card || e.pressed_button) return;
-    const { row, offset } = this.point(e, false), symbol = this.symbolAt(row, offset);
+    const { row, offset } = this.point(e, false);
+    const symbol = this.inPeek(e.local_position.y / zoom) ? null : this.symbolAt(row, offset);
     const key = symbol ? row + "/" + symbol[0] : null;
     if (key === (this.hot?.key ?? null)) return;
     this.hot = symbol ? { key, row, start: symbol[0], end: symbol[1] } : null;
@@ -397,6 +506,7 @@ export class SourcePreview {
 
   pointerUp(e, cx) {
     if (!(isMac() ? e.modifiers.platform : e.modifiers.control)) return;
+    if (this.inPeek(e.local_position.y / (settings().zoom || 1))) return;
     const { row, offset } = this.point(e, false), symbol = this.symbolAt(row, offset);
     if (!symbol) return;
     this.anchor = this.end = this.lineStart(row) + symbol[0];
@@ -408,11 +518,31 @@ export class SourcePreview {
       .child(div().absolute().left(0).top(2).bottom(2).w(1.5).bg(colors.foreground));
   }
 
-  // Colored runs of a row, merged by color. They depend only on the line and its tokens.
+  lex(i) {
+    if (!this.canNavigate || this.tokens[i] || this.fallback[i]) return;
+    // A jump can land thousands of lines beyond the last painted row.
+    if (!this.lexer || i < this.nextLexRow || i - this.nextLexRow > 500) {
+      this.nextLexRow = Math.max(0, i - 80);
+      if (this.python && this.lines.length <= 5000) this.typeNames ??= typeNamesIn(this.lines);
+      this.lexer = initialTokens(this.owner.file, this.lines, this.nextLexRow, this.typeNames);
+    }
+    while (this.nextLexRow <= i) this.fallback[this.nextLexRow++] = this.lexer.next().value;
+  }
+
+  // Colored runs of a row. They depend only on the line and its tokens.
   runs(i, colors) {
     const cached = this.runCache[i];
     if (cached) return cached;
-    const line = this.lines[i], analyzed = this.tokens[i], runs = [];
+    this.lex(i);
+    const analyzed = this.tokens[i], base = analyzed ?? this.fallback[i] ?? [], layer = this.semantic[i];
+    const runs = this.lineRuns(this.lines[i], layer?.length ? overlayTokens(base, layer) : base, colors);
+    runs.fallback = !analyzed;
+    return this.runCache[i] = runs;
+  }
+
+  // Runs merged by color, with tabs and spaces as drawn.
+  lineRuns(line, tokens, colors) {
+    const runs = [];
     let start = 0, column = 0;
     const add = (end, color) => {
       if (end <= start) return;
@@ -421,14 +551,12 @@ export class SourcePreview {
       else runs.push({ start, end, column, color, text });
       column += text.length; start = end;
     };
-    const base = analyzed ?? this.fallback[i] ?? [], layer = this.semantic[i];
-    for (const [a, b, kind] of layer?.length ? overlayTokens(base, layer) : base) {
+    for (const [a, b, kind] of tokens) {
       add(a, colors.foreground);
       add(b, (kind && kind[0] === "#" ? kind : colors[kind]) || colors.foreground);
     }
     add(line.length, colors.foreground);
-    runs.fallback = !analyzed;
-    return this.runCache[i] = runs;
+    return runs;
   }
 
   parts(i, colors) {
@@ -465,15 +593,6 @@ export class SourcePreview {
   }
 
   row(i, colors) {
-    if (this.canNavigate && !this.tokens[i] && !this.fallback[i]) {
-      // A jump can land thousands of lines beyond the last painted row.
-      if (!this.lexer || i < this.nextLexRow || i - this.nextLexRow > 500) {
-        this.nextLexRow = Math.max(0, i - 80);
-        if (this.python && this.lines.length <= 5000) this.typeNames ??= typeNamesIn(this.lines);
-        this.lexer = initialTokens(this.owner.file, this.lines, this.nextLexRow, this.typeNames);
-      }
-      while (this.nextLexRow <= i) this.fallback[this.nextLexRow++] = this.lexer.next().value;
-    }
     return h_flex().h(this.rowHeight).flex_none().children(this.parts(i, colors));
   }
 
@@ -484,6 +603,8 @@ export class SourcePreview {
     if (this.runColors !== t.background) { this.runColors = t.background; this.runCache = []; }
     this.size = font.font_size; this.rowHeight=Math.ceil(this.size*1.62);
     this.cell ||= this.size * 0.6;
+    if (this.peek && !this.peek.sync()) this.peek = null;
+    this.peek?.layout(this.rowHeight, this.viewSize?.height);
     const gutter = this.gutter = Math.ceil((String(this.lines.length).length+2)*this.size*.66)+8;
     const rows = this.visibleContent(colors, gutter);
     const row = this.rowAt(this.end);
@@ -520,7 +641,7 @@ export class SourcePreview {
         // Shape the prefix in the code font. The target includes the gutter
         // so returning to the start of a line brings its number back into view.
         .child(div().flex_none().h(0).whitespace_nowrap().invisible().child(visual(prefix, 0)))
-        .child(div().flex_none().mt(this.revealEdge * this.rowHeight).w(gutter + 4).h(this.rowHeight))
+        .child(div().flex_none().mt(this.rowTop(this.revealEdge)).w(gutter + 4).h(this.revealHeight || this.rowHeight))
         .child(v_flex().id("source-content").absolute().top(0).left(0).min_w_full().pl(gutter).pb(12)
           .whitespace_nowrap().text_color(colors.foreground).cursor_text()
           .on_mouse_down("left", (e, cx) => this.pointerDown(e, cx))
@@ -535,7 +656,8 @@ export class SourcePreview {
           .child(div().id("source-cell").absolute().top(0).left(0).invisible().child("0".repeat(64))
             .on_size_change(size => { if (size.width > 0) this.cell = size.width / (settings().zoom || 1) / 64; }))
           .child(div().flex_none().h(0).pr(12).invisible().child(this.widthSample))
-          .children(rows)))
+          .children(rows)
+          .when(Boolean(this.peek), el => el.child(this.peek.render(colors, t, font)))))
       .child(Scrollbar.new("source-lines").mode("always").absolute().inset_0())
       .when(Boolean(this.card && !this.owner.completion?.items),el=>el.child(hoverPopup(this, colors, t, font)))
       .when(Boolean(this.owner.completion?.items), el => el.child(this.owner.completion.popup(this)));

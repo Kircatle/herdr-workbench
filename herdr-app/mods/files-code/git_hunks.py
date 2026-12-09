@@ -1,4 +1,7 @@
-"""Report zero-context Git hunk coordinates for two normalized editor buffers."""
+"""Report zero-context Git hunk coordinates for two normalized editor buffers.
+
+Each hunk is [old count, new start, new count, old start] in Git's numbering.
+"""
 import json
 from pathlib import Path
 import re
@@ -18,9 +21,9 @@ def hunks(before, after):
         )
     if result.returncode not in (0, 1):
         raise RuntimeError("Cannot compare editor text")
-    header = rb"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@"
-    return [[int(old or 1), int(start), int(new or 1)]
-            for old, start, new in re.findall(header, result.stdout, re.MULTILINE)]
+    header = rb"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@"
+    return [[int(old or 1), int(start), int(new or 1), int(old_start)]
+            for old_start, old, start, new in re.findall(header, result.stdout, re.MULTILINE)]
 
 
 if __name__ == "__main__":

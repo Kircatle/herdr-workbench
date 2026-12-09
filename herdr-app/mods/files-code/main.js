@@ -256,6 +256,8 @@ export default class Files extends View {
         if (command === "definition" && this.selected()) this.jump(cx);
         if (command === "complete" && this.selected()) this.completion?.trigger(cx);
         if (command === "back" && this.selected()) this.back(cx);
+        if ((command === "next_change" || command === "previous_change") && this.selected() && this.rich && !this.plain)
+          this.rich.stepPeek(command === "next_change" ? 1 : -1, cx);
         if (command === "focus") (this.edit?.state ?? this.handle).focus();
       }
     });
@@ -1158,6 +1160,8 @@ export default class Files extends View {
           cx.stop_propagation(); this.jump(cx);
         } else if (semantic && e.key === "escape" && this.rich.card) {
           this.rich.dismiss(cx); cx.stop_propagation();
+        } else if (semantic && e.key === "escape" && this.rich.peek) {
+          this.rich.closePeek(cx); cx.stop_propagation();
         } else if (e.key === "left" && e.modifiers.alt && canGoBack) {
           cx.stop_propagation(); this.back(cx);
         } else if (semantic && !this.followingKeys) {

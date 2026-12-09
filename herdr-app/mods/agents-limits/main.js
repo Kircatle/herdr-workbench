@@ -62,11 +62,46 @@ const kidStatus = (k, listed) => {
 };
 const SORTS = [
   { id: "priority", label: "Priority", icon: "clock" },
-  { id: "grouped", label: "Grouped by space", icon: "layers" },
+  { id: "grouped", label: "По пространствам", icon: "layers" },
 ];
 const sortOf = () => SORTS.find((s) => s.id === shared("agents.sort")) ?? SORTS[0];
 const SECTION = { 4: "Needs you", 3: "Done", 2: "Working", 1: "Idle" };
 const SECTION_STATUS = { 4: "blocked", 3: "done", 2: "working" };
+
+function sectionRank(agent, subs, listed) {
+  // A helper's done is its own row's news: it doesn't pull a working parent out of Working.
+  return subs.reduce((rank, { t }) => {
+    const status = kidStatus(t, listed);
+    return Math.max(rank, RANK[status === "done" ? "idle" : status] ?? 0);
+  }, RANK[agent.status] ?? 0);
+}
+
+function openCloseMenu(cx, actions, excludePinned = false) {
+  cx.stop_propagation();
+  if (!actions.length) return;
+  openOverlay({ mod: "agents-limits", kind: "popup", width: actions[0].space ? 420 : 230, height: 12 + 31 * Math.min(actions.length, 10),
+    props: { closeMenu: { actions, excludePinned } } });
+}
+
+function openSpaceMenu(cx, spaceId) {
+  const members = new Map();
+  for (const agent of agents()) {
+    if (spaceId && agent.space !== spaceId) continue;
+    if (!members.has(agent.space)) members.set(agent.space, []);
+    members.get(agent.space).push(agent.address);
+  }
+  const choices = spaces().filter(s => members.has(s.id));
+  const actions = choices.map(s => {
+    const duplicateName = choices.some(other => other.id !== s.id && other.name === s.name);
+    return { space: s.id, addresses: members.get(s.id),
+      label: `Закрыть агентов в пространстве "${s.name}"${duplicateName ? ` · ${s.index}` : ""}` };
+  });
+  openCloseMenu(cx, actions);
+}
+
+function agentMenu(address, parent) {
+  return (_event, cx) => openCloseMenu(cx, [{ addresses: [address], parent }]);
+}
 
 function duration(ms) {
   const m = Math.floor(ms / 60000);
@@ -84,7 +119,7 @@ function icon(p, size, color) {
 
 export default class Agents extends View {
   init(_props, cx) {
-    if (props()?.sortMenu) return;
+    if (props()?.sortMenu || props()?.closeMenu) return;
     this.limits = new AgentLimits();
     this.folded = new Set();
     // Each agent's last state and when it changed (ms), kept across restarts.
@@ -138,8 +173,50 @@ export default class Agents extends View {
     return a.since ?? this.changed[a.address]?.at ?? 0;
   }
 
-  rank(a) {
-    return RANK[a.status] ?? 0;
+  closeTargets(action, list, all, listed, excludePinned) {
+    if (!action.rank) {
+      const [address] = action.addresses;
+      const present = action.parent
+        ? all.some(t => t.address === address && t.state === "live" && t.parent === action.parent)
+        : listed.has(address);
+      return present ? [address] : [];
+    }
+    const original = new Set(action.addresses);
+    return list.filter(a => original.has(a.address) && !(excludePinned && a.pinned)
+      && (sectionRank(a, this.tree(all, a.address), listed) || RANK.idle) === action.rank)
+      .map(a => a.address);
+  }
+
+  closeMenu(t, menu) {
+    // Intersect the original targets with the current section, including on the final click.
+    const targets = () => {
+      const list = agents();
+      if (menu.actions[0]?.space) {
+        const spaceByAddress = new Map(list.map(a => [a.address, a.space]));
+        return menu.actions.map(({ space, addresses }) => addresses.filter(address => spaceByAddress.get(address) === space));
+      }
+      const all = terminals();
+      const listed = new Map(list.map(a => [a.address, a.status]));
+      return menu.actions.map(action => this.closeTargets(action, list, all, listed, menu.excludePinned));
+    };
+    const current = targets();
+    return v_flex().id("agent-close-actions").size_full().min_h(0).p(5).bg(t.popover).text_size(12.8)
+      .when(menu.actions.length > 10, el => el.overflow_y_scrollbar())
+      .children(menu.actions.map((action, i) => {
+        const count = current[i].length;
+        const label = action.label ?? (action.rank ? `Закрыть всех в ${SECTION[action.rank]}` : "Закрыть агента");
+        return h_flex().id(`close-agents-${action.space || action.rank || "one"}`).h(31).flex_none().px(8).gap(9).rounded(7).items_center()
+          .text_color(count ? t.foreground : t.dim)
+          .when(count > 0, el => el.cursor_pointer().hover(s => s.bg(t.hover)).on_click(() => {
+            const addresses = targets()[i];
+            closeOverlay(props().overlay);
+            for (const terminal of addresses) run("terminal.kill", { terminal });
+          }))
+          .child(svg("mods/workspace-chrome/x.svg").size(14).flex_none().text_color(t.dim))
+          .child(div().flex_1().min_w(0).truncate().child(label))
+          .when(Boolean(action.space), el => el.tooltip(label))
+          .when(Boolean(action.space || action.rank), el => el.child(div().text_color(t.dim).child(String(count))));
+      }));
   }
 
   sortMenu(t) {
@@ -202,6 +279,7 @@ export default class Agents extends View {
       .text_size(12.5)
       .when(on, (el) => el.bg(t.raised))
       .hover((s) => s.bg(t.hover))
+      .on_mouse_down("right", agentMenu(k.address, k.parent))
       .on_click(() => (this.listed.has(k.address) ? run("pane.focus", { terminal: k.address }) : this.peek(k.address)))
       .children(s.lines.map(l => div().self_start().mt(-4).w(9).h(17).mr(4).flex_none()
         .when(Boolean(l), el => el.border_l(1.5).border_color(t.input))
@@ -225,6 +303,7 @@ export default class Agents extends View {
   render(cx) {
     const t = theme();
     if (props()?.sortMenu) return this.sortMenu(t);
+    if (props()?.closeMenu) return this.closeMenu(t, props().closeMenu);
     const collapsed = narrow();
     const sort = sortOf();
     let list = agents();
@@ -242,9 +321,7 @@ export default class Agents extends View {
     const tabCounts = new Map();
     for (const a of list) tabCounts.set(a.tab, (tabCounts.get(a.tab) ?? 0) + 1);
     const byPriority = sort.id === "priority";
-    // A helper's done is its own row's news: it doesn't pull a working parent out of Working.
-    const kidRank = (k) => { const s = kidStatus(k, this.listed); return RANK[s === "done" ? "idle" : s] ?? 0; };
-    const urgency = new Map(list.map((a) => [a.address, Math.max(this.rank(a), ...this.tree(all, a.address).map((s) => kidRank(s.t)))]));
+    const urgency = new Map(list.map(a => [a.address, sectionRank(a, this.tree(all, a.address), this.listed)]));
     const rankOf = (a) => urgency.get(a.address);
     if (byPriority) list = [...list].sort((x, y) => rankOf(y) - rankOf(x) || this.since(y) - this.since(x) || y.seq - x.seq);
     const pinned = list.filter((a) => a.pinned);
@@ -323,6 +400,7 @@ export default class Agents extends View {
           .gap(4)
           .when(a.focused, (el) => el.bg(t.selected))
           .hover((s) => s.bg(t.hover))
+          .on_mouse_down("right", agentMenu(a.address))
           .on_click(() => run("pane.focus", { pane: a.pane }))
           .child(div().flex_1().min_w(0).whitespace_nowrap().text_right().text_color(a.focused ? t.foreground : t.muted).child(String(i + 1)))
           .child(h_flex().w(14).flex_none().items_center().justify_center().child(this.status(t, a, true)));
@@ -369,6 +447,7 @@ export default class Agents extends View {
           cx.notify();
         })
         .on_click(() => run("pane.focus", { pane: a.pane }))
+        .on_mouse_down("right", agentMenu(a.address))
         .when(Boolean(pic), el => el.child(div().id(`agent-fold-${a.address}`)
           .when(subs.length > 0, el => el.on_click((_e, cx) => {
             cx.stop_propagation();
@@ -392,8 +471,15 @@ export default class Agents extends View {
       const r = rankOf(a) || RANK.idle;
       const id = byPriority ? `sec-${r}` : `sp-${a.space}`;
       if (groups.at(-1)?.id === id) groups.at(-1).members.push(a);
-      else groups.push({ id, label: byPriority ? SECTION[r] : a.space_name || "", status: byPriority ? SECTION_STATUS[r] : null, members: [a] });
+      else groups.push({ id, rank: byPriority ? r : null, label: byPriority ? SECTION[r] : a.space_name || "", status: byPriority ? SECTION_STATUS[r] : null, members: [a] });
     }
+
+    const closeGroup = (rank, members) => ({ rank, addresses: members.map(a => a.address) });
+    const panelMenu = (_event, cx) => {
+      if (!byPriority) return openSpaceMenu(cx);
+      openCloseMenu(cx, [RANK.idle, RANK.working].map(rank =>
+        closeGroup(rank, list.filter(a => (rankOf(a) || RANK.idle) === rank))));
+    };
 
     // A group's header; it folds the group. Folded, it says how many and the most urgent state.
     const header = (g) => {
@@ -411,6 +497,11 @@ export default class Agents extends View {
         .font_medium()
         .cursor_pointer()
         .hover((s) => s.text_color(t.foreground))
+        .on_mouse_down("right", (_event, cx) => {
+          if (!byPriority && g.id !== "pinned") openSpaceMenu(cx, g.members[0].space);
+          else if (g.rank === RANK.idle || g.rank === RANK.working) openCloseMenu(cx, [closeGroup(g.rank, g.members)], true);
+          else cx.stop_propagation();
+        })
         .on_click((_e, cx) => {
           open ? this.folded.add(g.id) : this.folded.delete(g.id);
           cx.notify();
@@ -427,6 +518,8 @@ export default class Agents extends View {
       : groups.flatMap((g) => [header(g), ...(this.folded.has(g.id) ? [] : g.members.flatMap(withKids))]);
 
     return v_flex()
+      .id("agents-panel")
+      .on_mouse_down("right", panelMenu)
       .size_full()
       .min_h(0)
       .bg(t.chrome)

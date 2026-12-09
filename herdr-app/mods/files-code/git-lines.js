@@ -30,25 +30,32 @@ function singleHunk(before, after) {
   while (oldEnd > first && newEnd > first && before[oldEnd - 1] === after[newEnd - 1]) { oldEnd--; newEnd--; }
   const old = oldEnd - first, count = newEnd - first;
   if (old && count && (old !== 1 || count !== 1)) return null;
-  return [old, count ? first + 1 : first, count];
+  return [old, count ? first + 1 : first, count, old ? first + 1 : first];
 }
 
+// Hunks are [old count, new start, new count, old start] in Git's numbering.
+// `source` and `base` are the two texts they compare.
 export class LineMarks {
-  constructor(hunks, rows) {
+  constructor(hunks, rows, source, base) {
     this.ranges = [];
     this.deleted = new Map();
-    for (const [old, start, count] of hunks) {
-      const first = count ? start - 1 : start, paired = Math.min(old, count);
-      if (paired) this.ranges.push({ first, end: first + paired, kind: "M" });
-      if (count > paired) this.ranges.push({ first: first + paired, end: first + count, kind: "A" });
+    this.hunks = [];
+    this.source = source;
+    this.base = base;
+    for (const [old, start, count, oldStart] of hunks) {
+      if (!old && !count) continue;
+      const first = count ? start - 1 : start, paired = Math.min(old, count), hunk = this.hunks.length;
+      this.hunks.push({ first, count, old, oldFirst: old ? oldStart - 1 : oldStart });
+      if (paired) this.ranges.push({ first, end: first + paired, kind: "M", hunk });
+      if (count > paired) this.ranges.push({ first: first + paired, end: first + count, kind: "A", hunk });
       if (old > count) {
         const boundary = first + count;
-        this.deleted.set(Math.min(boundary, rows - 1), { bottom: boundary >= rows, count: old - count });
+        this.deleted.set(Math.min(boundary, rows - 1), { bottom: boundary >= rows, count: old - count, hunk });
       }
     }
   }
 
-  kind(row) {
+  rangeAt(row) {
     let lo = 0, hi = this.ranges.length;
     while (lo < hi) {
       const mid = (lo + hi) >>> 1;
@@ -56,7 +63,12 @@ export class LineMarks {
       else hi = mid;
     }
     const range = this.ranges[lo];
-    return range && range.first <= row ? range.kind : null;
+    return range && range.first <= row ? range : null;
+  }
+
+  baseLines() {
+    if (!this.base?.text) return [];
+    return this.base.lines ??= this.base.text.split("\n");
   }
 }
 
@@ -99,7 +111,7 @@ export class DocumentGit {
     if (!this.base.text) {
       const { source, lines } = this.rich;
       const count = lines.length - Number(source.endsWith("\n"));
-      this.rich.marks = new LineMarks([[0, 1, count]], lines.length);
+      this.rich.marks = new LineMarks([[0, 1, count, 0]], lines.length, source, this.base);
       cx.notify();
       return;
     }
@@ -108,7 +120,7 @@ export class DocumentGit {
       this.base.lines ??= this.base.text.split("\n");
       const hunk = singleHunk(this.base.lines, lines);
       if (hunk) {
-        this.rich.marks = new LineMarks([hunk], lines.length);
+        this.rich.marks = new LineMarks([hunk], lines.length, source, this.base);
         cx.notify();
         return;
       }
@@ -128,7 +140,7 @@ export class DocumentGit {
         const result = await withInput(JSON.stringify([base.text, source]), stage =>
           exec("python3", ["-IB", appHome() + "/mods/files-code/git_hunks.py", stage]));
         if (!rich.closed && source === rich.source && this.base === base && result.code === 0) {
-          rich.marks = new LineMarks(JSON.parse(result.stdout), rich.lines.length);
+          rich.marks = new LineMarks(JSON.parse(result.stdout), rich.lines.length, source, base);
           cx.notify();
         }
       } catch { /* Editing remains available when the comparison helper is unavailable. */ }

@@ -11,6 +11,8 @@
   "mod:files-code": {
     "cmd-s": "files-code.save",
     "ctrl-s": "files-code.save",
-    "ctrl--": "files-code.back"
+    "ctrl--": "files-code.back",
+    "alt-f3": "files-code.next_change",
+    "alt-shift-f3": "files-code.previous_change"
   }
 }
