@@ -4,8 +4,9 @@ import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, Editor } from "gpui-base";
 import { spaces, panes, focused, exec, home, pickFolder, readTextFile, watchFolder, theme, settings, window, checking, nextCommand, props, run, shared, setShared } from "herdr";
 
-import { absolute, canResolve, configuredServer, cursorPosition, definition, LanguageService, pythonProject, sourceTokens } from "./navigation.js";
+import { absolute, canResolve, cursorPosition, definition, LanguageService, pythonProject, sourceTokens } from "./navigation.js";
 
+import { languageOptions, pinnedServer, ServerPicker } from "./server-picker.js";
 import { FileEdit, diskText, readDraft } from "./edit.js";
 import { CompletionMenu } from "./completion.js";
 import { SourcePreview } from "./preview.js";
@@ -60,6 +61,10 @@ async function repoStatus(root, on, { after, visiting, urgent, allowInactive }, 
 // The pane id survives tab renames, moves and app restarts.
 const fileIndex = () => shared("files-code.documents") ?? {};
 const editors = new Set();
+// All editor copies in a space share its jump history. A newly focused pane
+// consumes the requested position once its own buffer is ready.
+const jumpHistories = new Map();
+let pendingJump = null;
 // One-shot handoff from the tree to the new pane. File contents stay in memory.
 let readyFile = null;
 const inside = (path, parent) => path === parent || path.startsWith(parent + "/");
@@ -109,16 +114,19 @@ function location(previous) {
   if (remote) return { cwd: remote.root, on: remote.machine, space: space?.id, standIn: true };
   return { cwd, on, space: space?.id };
 }
-function filePane(space, path, on) {
+function filePane(space, path, on, preferred) {
   const index = fileIndex();
   const tabs = new Map(space.tabs.map(tab => [tab.id, tab]));
-  return panes().find(pane => {
+  const matches = panes().filter(pane => {
     const tab = tabs.get(pane.tab), doc = index[pane.pane];
     if (pane.mod !== "files-code" || !tab) return false;
     // A tab title alone cannot distinguish identical paths on the two hosts.
-    return doc ? doc.on === on && absolute(doc.root, doc.file) === path
-      : !space.machine && !standIn(space.folder) && !on && tab.name === path;
+    if (!doc) return !space.machine && !standIn(space.folder) && !on && pathKey(tab.name) === pathKey(path);
+    if ((doc.on ?? null) !== (on ?? null)) return false;
+    return pathKey(absolute(doc.root, doc.file)) === pathKey(path) || (pane.pane === preferred &&
+      doc.currentFile && pathKey(absolute(doc.root, doc.currentFile)) === pathKey(path));
   });
+  return matches.find(pane => pane.pane === preferred) ?? matches[0];
 }
 
 function focusFile(pane) {
@@ -230,9 +238,9 @@ async function directory(path, on) {
 
 export default class Files extends View {
   init(_props, cx) {
+    if (props()?.serverPicker && !checking()) { this.serverMenu = new ServerPicker(props().serverPicker, cx); return; }
     this.saved = new Map();
     this.entries = new Map(); this.folders = new Set(); this.pending = new Set(); this.gitTree = new GitTree();
-    this.history = [];
     this.tokenCache = new Map();
     this.handle = cx.focus_handle();
     this.document = props()?.file ? props() : null;
@@ -242,7 +250,6 @@ export default class Files extends View {
       for (;;) {
         const command = await nextCommand();
         if (command === "reopen" && this.document && this.selected() && this.file !== this.document.file) {
-          this.history = [];
           this.show(this.document.file, cx);
         }
         if (command === "save" && this.selected()) this.edit?.save(cx);
@@ -306,7 +313,10 @@ export default class Files extends View {
     this.paneId = pane.pane;
     const live = new Set(panes().map(p => p.pane));
     const next = Object.fromEntries(Object.entries(index).filter(([id]) => live.has(id)));
-    next[pane.pane] = { root, file, on };
+    const doc = { root, file, on };
+    if (pendingJump?.projectFile && pendingJump.space === f.space && pendingJump.on === on &&
+        pendingJump.path === pathKey(absolute(root, file))) doc.projectFile = pendingJump.projectFile;
+    next[pane.pane] = doc;
     setShared("files-code.documents", next);
   }
 
@@ -331,6 +341,13 @@ export default class Files extends View {
     const index = fileIndex(), doc = index[this.paneId];
     if (!doc || !this.file || (doc.currentFile ?? doc.file) === this.file) return;
     setShared("files-code.documents", { ...index, [this.paneId]: { ...doc, currentFile: this.file } });
+  }
+
+  publishLanguage() {
+    const docs = fileIndex(), doc = docs[this.paneId];
+    const info = this.rich?.serverInfo ?? null;
+    if (doc && JSON.stringify(doc.serverInfo ?? null) !== JSON.stringify(info))
+      setShared("files-code.documents", { ...docs, [this.paneId]: { ...doc, serverInfo: info } });
   }
 
   publishBufferMark() {
@@ -710,22 +727,33 @@ export default class Files extends View {
     if (rich.readingConfig) return;
     rich.readingConfig = true;
     cx.spawn(async cx => {
-      let server = null, error = null;
+      let server = null, info = null, error = null;
       try {
-        server = await configuredServer(path);
-        if (/\.py[wi]?$/i.test(path)) {
-          if (rich.pythonRoot === undefined)
-            rich.pythonRoot = await pythonProject(this.root, this.on, this.document?.file ?? this.file);
-          if (rich.pythonRoot) {
-            rich.envKey = JSON.stringify([this.on ?? null, rich.pythonRoot]);
-            rich.interpreter = shared("files-code.pythonEnvironments")?.[rich.envKey]?.interpreter ?? null;
-            server = { ...server, pythonProject: rich.pythonRoot, pythonInterpreter: rich.interpreter };
-          }
+        if (/\.py[wi]?$/i.test(path) && rich.pythonRoot === undefined)
+          rich.pythonRoot = await pythonProject(this.root, this.on, fileIndex()[this.paneId]?.projectFile ?? this.document?.file ?? this.file);
+        const list = await languageOptions({ root: this.root, on: this.on, file: path, pythonRoot: rich.pythonRoot },
+          rich.discoveryCache ??= {});
+        rich.selectionKey = list?.key;
+        rich.pinned = list?.pinned;
+        if (list) {
+          server = list.effective?.server ?? null;
+          info = { file: this.file, pythonRoot: rich.pythonRoot ?? null, label: list.effective?.label ?? "No server" };
+        }
+        if (rich.pythonRoot) {
+          rich.envKey = JSON.stringify([this.on ?? null, rich.pythonRoot]);
+          rich.interpreter = shared("files-code.pythonEnvironments")?.[rich.envKey]?.interpreter ?? null;
+          server = { ...server, pythonProject: rich.pythonRoot, pythonInterpreter: rich.interpreter };
         }
       }
-      catch (e) { error = String(e).replace(/^Error: /, ""); }
+      catch (e) {
+        error = String(e).replace(/^Error: /, "");
+        rich.selectionKey = null;
+        if (canResolve(path)) info = { file: this.file, pythonRoot: rich.pythonRoot ?? null, label: "Setup error" };
+      }
       rich.readingConfig = false;
       if (this.rich !== rich || rich.closed) return;
+      rich.serverInfo = info;
+      this.publishLanguage();
       const key = JSON.stringify([server, error]);
       if (rich.configKey === key) { rich.service?.keepWarm(); return; }
       if (this.languageReady) {
@@ -814,12 +842,51 @@ export default class Files extends View {
     });
   }
 
-  navigate(path, cx, target) {
-    if (path !== this.file || !this.rich) { this.show(path, cx, target); return; }
+  reveal(target, cx) {
+    this.completion?.dismiss(cx);
+    this.rich.dismiss(cx);
     this.rich.reveal(target);
     this.edit.state.focus();
     this.message = "Line " + (target.line + 1) + ", column " + (target.character + 1);
     cx.notify();
+  }
+
+  navigate(space, doc, target, cx, preferredPane) {
+    const { root, on, file, projectFile } = doc, path = absolute(root, file);
+    pendingJump = null;
+    if (this.rich && this.on === doc.on && pathKey(this.edit.path) === pathKey(path)
+        && (!preferredPane || preferredPane === this.paneId)) {
+      this.reveal(target, cx);
+      return;
+    }
+    const pane = filePane(space, path, doc.on, preferredPane);
+    pendingJump = { space: space.id, path: pathKey(path), pane: pane?.pane, on, projectFile, target };
+    this.pin();
+    if (pane) {
+      markTab(space.id, pane.tab, "pinned");
+      run("pane.focus", { pane: pane.pane });
+    } else {
+      // Draft storage is keyed by these same pane props when the tree opens a file.
+      openTab(space, { path, props: { root, on, file } }, { focus: true, kind: "pinned" }, cx);
+    }
+  }
+
+  receiveJump(cx) {
+    const jump = pendingJump;
+    if (this.scheduledJump === jump || !this.selected() || focused().space !== jump.space || this.on !== jump.on) return;
+    if (jump.pane ? jump.pane !== this.paneId : pathKey(absolute(this.root, this.document.file)) !== jump.path) return;
+    if (!this.rich && !this.fileError) return;
+    // Native selection and focus can only change after render.
+    this.scheduledJump = jump;
+    cx.timer.after(0, cx => {
+      this.scheduledJump = null;
+      if (pendingJump !== jump || !this.selected() || (!this.rich && !this.fileError)) return;
+      pendingJump = null;
+      if (pathKey(absolute(this.root, this.file)) !== jump.path) {
+        // A restored draft from an older version can be showing in this pane.
+        this.show(this.document.file, cx, jump.target);
+      } else if (this.rich) this.reveal(jump.target, cx);
+    });
   }
 
   jump(cx) {
@@ -832,20 +899,29 @@ export default class Files extends View {
     const token = (/[\p{L}\p{N}_$]+$/u.exec(line.slice(0, pos.character))?.[0] ?? "")
       + (/^[\p{L}\p{N}_$]+/u.exec(line.slice(pos.character))?.[0] ?? "");
     if (!token) { this.message = "Place the cursor on a symbol"; cx.notify(); return; }
-    const context = this.context, origin = { path: this.file, ...pos, length: end - start };
+    const space = activeSpace();
+    if (!space || !this.selected()) return;
+    const doc = { ...this.document, file: this.file, projectFile: fileIndex()[this.paneId]?.projectFile };
+    const origin = { doc, pane: this.paneId, target: { ...pos, length: end - start } };
     const request = this.lookup = {};
     this.message = "Finding definition…"; cx.notify();
     cx.spawn(async cx => {
       try {
         const dest = await definition(this.rich.service, pos, line, false,
           this.edit.dirty ? this.source : null);
-        if (this.lookup !== request || !this.current(context)) return;
+        if (this.lookup !== request) return;
+        this.message = null;
+        if (!this.selected() || focused().space !== space.id) return;
         if (!dest) { this.message = "No definition found for " + token; return; }
-        const prefix = context.cwd.replace(/[\\/]$/, "") + "/";
-        const path = dest.path.startsWith(prefix) ? dest.path.slice(prefix.length) : dest.path;
-        this.history.push(origin);
-        if (this.history.length > 80) this.history.shift();
-        this.navigate(path, cx, dest);
+        const prefix = pathKey(doc.root).replace(/\/$/, "") + "/";
+        const path = pathKey(dest.path);
+        const next = { root: doc.root, on: doc.on, file: path.startsWith(prefix) ? path.slice(prefix.length) : dest.path };
+        if (this.rich.pythonRoot && /\.py[wi]?$/i.test(path)) next.projectFile = doc.projectFile ?? doc.file;
+        const history = jumpHistories.get(space.id) ?? [];
+        history.push(origin);
+        if (history.length > 80) history.shift();
+        jumpHistories.set(space.id, history);
+        this.navigate(activeSpace(), next, dest, cx);
       } catch (e) {
         if (this.lookup === request) this.message = String(e).replace(/^Error: /, "");
       } finally {
@@ -866,6 +942,7 @@ export default class Files extends View {
   }
 
   close() {
+    if (this.serverMenu) { this.serverMenu.close(); return; }
     this.completion?.dismiss();
     editors.delete(this);
     this.actions?.reset();
@@ -878,9 +955,13 @@ export default class Files extends View {
   }
 
   back(cx) {
-    const from = this.history.pop();
+    const space = activeSpace();
+    if (!space || !this.selected()) return;
+    const from = jumpHistories.get(space.id)?.pop();
     if (!from) return;
-    this.navigate(from.path, cx, from);
+    this.lookup = null;
+    this.message = null;
+    this.navigate(space, from.doc, from.target, cx, from.pane);
     cx.notify();
   }
 
@@ -926,7 +1007,7 @@ export default class Files extends View {
         }
         run("pane.close", { pane: pane.pane });
       }
-      // A definition jump can display a different file in an existing tab.
+      // A legacy draft may still be displayed under its original tab.
       for (const view of editors) {
         if (view.on !== context.on || !view.file || inside(absolute(view.root, view.document.file), from)) continue;
         if (inside(absolute(view.root, view.file), from))
@@ -1026,14 +1107,17 @@ export default class Files extends View {
   }
 
   render(cx) {
+    if (this.serverMenu) return this.serverMenu.render(theme());
+    if (this.rich?.selectionKey && this.rich.pinned !== pinnedServer(this.rich.selectionKey)) this.refreshLanguageServer(cx);
     if (this.rich?.envKey && this.rich.interpreter !==
         (shared("files-code.pythonEnvironments")?.[this.rich.envKey]?.interpreter ?? null)) this.refreshLanguageServer(cx);
     if (this.document) {
-      if (!this.paneId && !checking()) { this.bindDocument(); this.publishFile(); this.publishBufferMark(); }
+      if (!this.paneId && !checking()) { this.bindDocument(); this.publishFile(); this.publishBufferMark(); this.publishLanguage(); }
       if (this.treeNavigation) {
         const path = this.treeNavigation; this.treeNavigation = null;
-        this.history = []; this.show(path, cx);
+        this.show(path, cx);
       }
+      if (pendingJump) this.receiveJump(cx);
     } else if (!checking()) {
       if (JSON.stringify(location(this.context)) !== this.context?.key) this.refresh(cx);
       else this.refreshIfDue(cx);
@@ -1044,12 +1128,14 @@ export default class Files extends View {
       && branch.terminal === focused()?.terminal && (!this.context?.machine || (branch.on === this.on && branch.cwd
         && (branch.cwd === this.root || branch.cwd.startsWith(this.root.replace(/\/$/, "") + "/"))));
     const semantic = this.rich && !this.plain;
+    const canGoBack = this.document && jumpHistories.get(focused()?.space)?.length > 0;
     if (this.completion?.request && !this.completion.current(this.completion.request)) this.completion.dismiss();
     this.completion?.observeCaret(cx);
     const editor = () => Editor.new(this.edit.state).font_family(font.font_family).text_size(font.font_size);
     const header = h_flex().h(42).flex_none().px(10).gap(5).items_center().border_b(1).border_color(t.border)
         .when(Boolean(this.actions), el => el.on_mouse_down("right", (_e, cx) => this.actions.openMenu("", true, cx)))
-        .when(this.history.length > 0, el => el.child(div().id("files-back").w(20).cursor_pointer().text_color(t.muted).on_click((_e, cx) => this.back(cx)).child("←")))
+        .when(Boolean(canGoBack), el => el.child(div().id("files-back").w(20).cursor_pointer().text_color(t.muted)
+          .tooltip("Go Back (Ctrl+-)").on_click((_e, cx) => this.back(cx)).child("←")))
         .when(!this.document, el => el.child(div().font_semibold().child("Files")))
         .child(div().flex_1().min_w(0).truncate().text_right().text_size(12).text_color(t.dim)
           .when(Boolean(this.root), el => el.tooltip(this.root)).child(this.file ?? (this.root?.split(/[\\/]/).pop() || this.root) ?? ""))
@@ -1072,7 +1158,7 @@ export default class Files extends View {
           cx.stop_propagation(); this.jump(cx);
         } else if (semantic && e.key === "escape" && this.rich.card) {
           this.rich.dismiss(cx); cx.stop_propagation();
-        } else if (e.key === "left" && e.modifiers.alt && this.history.length) {
+        } else if (e.key === "left" && e.modifiers.alt && canGoBack) {
           cx.stop_propagation(); this.back(cx);
         } else if (semantic && !this.followingKeys) {
           // A held key repeats without key-ups. The editor moves its caret after this listener.

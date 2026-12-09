@@ -7,7 +7,7 @@ import sys
 
 
 MARKERS = ("pyproject.toml", "setup.py", "setup.cfg", "requirements.txt", "Pipfile",
-           "pyrightconfig.json", ".python-version", ".venv/pyvenv.cfg", "venv/pyvenv.cfg")
+           "pyrightconfig.json", "ty.toml", ".python-version", ".venv/pyvenv.cfg", "venv/pyvenv.cfg")
 
 
 def project_folder(folder, file):

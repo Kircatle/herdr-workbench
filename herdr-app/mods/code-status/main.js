@@ -56,7 +56,11 @@ export default class WorkspaceStatus extends View {
     const project = props()?.pythonProject;
     if (project) { this.menu = new EnvironmentMenu(project, cx); return; }
     cx.spawn(async () => {
-      for (;;) if (await nextCommand() === "python_environment") this.openEnvironment();
+      for (;;) {
+        const command = await nextCommand();
+        if (command === "python_environment") this.openEnvironment();
+        if (command === "language_server") this.openLanguageServer();
+      }
     });
     cx.timer.every(4000, cx => {
       if (window()?.visible !== false) this.refreshBranch(cx, true);
@@ -66,6 +70,25 @@ export default class WorkspaceStatus extends View {
   openEnvironment() {
     if (this.pythonProject) openOverlay({ mod: "code-status", kind: "dialog", width: 550,
       props: { pythonProject: this.pythonProject } });
+  }
+
+  languageTarget() {
+    const doc = this.activeDocument;
+    if (doc) {
+      const file = doc.currentFile ?? doc.file;
+      if (doc.serverInfo?.file !== file) return null;
+      return { root: doc.root, on: doc.on, file, pythonRoot: doc.serverInfo.pythonRoot, label: doc.serverInfo.label };
+    }
+    const project = this.pythonProject;
+    if (!project) return null;
+    const key = JSON.stringify([project.on ?? null, project.root, "python"]);
+    return { root: project.root, on: project.on, file: "__init__.py", pythonRoot: project.root,
+      label: shared("files-code.languageServers")?.[key]?.label ?? "Automatic" };
+  }
+
+  openLanguageServer() {
+    const target = this.languageTarget();
+    if (target) openOverlay({ mod: "files-code", kind: "dialog", width: 525, props: { serverPicker: target } });
   }
 
   refreshPython(root, file, on, poll, cx) {
@@ -99,6 +122,7 @@ export default class WorkspaceStatus extends View {
     const space = spaces().find(s => s.active), focus = focused();
     const pane = focus?.pane && panes().find(p => p.pane === focus.pane);
     const doc = pane?.mod === "files-code" && shared("files-code.documents")?.[pane.pane];
+    this.activeDocument = doc;
     let cwd = pane?.cwd || focus?.cwd || space?.folder, on = space?.machine ?? null;
     if (doc) {
       const file = doc.currentFile ?? doc.file;
@@ -113,7 +137,7 @@ export default class WorkspaceStatus extends View {
       if (remote) { on = remote.machine; cwd = remote.root; }
     }
     if (pane?.mod === "files-code" && !doc) cwd = null;
-    this.refreshPython(doc?.root ?? cwd, doc?.file ?? "", on, poll, cx);
+    this.refreshPython(doc?.root ?? cwd, doc?.projectFile ?? doc?.file ?? "", on, poll, cx);
     const key = JSON.stringify([on, cwd]), target = focus?.pane ?? focus?.terminal;
     if (key !== this.branchContext?.key) {
       this.branchContext = { key, cwd, on };
@@ -164,6 +188,7 @@ export default class WorkspaceStatus extends View {
     const list = agents();
     const needs = list.filter(a => a.status === "blocked").length;
     const project = this.pythonProject;
+    const language = this.languageTarget();
     const environment = project && (selectedEnvironment(project.root, project.on) ?? project.automatic);
     const label = (icon, text) => h_flex().gap(6).items_center().child(svg(`mods/workspace-chrome/${icon}.svg`).size(13)).child(text);
     return h_flex().size_full().px(14).gap(16).items_center().bg(t.chrome).border_t(1).border_color(t.border).text_size(11.8).text_color(t.muted)
@@ -174,6 +199,11 @@ export default class WorkspaceStatus extends View {
       .child(h_flex().gap(6).items_center().child(div().size(6).rounded(3).bg(t.dim)).child(`${list.length} ${list.length === 1 ? "agent" : "agents"}`)
         .when(needs > 0, el => el.child(div().text_color(t.blocked).child(`· ${needs} ${needs === 1 ? "needs" : "need"} you`))))
       .child(div().flex_1())
+      .when(Boolean(language), el => el.child(h_flex().id("language-server").px(6).h_full().gap(5).items_center()
+        .cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground)).tooltip("Select language server")
+        .on_click(() => this.openLanguageServer())
+        .child(div().max_w(185).truncate().child("LSP · " + language.label))
+        .child(svg("mods/files-code/chevron-down.svg").size(10))))
       .when(Boolean(project), el => el.child(h_flex().id("python-environment").px(6).h_full().gap(5).items_center()
         .cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground))
         .tooltip(environment?.interpreter ?? "Select Python environment").on_click(() => this.openEnvironment())

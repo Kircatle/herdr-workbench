@@ -6,6 +6,11 @@
   },
   "palette": [
     {
+      "title": "Select Language Server",
+      "command": "code-status.language_server",
+      "words": "lsp engine language provider"
+    },
+    {
       "title": "Python: Select Environment",
       "command": "code-status.python_environment",
       "words": "venv virtual interpreter"

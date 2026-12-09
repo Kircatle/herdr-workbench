@@ -1,4 +1,5 @@
 """Look up symbols and completions on the machine that owns the file."""
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -37,13 +38,16 @@ def changed_range(old, new):
     return {"range": {"start": position(first), "end": position(a)}, "text": new[first:b]}
 
 
+def jedi_bundles():
+    return (Path.home() / ".vscode/extensions").glob("ms-python.python-*/python_files/lib/jedilsp")
+
+
 def python_script(path, root, text, options=None):
     # The official VS Code Python extension ships Jedi, including its dependencies.
     try:
         import jedi
     except ImportError:
-        bundles = (Path.home() / ".vscode/extensions").glob("ms-python.python-*/python_files/lib/jedilsp")
-        bundles = sorted(bundles, key=lambda p: p.stat().st_mtime, reverse=True)
+        bundles = sorted(jedi_bundles(), key=lambda p: p.stat().st_mtime, reverse=True)
         if not bundles:
             raise ValueError("Install Jedi or the VS Code Python extension for Python language tools.")
         sys.path.insert(0, str(bundles[0]))
@@ -79,8 +83,8 @@ def python_symbol(path, root, line, character, text, mode, options=None):
                 signatures = match.get_signatures()
                 if signatures:
                     title = ("class " if match.type == "class" else "def ") + signatures[0].to_string()
-            return {"signature": " ".join(title.split())[:900], "kind": match.type,
-                    "docs": match.docstring(raw=True).strip()[:2200], "origin": match.full_name or ""}
+            return {"signature": title.strip(), "kind": match.type,
+                    "docs": match.docstring(raw=True).strip(), "origin": match.full_name or ""}
         return None
     for match in matches:
         if match.module_path and match.line and match.column is not None:
@@ -137,6 +141,68 @@ def executable(name):
     folders.extend(sorted((home / ".nvm/versions/node").glob("v*/bin"),
                           key=lambda p: p.stat().st_mtime, reverse=True))
     return shutil.which(name, path=os.pathsep.join(map(str, folders)))
+
+
+PYTHON_SERVERS = (("BasedPyright", ["basedpyright-langserver", "--stdio"]),
+                  ("Pyright", ["pyright-langserver", "--stdio"]),
+                  ("ty", ["ty", "server"]))
+PYTHON_MARKERS = ("pyproject.toml", "pyrightconfig.json", "ty.toml")
+TS_SERVER = ["typescript-language-server", "--stdio"]
+TS_MARKERS = ("tsconfig.json", "jsconfig.json", "package.json")
+JS_LANGUAGES = {"js": "javascript", "cjs": "javascript", "mjs": "javascript", "jsx": "javascriptreact",
+                "ts": "typescript", "cts": "typescript", "mts": "typescript", "tsx": "typescriptreact"}
+
+
+def language_spec(ext):
+    if ext in ("py", "pyi", "pyw"):
+        return "python", PYTHON_MARKERS
+    if ext in JS_LANGUAGES:
+        return JS_LANGUAGES[ext], TS_MARKERS
+    language, _, markers = SERVERS.get(ext, (ext, None, ()))
+    return language, markers
+
+
+def has_typescript():
+    node = executable("node")
+    if not node:
+        return False
+    vscode = Path("Visual Studio Code.app/Contents/Resources/app/extensions/node_modules/typescript")
+    folders = [Path("/Applications") / vscode, Path.home() / "Applications" / vscode,
+               Path("/usr/share/code/resources/app/extensions/node_modules/typescript"),
+               Path(node).resolve().parent.parent / "lib/node_modules/typescript"]
+    return any((folder / "lib/typescript.js").is_file() for folder in folders)
+
+
+def server_options(root, file, commands):
+    ext = file.suffix.lower().lstrip(".")
+    language, markers = language_spec(ext)
+    options = []
+
+    def add_command(label, argv):
+        options.append({"id": argv[0], "label": label, "available": bool(executable(argv[0])),
+                        "server": {"languageId": language, "command": argv}})
+
+    if language == "python":
+        for label, argv in PYTHON_SERVERS:
+            add_command(label, argv)
+        options.append({"id": "builtin:jedi", "label": "Jedi", "available": bool(importlib.util.find_spec("jedi")) or
+                        any((p / "jedi/__init__.py").is_file() for p in jedi_bundles()), "server": {"builtin": "jedi"}})
+        automatic = next((o["id"] for o in options if o["available"]), None)
+        add_command("Python LSP Server", ["pylsp"])
+        add_command("Jedi Language Server", ["jedi-language-server"])
+    elif ext in JS_LANGUAGES:
+        add_command("TypeScript Language Server", TS_SERVER)
+        options.append({"id": "builtin:typescript", "label": "TypeScript", "available": has_typescript(),
+                        "server": {"builtin": "typescript"}})
+        automatic = next((o["id"] for o in options if o["available"]), None)
+    elif ext in SERVERS:
+        _, argv, _ = SERVERS[ext]
+        add_command(argv[0], argv)
+        automatic = argv[0] if options[0]["available"] else None
+    else:
+        automatic = None
+    return {"root": str(project_root(file, root, (*markers, ".git")).resolve()), "language": language,
+            "options": options, "automatic": automatic, "installed": {name: bool(executable(name)) for name in commands}}
 
 
 def rpc_send(proc, payload):
@@ -261,6 +327,12 @@ class LspSession:
                 if chosen:
                     env["VIRTUAL_ENV"] = str(local_python.parent.parent)
                     env["PATH"] = str(local_python.parent) + os.pathsep + env.get("PATH", os.defpath)
+                    if Path(binary).stem == "ty" or argv[-2:] == ["ty", "server"]:
+                        # A project's environment.python takes precedence over VIRTUAL_ENV.
+                        ty_settings = settings.get("ty") or {}
+                        config = ty_settings.get("configuration") or {}
+                        environment = {**config.get("environment", {}), "python": interpreter}
+                        settings["ty"] = {**ty_settings, "configuration": {**config, "environment": environment}}
                 if Path(binary).stem == "pylsp" or "pylsp" in argv:
                     jedi = settings.setdefault("pylsp", {}).setdefault("plugins", {}).setdefault("jedi", {})
                     if chosen or "environment" not in jedi:
@@ -366,18 +438,9 @@ class LspSession:
         if mode == "completion":
             return locations
         if mode == "hover":
-            if not locations:
-                return None
-            contents = locations["contents"]
-            blocks = contents if isinstance(contents, list) else [contents]
-            parts = [b if isinstance(b, str) else b.get("value", "") for b in blocks]
-            body = "\n\n".join(parts).strip()
-            fence = re.search(r"```[^\n]*\n(.*?)```", body, re.S)
-            if fence:
-                title, docs = fence[1].strip(), (body[:fence.start()] + body[fence.end():]).strip()
-            else:
-                title, _, docs = body.partition("\n")
-            return {"signature": title[:900], "docs": docs.strip()[:2200]}
+            # MarkupContent and MarkedString[] carry different rendering rules.
+            # Keep the original order, language tags and whitespace for the editor.
+            return {"contents": result["contents"]} if result and result.get("contents") else None
         for loc in locations if isinstance(locations, list) else [locations]:
             target = urlsplit(loc.get("targetUri") or loc["uri"])
             if target.scheme == "file":
@@ -469,23 +532,21 @@ def completion_items(items, source_line, line, character):
 def lookup(path, root, line, character, text, mode, override, extra, buffered, session=None):
     ext = path.suffix.lower().lstrip(".")
     if override and override.get("command"):
-        markers = ("pyproject.toml", "pyrightconfig.json") if override["languageId"] == "python" else SERVERS.get(ext, (None, None, ()))[2]
+        _, markers = language_spec(ext)
         return lsp_lookup(path, root, line, character, text,
                           (override["languageId"], override["command"], markers), mode, override, session)
     if ext in ("py", "pyi", "pyw"):
-        for name in ("basedpyright-langserver", "pyright-langserver"):
-            if executable(name):
+        for _, argv in PYTHON_SERVERS:
+            if not (override or {}).get("builtin") and executable(argv[0]):
                 return lsp_lookup(path, root, line, character, text,
-                                  ("python", [name, "--stdio"], ["pyproject.toml", "pyrightconfig.json"]), mode, override, session)
+                                  ("python", argv, PYTHON_MARKERS), mode, override, session)
         if mode == "tokens":
             return None
         return python_symbol(path, root, line, character, text, mode, override)
-    if ext in ("js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts"):
-        if executable("typescript-language-server"):
-            return lsp_lookup(path, root, line, character, text, (
-                "javascript" if ext in ("js", "mjs", "cjs") else
-                {"tsx": "typescriptreact", "jsx": "javascriptreact"}.get(ext, "typescript"),
-                ["typescript-language-server", "--stdio"], ["tsconfig.json", "jsconfig.json", "package.json"]), mode, session=session)
+    if ext in JS_LANGUAGES:
+        if not (override or {}).get("builtin") and executable(TS_SERVER[0]):
+            return lsp_lookup(path, root, line, character, text,
+                              (JS_LANGUAGES[ext], TS_SERVER, TS_MARKERS), mode, session=session)
         if mode == "tokens" and session is None:
             return None
         node = executable("node")
@@ -555,6 +616,9 @@ def document_request(session, request, root, path, override, extra):
 
 def main():
     args = sys.argv[1:]
+    if args[0] == "--server-options":
+        _, root, file, commands = args
+        return server_options(Path(root), Path(file), json.loads(commands))
     if args[0] == "--query":
         _, root, file, config, *extra = args
         session = LspSession()

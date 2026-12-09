@@ -1,6 +1,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Scrollbar, ScrollHandle } from "gpui-base";
-import { settings, theme, window } from "herdr";
+import { settings, window } from "herdr";
+import { hoverBlocks, hoverPopup } from "./hover.js";
 import { canResolve, definition } from "./navigation.js";
 import { initialTokens, sourceColors, typeNamesIn } from "./syntax.js";
 
@@ -229,51 +230,89 @@ export class SourcePreview {
 
   dismiss(cx) {
     this.delay?.cancel(); this.delay = null;
+    this.hoverWatch?.cancel(); this.hoverWatch = null;
     this.active = null; this.inCard = false;
     if (this.card) { this.card = null; cx?.notify(); }
   }
 
   release() { this.closed = true; this.service?.close(); this.git?.delay?.cancel(); this.analysisDelay?.cancel(); this.sync?.cancel(); this.dismiss(); this.scroll.release(); }
 
-  hover(row, token, cx) {
+  hover(row, token, cx, delay = 280) {
     const key = row + "/" + token[0];
     if (this.closed || !this.owner.languageReady || this.owner.languageError || this.owner.completion?.items || this.active?.key === key) return;
     this.dismiss(cx);
     const active = this.active = { key, row, start: token[0], end: token[1] };
-    this.delay = cx.timer.after(280, cx => {
+    this.delay = cx.timer.after(delay, cx => {
       this.delay = null;
       cx.spawn(async cx => {
         const source = this.source, configKey = this.configKey;
-        let info = this.cache.get(key);
-        if (info === undefined) {
+        let blocks = this.cache.get(key);
+        if (blocks === undefined) {
           try {
-            info = await definition(this.service,
+            const info = await definition(this.service,
               { line: row, character: active.start }, this.lines[row], true, this.owner.edit.dirty ? source : null);
-          } catch { info = null; }
+            blocks = hoverBlocks(info, this.owner.file);
+          } catch { blocks = []; }
           if (this.closed || source !== this.source || this.configKey !== configKey) return;
           if (this.cache.size >= 150) this.cache.delete(this.cache.keys().next().value);
-          this.cache.set(key, info);
+          this.cache.set(key, blocks);
         }
-        if (this.active === active && info?.signature && !this.owner.plain) {
-          this.card = { ...active, info }; cx.notify();
+        if (this.active === active && blocks.length && !this.owner.plain) {
+          const card = this.card = { ...active, blocks };
+          // Native Markdown and the scrollbar can consume pointer events. The
+          // visible card uses the window pointer regardless of the hit target.
+          this.hoverWatch = cx.timer.every(75, cx => this.trackCard(card, cx));
+          cx.notify();
         }
       });
     });
   }
 
-  leave(key, cx) {
-    if (this.active?.key !== key) return;
-    const active = this.active;
-    cx.timer.after(95, cx => {
-      if (this.active === active && !this.inCard) this.dismiss(cx);
-    });
+  cardContains(point) {
+    const card = this.card, box = card?.box;
+    if (!box || !this.viewOrigin) return false;
+    const zoom = settings().zoom || 1;
+    const x = (point.x - this.viewOrigin.x) / zoom, y = (point.y - this.viewOrigin.y) / zoom;
+    const height = Math.min(card.measuredHeight ?? box.height, box.height);
+    // Include the rounding seam between the source row and the popup.
+    return x >= box.x && x <= box.x + box.width && (box.above
+      ? y >= box.edge - height && y <= box.edge + 2
+      : y >= box.edge - 2 && y <= box.edge + height);
+  }
+
+  trackCard(card, cx) {
+    if (this.card !== card || !this.viewOrigin || !card.box) return;
+    const p = globalThis.window.mouse_position(), zoom = settings().zoom || 1;
+    this.inCard = card.hovered || this.cardContains(p);
+    const x = (p.x - this.viewOrigin.x) / zoom, y = (p.y - this.viewOrigin.y) / zoom;
+    if (this.inCard) { card.exit = null; return; }
+    const scroll = this.scroll.offset();
+    let row, token;
+    if (x >= 0 && x < this.viewSize.width && y >= 0 && y < this.viewSize.height &&
+        y + scroll.y < this.lines.length * this.rowHeight) {
+      const hit = this.pointAt(x + scroll.x, y + scroll.y, false);
+      row = hit.row;
+      if (row === card.row && hit.offset >= card.start && hit.offset < card.end) {
+        card.exit = null; return;
+      }
+      token = this.symbolAt(row, hit.offset);
+    }
+    // A diagonal path to the popup can cross other names on the same line.
+    // Change the target only after the pointer settles there.
+    const key = token ? row + "/" + token[0] : null;
+    if (!card.exit || key !== card.exit.key || (row === card.row && (card.exit.x !== x || card.exit.y !== y))) {
+      card.exit = { key, x, y, since: Date.now() };
+    } else if (Date.now() - card.exit.since >= 300) {
+      this.dismiss(cx);
+      this.hot = token ? { key, row, start: token[0], end: token[1] } : null;
+      if (token) this.hover(row, token, cx, 0);
+    }
   }
 
   unhover(cx) {
-    const hot = this.hot;
-    if (!hot) return;
+    if (this.card || !this.hot) return;
     this.hot = null;
-    this.leave(hot.key, cx);
+    this.dismiss(cx);
     cx.notify();
   }
 
@@ -281,8 +320,12 @@ export class SourcePreview {
   // the monospace grid: tabs stop where visual() puts them, wide letters take two cells.
   point(e, nearest = true) {
     const z = settings().zoom || 1, p = e.local_position;
-    const row = clamp(Math.floor(p.y / z / this.rowHeight), 0, this.lines.length - 1);
-    const cell = (p.x / z - this.gutter) / this.cell, line = this.lines[row];
+    return this.pointAt(p.x / z, p.y / z, nearest);
+  }
+
+  pointAt(left, top, nearest) {
+    const row = clamp(Math.floor(top / this.rowHeight), 0, this.lines.length - 1);
+    const cell = (left - this.gutter) / this.cell, line = this.lines[row];
     if (cell < 0) return { row, offset: nearest ? 0 : -1 };
     let column = 0, x = 0;
     for (let i = 0; i < line.length;) {
@@ -335,18 +378,20 @@ export class SourcePreview {
   }
 
   pointerMove(e, cx) {
+    const scroll = this.scroll.offset(), zoom = settings().zoom || 1;
+    this.viewOrigin = { x: e.bounds.x + scroll.x * zoom, y: e.bounds.y + scroll.y * zoom };
     if (this.drag && e.pressed_button === "left") {
       const { row, offset } = this.point(e), next = this.lineStart(row) + offset;
       if (next !== this.end) { this.end = next; this.select(cx); this.dismiss(cx); cx.notify(); }
       return;
     }
-    if (e.pressed_button) return;
+    if (this.card || e.pressed_button) return;
     const { row, offset } = this.point(e, false), symbol = this.symbolAt(row, offset);
     const key = symbol ? row + "/" + symbol[0] : null;
     if (key === (this.hot?.key ?? null)) return;
-    if (this.hot) this.leave(this.hot.key, cx);
     this.hot = symbol ? { key, row, start: symbol[0], end: symbol[1] } : null;
     if (symbol) this.hover(row, symbol, cx);
+    else this.dismiss(cx);
     cx.notify();
   }
 
@@ -432,34 +477,6 @@ export class SourcePreview {
     return h_flex().h(this.rowHeight).flex_none().children(this.parts(i, colors));
   }
 
-  popup(colors, t) {
-    const card = this.card, view = this.viewSize;
-    if (!card || !view) return div();
-    const scrolled = this.scroll.offset();
-    const width = Math.max(120,Math.min(510,view.width-14));
-    const x = clamp(this.gutter + this.cellsBefore(card.row, card.start) * this.cell - scrolled.x, 6, view.width-width-6);
-    const y = card.row * this.rowHeight - scrolled.y, above = y > 150;
-    const height = Math.max(65, Math.min(230, above ? y-8 : (view.height-y)-this.rowHeight-8));
-    const signature = card.info.signature.replace(/\s+/g," ").trim();
-    const prefix = /^(class|def|module|param|function|interface|type|const|let|var)\s+/.exec(signature);
-    const rest = signature.slice(prefix?.[0].length ?? 0), name = /^[\p{L}_$][\p{L}\p{N}_.$]*/u.exec(rest)?.[0] ?? "";
-    const role = ["class","module","interface","type"].includes(prefix?.[1]) ? colors.type :
-      ["def","function"].includes(prefix?.[1]) ? colors.function : colors.variable;
-    // Keep long signatures and docstrings readable within narrow side panels.
-    const short = signature.length <= Math.max(25,Math.floor((width-20)/(this.size*.63)));
-    const title = short ? h_flex().items_center().child(div().text_color(colors.keyword).child(prefix?.[0]?.replace(/ /g,"\u00a0") ?? ""))
-      .child(div().text_color(role).child(name)).child(div().text_color(colors.foreground).child(rest.slice(name.length)))
-      : div().text_color(role).child(signature);
-    let box = v_flex().id("symbol-documentation").absolute().left(x).w(width).max_h(height).rounded(6)
-      .bg(colors.background).border_1().border_color(t.border).shadow_lg().overflow_hidden()
-      .on_hover((over,cx)=>{this.inCard=over; if (!over && this.active) this.leave(this.active.key,cx);});
-    box = above ? box.bottom(view.height-y+2) : box.top(y+this.rowHeight+2);
-    return box.child(v_flex().id("symbol-documentation-scroll").max_h(height-2).overflow_y_scrollbar().p(9).gap(6)
-      .child(div().font_family(settings().font_family).text_size(this.size).child(title))
-      .when(Boolean(card.info.docs),el=>el.child(div().border_t(1).border_color(t.border).pt(6)
-        .text_size(13).text_color(t.foreground).child(card.info.docs))));
-  }
-
   render(t, editor) {
     this.followSelection();
     const font = settings(), colors = sourceColors(t.background);
@@ -509,13 +526,18 @@ export class SourcePreview {
           .on_mouse_down("left", (e, cx) => this.pointerDown(e, cx))
           .on_mouse_move((e, cx) => this.pointerMove(e, cx))
           .on_mouse_up("left", (e, cx) => this.pointerUp(e, cx))
-          .on_scroll_wheel((_e, cx) => { this.owner.completion?.dismiss(cx); this.dismiss(cx); this.syncScroll(cx); })
+          .on_scroll_wheel((e, cx) => {
+            if (this.cardContains(e.position)) {
+              cx.stop_propagation(); return;
+            }
+            this.owner.completion?.dismiss(cx); this.dismiss(cx); this.syncScroll(cx);
+          })
           .child(div().id("source-cell").absolute().top(0).left(0).invisible().child("0".repeat(64))
             .on_size_change(size => { if (size.width > 0) this.cell = size.width / (settings().zoom || 1) / 64; }))
           .child(div().flex_none().h(0).pr(12).invisible().child(this.widthSample))
           .children(rows)))
       .child(Scrollbar.new("source-lines").mode("always").absolute().inset_0())
-      .when(Boolean(this.card && !this.owner.completion?.items),el=>el.child(this.popup(colors,t)))
+      .when(Boolean(this.card && !this.owner.completion?.items),el=>el.child(hoverPopup(this, colors, t, font)))
       .when(Boolean(this.owner.completion?.items), el => el.child(this.owner.completion.popup(this)));
   }
 }

@@ -13,19 +13,20 @@ export async function pythonProject(root, on, file) {
   return JSON.parse(result.stdout)?.root ?? null;
 }
 
-export async function configuredServer(path) {
+export async function configuredServers(path) {
   const dir = appHome();
   const raw = await readTextFile(dir + "/language-servers.json") ?? await readTextFile(dir + "/completion-servers.json");
-  if (raw == null) return null;
+  if (raw == null) return [];
   const servers = JSON.parse(raw);
   if (!Array.isArray(servers)) throw new Error("Expected a list of language servers in the Herdr profile.");
   const suffix = path.split(".").pop().toLowerCase();
-  const server = servers.find(s => s?.extensions?.some(ext => ext.toLowerCase() === suffix));
-  if (!server) return null;
-  if (!server.languageId || typeof server.languageId !== "string" || !Array.isArray(server.command) ||
-      !server.command.length || !server.command.every(arg => typeof arg === "string" && arg.length))
-    throw new Error("Expected languageId and command for ." + suffix + " in the language server configuration.");
-  return server;
+  const matches = servers.filter(s => s?.extensions?.some(ext => ext.toLowerCase() === suffix));
+  for (const server of matches) {
+    if (!server.languageId || typeof server.languageId !== "string" || !Array.isArray(server.command) ||
+        !server.command.length || !server.command.every(arg => typeof arg === "string" && arg.length))
+      throw new Error("Expected languageId and command for ." + suffix + " in the language server configuration.");
+  }
+  return matches;
 }
 
 export function absolute(root, path) {

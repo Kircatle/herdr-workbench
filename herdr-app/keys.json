@@ -10,6 +10,7 @@
   },
   "mod:files-code": {
     "cmd-s": "files-code.save",
-    "ctrl-s": "files-code.save"
+    "ctrl-s": "files-code.save",
+    "ctrl--": "files-code.back"
   }
 }
