@@ -1,12 +1,149 @@
 # Herdr Workbench
 
-A coding workspace for Herdr. Open a file from the tree, edit it, and run tests in a terminal directly below the code. The sidebar keeps your other projects and running agents one click away.
+## Edit code and run its tests next to your agents.
+
+Workbench adds a file tree, a code editor and Git change review to [Herdr](https://herdr.dev), with the terminal right below the code and your spaces and agents beside it. Install the whole workspace, or pick the mods you need.
+
+It is a small editor, not an IDE. It covers the code around agent work: reading what changed, a quick fix with completions and go to definition, reviewing a change line by line, and running the tests below it. For long stretches of writing code by hand, a debugger or large refactorings, keep your IDE.
 
 ![The Trailhead project in Herdr, with planner.py open above a terminal showing three passing tests.](docs/screenshots/editor-and-tests.png)
 
+**Agent support.** The **+** menu starts the agent CLIs Herdr knows, such as Claude Code, Codex and Cursor. The Agents panel shows the usage left for Codex and Cursor, and an optional hook makes Cursor CLI sessions report their state. The editor, tabs, spaces and status bar work with ordinary terminals too.
+
+[Install](#install) · [Keys](#keys) · [Install a single mod](#dependencies-and-layout-placement)
+
+*Every picture is the real app in a demo workspace with made-up projects and agents.*
+
+## What's here
+
+Each feature has a page with everything it does.
+
+| Feature | In short | Mod IDs |
+|---|---|---|
+| [Editor](docs/editor.md) | The Files panel, an editor with language tools, and inline Git change review | `files-code` |
+| [Tab Bar](docs/tab-bar.md) | Files, terminals and agents in one row, closing in bulk, and the **+** menu | `code-tabs`, `new-menu-code` |
+| [Spaces](docs/spaces.md) | Spaces by machine, worktrees under their checkout, and unusual branch state | `spaces-code` |
+| [New Space and Remote Machines](docs/remote.md) | Open a folder on this computer or on an SSH machine | `space-new`, `remote` |
+| [Agents and Limits](docs/agents.md) | Agents by urgency, with the usage left for Codex and Cursor | `agents-limits` |
+| [Status Bar](docs/status-bar.md) | Branch and agents, and pickers for the language server and Python environment | `code-status` |
+| [Cursor CLI Status](docs/cursor-status.md) | Cursor CLI sessions in the Agents panel | hook in `integrations/cursor` |
+
+The `code-files` layout puts them together: the Files panel on the left, the tab bar on top, Spaces and Agents on the right, and the status bar along the bottom. The repository also includes key bindings, display settings and notes for coding agents.
+
+## The tour
+
+### Editor
+
+**Read, fix and review code beside the terminal.** Click a file in the Files panel to preview it in a tab that the next click reuses, and double-click it or start typing to keep it. <kbd>Cmd</kbd>+<kbd>S</kbd> or <kbd>Ctrl</kbd>+<kbd>S</kbd> saves.
+
+![The files-code panel: a project tree with planner.py marked as modified, and the editor reviewing that change inline, with the committed line in red and the new lines in green.](docs/screenshots/mod-files-code.png)
+
+- **Language tools:** completions as you type, documentation on hover and semantic colors, from the language server you choose.
+- **Go to definition:** <kbd>F12</kbd> jumps to a symbol's definition, and <kbd>Ctrl</kbd>+<kbd>-</kbd> comes back.
+- **Review a change:** click a marker beside the line numbers, or press <kbd>Alt</kbd>+<kbd>F3</kbd>, to see the committed lines in red and yours in green, step through the changes and revert one.
+- **The Files panel:** Git marks, VS Code icons, and a right-click menu to create, rename, delete or copy the path of a file.
+- **Nothing lost:** a save never overwrites a file changed on disk, and unsaved text comes back when you reopen a closed tab.
+
+[Everything about the editor](docs/editor.md)
+
+### Tab Bar
+
+**Files, terminals and agents in one row.** Editor tabs carry the file's icon, and agent tabs the program's icon, with a spinner while the agent works.
+
+<img src="docs/screenshots/mod-code-tabs.png" alt="Three tabs: the Tests terminal, the planner.py editor with a Python icon, and a Codex agent named after its task with a working spinner." width="480">
+
+- **Close in bulk:** right-click a tab for Close Others, Close to the Right or Left, Close All Files and Close All. It asks first when programs would end.
+- **Drag and drop:** reorder tabs, or drop a file from the tree to open it at that spot.
+- **The + menu:** a terminal, any installed agent by its number key, a new space or a Git worktree.
+- **Per space:** **Files** and **Changes** remember which side panel each space had open.
+
+<kbd>Cmd</kbd>+<kbd>T</kbd> opens a terminal in the space's last terminal folder. [Everything about the tab bar](docs/tab-bar.md)
+
+### Spaces
+
+**Where every project stands.** Spaces are grouped by machine, and worktrees sit under their checkout. A space shows its branch only when it isn't `main` or `master`, with the commits ahead and behind.
+
+<img src="docs/screenshots/mod-spaces-code.png" alt="Spaces grouped by machine: Trailhead with its elevation-profile worktree nested below it, trail-map on branch offline-tiles two commits ahead and one behind, and an api space on the build-box machine." width="360">
+
+- **Machines:** a connection dot, a **+** for a new space there, and the login command when a machine needs one.
+- **Order:** drag a space to reorder it, and right-click it for its menu.
+- **The rail:** narrow the sidebar and the list becomes numbered cells.
+
+[Everything about spaces](docs/spaces.md)
+
+### New Space and Remote Machines
+
+**Open a project here or on another machine.** <kbd>Cmd</kbd>+<kbd>N</kbd> opens a space in your home folder, an existing folder or a new one. <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd> opens one on a machine you reach over SSH.
+
+<img src="docs/screenshots/mod-remote.png" alt="Work on a machine dialog: machine build-box, folder Home (/root), run on This computer, and a Start list with Terminal, Claude Code, Codex, and Cursor." width="470">
+
+- **Agents here, files there:** with **This computer**, agents run locally in a stand-in folder whose `AGENTS.md` tells them to work through `hc`, and the Files panel shows the machine's folder.
+- **Or everything there:** choose the machine, and terminals and agents start on it.
+- **Any machine `hc` reaches:** add one with **Add…** or `hc machine add my-server`.
+
+[Everything about new spaces and remote machines](docs/remote.md)
+
+### Agents and Limits
+
+**Who needs you, and how much usage is left.** Agents are grouped by urgency, with Needs you first, or by space. Hover over a Codex or Cursor entry to see what is left of each limit and when it resets.
+
+<img src="docs/screenshots/mod-agents-limits.png" alt="Agents panel with three groups: Needs you for a Claude Code agent in trail-map, Done for a Cursor session in elevation-profile, and Working for a Codex agent in Trailhead." width="360">
+
+- **Sub-agents** sit under the agent that started them, and pinned agents stay on top.
+- **Close** an agent or a whole group from its right-click menu.
+- **Fold** the sidebar into a rail with **»**.
+
+The heading, some menu items and the limit details are in Russian. [Everything about agents and limits](docs/agents.md)
+
+### Status Bar
+
+**The focused file at a glance.** The machine, the branch, how many agents need you, the language server and the Python environment.
+
+<img src="docs/screenshots/mod-code-status.png" alt="Select Python environment dialog listing Automatic and the project's .venv, above the status bar showing This computer, branch main, 3 agents with 1 needing you, LSP BasedPyright, and Python 3.13.0 (.venv)." width="680">
+
+- **LSP:** click the server's name to pick another for this project. Missing servers are marked **Not installed**.
+- **Python:** pick a virtual environment from the project, browse to one, or enter a path. The choice is kept per project and machine.
+
+[Everything about the status bar](docs/status-bar.md)
+
+### Cursor CLI Status
+
+**Cursor sessions in the Agents panel.** Cursor CLI doesn't tell Herdr what it's doing, so a hook does it instead: idle when a session starts, working after a prompt, done when it finishes.
+
+<img src="docs/screenshots/integration-cursor.png" alt="A Cursor session listed under Done in the Agents panel, and Herdr's notification that Cursor finished in elevation-profile." width="360">
+
+Herdr then spins the session's tab and tells you when it's done. On macOS, `python3 install.py --cursor` installs the hook. [Everything about Cursor CLI status](docs/cursor-status.md)
+
+## The same everywhere
+
+- **Other machines.** In a space on an SSH machine, the Files panel, the editor, Git marks, language servers and the Python picker work on that machine through `hc`. Install language servers where the project is.
+- **Nothing is overwritten quietly.** A save is refused when the file changed on disk, a delete in the Files panel asks first, and the installer keeps a copy of every file it replaces.
+- **Quiet in the background.** The status bar and Spaces check Git while the window is visible, and catch up when you come back.
+
+## Keys
+
+All in [keys.json](herdr-app/keys.json). The bindings use Mac keys. This is what to copy into a `keys.json` of your own.
+
+| For | Key | Copy |
+|---|---|---|
+| New space | <kbd>Cmd</kbd>+<kbd>N</kbd> | `"cmd-n": "mod.open:space-new"` in `global` |
+| Work on a machine | <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd> | `"cmd-shift-n": "mod.open:remote"` in `global` |
+| New terminal tab | <kbd>Cmd</kbd>+<kbd>T</kbd> | `cmd-t` in `layout:code-files` |
+| Close the other tabs | <kbd>Cmd</kbd>+<kbd>Alt</kbd>+<kbd>T</kbd> | `cmd-alt-t` in `layout:code-files` |
+| Close every tab in the space | <kbd>Cmd</kbd>+<kbd>K</kbd>, <kbd>Cmd</kbd>+<kbd>W</kbd> | `cmd-k cmd-w` in `layout:code-files` |
+| Save | <kbd>Cmd</kbd>+<kbd>S</kbd>, <kbd>Ctrl</kbd>+<kbd>S</kbd> | `cmd-s` and `ctrl-s` in `mod:files-code` |
+| Back after go to definition | <kbd>Ctrl</kbd>+<kbd>-</kbd> | `ctrl--` in `mod:files-code` |
+| Next and previous change | <kbd>Alt</kbd>+<kbd>F3</kbd>, <kbd>Shift</kbd>+<kbd>Alt</kbd>+<kbd>F3</kbd> | `alt-f3` and `alt-shift-f3` in `mod:files-code` |
+
+The editor handles <kbd>F12</kbd>, <kbd>Alt</kbd>+<kbd>Left</kbd> and <kbd>Ctrl</kbd>+<kbd>Space</kbd> itself. On Linux and Windows you can use, for example, `"ctrl-shift-n": "mod.open:space-new"` under `global` and `"ctrl-shift-t": "code-tabs.new_terminal"` under `layout:code-files`. These reuse Herdr's familiar new-space and new-tab keys, and the **+** menus offer both actions too. Herdr splits a pane with <kbd>Cmd</kbd>+<kbd>D</kbd> and <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd> on macOS, and with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd> and <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd> on Linux and Windows ([default keys](https://github.com/herdrdev/herdr-app/blob/v0.1.21/defaults/keys.json)).
+
+Commands without a key are in the command palette, <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>, and listed on each feature's page.
+
 ## Install
 
-Start with **Herdr Desktop**. If you already have the app, go straight to the Workbench download below.
+### Herdr Desktop
+
+Start with **Herdr Desktop**. If you already have the app, go straight to [Download Workbench](#download-workbench).
 
 **macOS** (Apple Silicon) and **Linux** (x86-64 or ARM64) use the upstream shell installer. macOS users can also install the Homebrew cask with `brew install --cask herdr-app`. Linux needs a graphical session and a working Vulkan driver.
 
@@ -22,7 +159,9 @@ irm https://releases.herdr.dev/app/install.ps1 | iex
 
 Launch Herdr once to create the profile. Keep the window open for the layout-switch command below. You can verify the two CLI commands with `herdr-app --version` and `hc --version`. [Official Herdr installation guide](https://github.com/herdrdev/herdr-app#install)
 
-**Download Workbench.** Run these commands in Terminal or PowerShell. Alternatively, use GitHub’s **Code → Download ZIP**, extract it, and open a shell in the folder containing this README.
+### Download Workbench
+
+Run these commands in Terminal or PowerShell. Alternatively, use GitHub’s **Code → Download ZIP**, extract it, and open a shell in the folder containing this README.
 
 ```sh
 git clone https://github.com/Kircatle/herdr-workbench.git
@@ -76,9 +215,7 @@ Write-Output "Merge the Workbench shortcuts into $keys"
 
 The default profile is `~/.config/herdr-app` on macOS and Linux, and `%USERPROFILE%\.config\herdr-app` on Windows. When using Herdr Desktop with a WSL distro, run the **Windows** instructions in PowerShell. The desktop app still loads its layout and mods from the Windows profile. [Herdr profile locations](https://github.com/herdrdev/herdr-app/blob/v0.1.21/docs/security.md#what-stays-on-disk) · [Herdr WSL settings](https://github.com/herdrdev/herdr-app/blob/v0.1.21/defaults/AGENTS.md#the-person-settingsjson)
 
-**2. Merge the shortcuts.** Open your profile’s `keys.json` in a text editor alongside the [Workbench key bindings](herdr-app/keys.json). Copy the individual bindings into the matching `global`, `layout:code-files`, and `mod:files-code` objects. Add any missing section once. For a key already present, change its action if you want the Workbench behavior. Keep the rest of your bindings, including the `terminal` section.
-
-The bundled bindings use Mac shortcuts and include **Ctrl+S** for saving. On Linux and Windows, for example, you can use `"ctrl-shift-n": "mod.open:space-new"` under `global` and `"ctrl-shift-t": "code-tabs.new_terminal"` under `layout:code-files`. These reuse Herdr’s familiar new-space and new-tab keys. The **+** menus also give you both actions.
+**2. Merge the shortcuts.** Open your profile’s `keys.json` in a text editor alongside the [Workbench key bindings](herdr-app/keys.json). Copy the individual bindings into the matching `global`, `layout:code-files`, and `mod:files-code` objects. Add any missing section once. For a key already present, change its action if you want the Workbench behavior. Keep the rest of your bindings, including the `terminal` section. [Keys](#keys) lists what each binding does.
 
 **3. Activate Workbench.** Run this in the same shell on any of the three platforms. The file tree should appear on the left and **Spaces** on the right. If the layout fails to load, `herdr-app status` reports the active layout and any file errors.
 
@@ -86,7 +223,7 @@ The bundled bindings use Mac shortcuts and include **Ctrl+S** for saving. On Lin
 herdr-app do layout.switch --name code-files
 ```
 
-**Optional settings and hooks.** The bundled [agent notes](herdr-app/AGENTS.local.md) can be copied into your profile as `AGENTS.local.md` or merged with your own notes. To match the screenshots, merge the values from [settings.json](herdr-app/settings.json) into the same file in your profile. For Cursor CLI status on macOS, copy [herdr-status.py](integrations/cursor/herdr-status.py) to `~/.cursor/` and append the four [hook entries](integrations/cursor/hooks.json) to their matching event lists in `~/.cursor/hooks.json`. If you have no hooks file yet, copy the supplied one as is.
+**Optional settings and hooks.** The bundled [agent notes](herdr-app/AGENTS.local.md) can be copied into your profile as `AGENTS.local.md` or merged with your own notes. To match the screenshots, merge the values from [settings.json](herdr-app/settings.json) into the same file in your profile. For Cursor CLI status on macOS, follow [Cursor CLI Status](docs/cursor-status.md#install).
 
 ### Python installer
 
@@ -99,91 +236,50 @@ The installer automates the copy and key merge. It saves changed originals in a 
 
 If your profile lives outside the default location, set `HERDR_APP_HOME` to its full path before running the installer. This also applies if you set only `XDG_CONFIG_HOME` for Herdr. Add `--settings` to apply the included display and sound settings. On macOS, add `--cursor` for Cursor CLI status hooks. Then run `herdr-app do layout.switch --name code-files`.
 
-**Update or switch back.** After `git pull --ff-only`, repeat your chosen installation method. To switch back to Herdr’s default layout, run `herdr-app do layout.switch --name main`. The global key bindings apply across layouts. Restore the entries from your saved `keys.json` if you want the previous shortcuts back.
+### Update or switch back
 
-## Use the workspace
+After `git pull --ff-only`, repeat your chosen installation method. To switch back to Herdr’s default layout, run `herdr-app do layout.switch --name main`. The global key bindings apply across layouts. Restore the entries from your saved `keys.json` if you want the previous shortcuts back.
 
-1. Click **+** beside **Spaces** and choose **Open folder…**. Pick a project. On macOS, **⌘N** opens the same dialog. On native Windows, use **Open folder…** for an existing directory. The **New folder…** action calls the Unix command `mkdir -p`, so create the folder in Explorer first.
-2. Click a file to preview it. A single click on another file reuses the preview tab. Double-click to keep a file open, or start editing to pin it. Use **Save**, **Ctrl+S**, or **⌘S** on macOS.
-3. Put the cursor on a symbol and press **F12** to go to its definition. A definition in another file opens in its own tab. If that file is already open, Workbench selects its tab. Press **Ctrl+Minus** or **Alt+Left** to return to the previous cursor position. Repeat to retrace earlier jumps. Git marks changed files in the tree and changed lines beside the line numbers. As in VS Code, click a line marker to review that change below its lines: the version from the last commit appears in red and the current lines in green. The arrows step through the file's changes, the revert icon restores the committed lines as one undoable edit, and **Esc** closes the view. **Alt+F3** and **Shift+Alt+F3** open the next and previous change from the cursor.
-4. Split the editor to open a terminal below it and run your project’s tests. For a separate terminal tab, use **+ → Terminal** in the tab bar. When opened from an editor, it reuses the last terminal directory in that space or falls back to the project folder.
+### Dependencies and layout placement
 
-<img src="docs/screenshots/new-space.png" alt="New space dialog with choices for a home folder, existing folder, new folder, or remote folder" width="470">
+- Workbench was built against Herdr Desktop 0.1.21 and herdr-core 0.1.23 and tested on macOS. The manual copy and update commands were also tested in a Linux container. The Linux desktop session and native Windows installation still need end-to-end testing.
+- **Git and Python.** Install Git for the change marks. Several file operations and navigation helpers run `python3` by name. On Windows, check that `python3 --version` prints a version in a new terminal, even if you used `py -3` for the installer. The native Windows file tree also uses Windows PowerShell (`powershell.exe`).
+- **Highlighting and language servers.** TextMate highlighting needs Node.js and a local VS Code or Cursor. Completions, hover and <kbd>F12</kbd> need a language server on the machine that holds the project. [Editor](docs/editor.md#language-servers) lists the servers and how to add one.
+- **Usage limits.** `agents-limits` runs `python3`. Codex limits come from the active session on macOS or Linux, and Cursor limits from the macOS Keychain and Cursor's API.
+- **Remote folders.** The remote folder picker expects a Unix shell on the machine.
 
-| Action | macOS | Linux or Windows |
-| --- | --- | --- |
-| Open a local or remote project | ⌘N | **Spaces → +** |
-| Open the remote machine picker | ⇧⌘N | **Spaces → + → Folder for a remote machine…** |
-| Open a terminal tab | ⌘T | **+ → Terminal** |
-| Split right / below | ⌘D / ⇧⌘D | Ctrl+Shift+O / Ctrl+Shift+E |
-| Keep only this tab | ⌥⌘T | Right-click the tab → **Close Others** |
-| Close every tab in the space | ⌘K, then ⌘W | Right-click a tab → **Close All** |
+Each mod also works in a layout of your own. Copy its folder from `herdr-app/mods` into the profile's `mods`, together with the folders the table lists, and check it. `assets` goes to the profile root, next to `mods`. On Windows, copy the same folders into `%USERPROFILE%\.config\herdr-app` with Explorer or `robocopy /E`. Herdr loads a copied mod while it runs. Clone a shipped layout before editing it.
 
-The split shortcuts above are Herdr’s defaults. You can check the bindings on your installation in the command palette. [Linux and Windows default keys](https://github.com/herdrdev/herdr-app/blob/v0.1.21/defaults/keys.json)
-
-In the example below, **M** marks `planner.py` as modified. Click **Changes** in the upper right to review project changes. Right-click a file to rename it or copy its path. Drag it onto a folder and confirm to move it.
-
-![Python editor with syntax highlighting, a modified file in the tree, and change markers beside the edited lines.](docs/screenshots/editor.png)
-
-### Language tools and platform support
-
-The workspace and screenshots were tested on macOS with **Herdr Desktop 0.1.21** and **herdr-core 0.1.23**. The manual copy and update commands were also tested in a Linux container. The Linux desktop session and native Windows installation still need end-to-end testing.
-
-- **Git and Python.** Install Git for change markers. Several file operations and navigation helpers invoke `python3` by name. On Windows, check that `python3 --version` prints a version in a new terminal, even if you used `py -3` for the installer. The native Windows file tree also uses Windows PowerShell (`powershell.exe`).
-- **Syntax highlighting.** TextMate highlighting uses Node.js and grammars from a local VS Code or Cursor installation. The helper searches macOS application bundles and `/usr/share/{code,cursor}/resources/app` on Linux. Native Windows editor directories are outside its search paths.
-- **Language servers.** The selected server provides completions, F12 definitions, and documentation on hover. In **Symbol view**, hover over a symbol to see its highlighted signature and documentation. Scroll inside the card to read long parameter descriptions. Semantic tokens from the server color identifiers over the file’s syntax highlighting. Servers can implement any subset of these LSP features. Go, Rust, Swift, C/C++, and Lua use `gopls`, `rust-analyzer`, `sourcekit-lsp`, `clangd`, and `lua-language-server` respectively. Install the server on the machine that holds the project.
-
-### Autocomplete
-
-Start typing a name or type a dot after an object. Suggestions use the current editor buffer, including unsaved changes. **Ctrl+Space** or **Complete** in the editor toolbar opens the list manually. Use **↑/↓** to select, **Tab**, **Enter**, or a click to insert, and **Esc** to dismiss. Undo reverses the insertion in one step.
-
-Opening a file starts its language tools in the background. Python tabs in the same project and environment share a language server. As you type more letters, the editor filters available suggestions immediately and asks the server for additional matches when needed.
-
-Suggestions use VS Code’s Codicons for symbol kinds, including methods, properties, fields, and classes. [Codicons attribution](herdr-app/assets/codicons/NOTICE.txt)
-
-### Choose a Python environment
-
-In a Python project, click the Python version and environment name at the bottom right, or **Select Python environment** if nothing is selected. Pick a virtual environment from the project folder, browse to another folder, or enter its path. For SSH projects, enter the path on the remote machine. The editor remembers your choice per project and machine and uses its installed packages for completions, hover, highlighting, and **F12**. Choose **Automatic** to return to the project's `.venv` or the configured server default.
-
-### Choose a language server
-
-Click the **LSP** indicator at the bottom right of a source file and choose a server, or use **Select Language Server** in the command palette. The choice applies immediately to open files in the same project, on the same machine, for that language. It controls completions, hover, **F12**, and semantic highlighting when supported by the server. The picker marks missing executables as **Not installed**. Choose **Automatic** to restore the project’s default.
-
-With an empty profile, automatic selection uses the installed language tools. Python tries BasedPyright, Pyright, ty, and Jedi in that order. Both BasedPyright (`uv tool install basedpyright`) and ty (`uv tool install ty`) provide semantic highlighting. To use ty, install it on the machine holding the project and select **ty** in the LSP menu. Workbench runs `ty server` with the Python environment selected for the project. Jedi can also come from the VS Code Python extension. JavaScript and TypeScript use `typescript-language-server` when available and otherwise use the TypeScript language service.
-
-To add servers to the picker, edit `language-servers.json` next to `keys.json` in the Herdr profile (normally `~/.config/herdr-app/`). Each matching entry adds a stdio server to the list. **Automatic** uses the first matching entry. The focused file checks the configuration every five seconds, including when it has unsaved edits. Reopening a file also loads it immediately. Existing installations with only `completion-servers.json` read that file for all language features.
-
-```json
-[
-  {
-    "name": "BasedPyright",
-    "extensions": ["py", "pyi", "pyw"],
-    "languageId": "python",
-    "command": ["basedpyright-langserver", "--stdio"]
-  },
-  {
-    "extensions": ["yaml", "yml"],
-    "languageId": "yaml",
-    "command": ["yaml-language-server", "--stdio"]
-  }
-]
+```sh
+appDir="${HERDR_APP_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}/herdr-app}"
+cp -R herdr-app/mods/space-new herdr-app/mods/remote "$appDir/mods/"
+herdr-app check "$appDir/mods/space-new"
+herdr-app do layout.clone --name main --as my-layout
 ```
 
-Install the executable on the machine holding the project. You can add several entries for the same language and give each one a distinct `name`. Each entry also accepts optional `settings` for workspace configuration and `initializationOptions` for the LSP handshake.
+| Mod | Copy with it | Place it | Keys |
+|---|---|---|---|
+| `files-code` | `assets` | the `files` block | the `mod:files-code` section |
+| `code-tabs` | `new-menu-code`, `assets` | the `tabs` block | the `layout:code-files` section, under your layout's name |
+| `new-menu-code` | `code-tabs`, `space-new` | none: the tab bar's **+** opens it | |
+| `spaces-code` | `space-new`, `remote` | the `spaces` block | |
+| `space-new` | `remote` | none: a dialog | `cmd-n` in `global` |
+| `remote` | `space-new` | none: a dialog | `cmd-shift-n` in `global` |
+| `agents-limits` | | the `agents` block | |
+| `code-status` | `files-code`, `assets` | a new block along the bottom | |
 
-## Agents and SSH
+The blocks are those of Herdr's `main` layout: set a block's content to the mod, as in `{ "mod": "files-code" }`. For the status bar, add a block such as `{ "id": "status", "type": "block", "content": { "mod": "code-status" }, "size": { "px": 28 } }`. `code-tabs` shows and hides the nodes `panel` and `panel-body`, and `spaces-code` and `agents-limits` read the width of `sidebar`, so keep those ids. [code-files.json](herdr-app/layouts/code-files.json) shows the whole arrangement.
 
-Click **+** in the tab bar and choose an installed agent CLI. Click an agent in the sidebar to jump to its terminal. Hover over a Codex or Cursor entry for available usage limits. Codex reads usage from the active session on macOS or Linux. Local Cursor quota lookup uses the macOS Keychain and Cursor’s API. The optional Cursor status hook uses a Unix terminal device.
+The layout and six of the mods started as copies of Herdr's `main`, `files`, `tabs`, `new-menu`, `spaces`, `agents` and `workspace-status`, so they don't pick up changes Herdr makes to those later.
 
-To work over SSH, add a host with **Add machine** or run `hc machine add my-server`, using your own SSH alias. Open **Folder for a remote machine…**, select the host and project folder, then choose where your terminal or agent will run. The remote folder picker expects a Unix shell on the target.
+## How the repository works
 
-| Choice | What happens |
-| --- | --- |
-| **This computer** | The terminal or agent runs locally. Files shows the remote project. On a Unix local host, Workbench creates a folder under `~/.herdr/remote/` with instructions for the agent to work through `hc`. |
-| **Machine name** | Herdr starts the terminal or agent in the selected directory on the remote host. Use this option from native Windows to avoid the local Unix folder-creation helper. |
+`herdr-app/` mirrors a Herdr profile: `layouts/`, `mods/`, `assets/`, the key bindings in `keys.json`, display settings in `settings.json` and agent notes in `AGENTS.local.md`. Herdr runs the copies in its profile (`~/.config/herdr-app`, or `HERDR_APP_HOME`), so a change in the repository takes effect when you install it again.
 
-## Repository contents
+`install.py` copies the layout, mods and assets and merges the Workbench bindings into your `keys.json`, where a Workbench binding replaces yours for the same key. It adds an empty `language-servers.json` and the agent notes when you have none. `--settings` merges the display settings, and `--cursor` the Cursor hooks. The installer writes each file whole, so the running app never reads half of one, and keeps a copy of every file it changes in `herdr-workbench-backups/` next to the profile.
 
-The [layout](herdr-app/layouts/code-files.json) connects eight [mods](herdr-app/mods). `files-code` provides the file tree and editor. `code-tabs` and `new-menu-code` manage tabs. `spaces-code`, `space-new`, and `remote` open local and remote projects. `agents-limits` and `code-status` draw the agent panel and status bar.
+`integrations/` holds the Cursor hook, `docs/` the feature pages and their pictures, and `third-party/` the licenses of the parts taken from others.
 
-Several mods are adapted from Herdr. File icons come from vscode-icons. [Herdr license](third-party/Herdr-LICENSE.txt) · [Lucide notices](third-party/LICENSE-Lucide.txt) · [vscode-icons attribution](herdr-app/assets/vscode-icons/NOTICE.txt)
+## License and credits
+
+Several mods are adapted from Herdr. File icons come from vscode-icons, and symbol icons from VS Code's Codicons. [Herdr license](third-party/Herdr-LICENSE.txt) · [Lucide notices](third-party/LICENSE-Lucide.txt) · [vscode-icons attribution](herdr-app/assets/vscode-icons/NOTICE.txt) · [Codicons attribution](herdr-app/assets/codicons/NOTICE.txt)

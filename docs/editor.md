@@ -1,0 +1,80 @@
+# Editor
+
+`files-code` provides the Files panel and the editor. The panel lists the project of the focused pane: a terminal's folder, an editor tab's project, or the space's folder. Open a file from it, change it, and run it in a terminal split below. File tabs live in the [tab bar](tab-bar.md), and the language server and Python environment pickers in the [status bar](status-bar.md).
+
+![The Files panel with planner.py marked as modified, and the editor reviewing that change inline, with the committed line in red and the new lines in green.](screenshots/mod-files-code.png)
+
+*A change reviewed inline. The project in the pictures is a demo.*
+
+## Files panel
+
+- **Marks and icons.** Files and folders carry VS Code icons, and a changed file carries its Git mark: M for modified, A for added or new, D for deleted and U for a conflict. The current branch sits above the tree.
+- **Preview or keep.** A click opens the file in a preview tab, in italics, which the next click reuses. Double-click it, start editing, or drag it to the tab bar to keep its tab. A file that is already open gets its tab selected instead.
+- **New, rename, delete.** Right-click for New file, New folder, Rename, Copy path and Delete. Delete asks first, and says so when a folder's contents go with it.
+- **Move.** Drag a file onto a folder and confirm.
+- **Limits.** The tree lists up to 500 entries per folder and 5,000 in all.
+
+## Editing
+
+- **Save** with **Save**, **Ctrl+S** or **Cmd+S**. A save is refused when the file changed on disk after you opened it, so nothing written elsewhere is lost.
+- **Drafts.** Closing a tab keeps its unsaved text, and the editor restores it the next time you open the file.
+- **Highlighting.** TextMate highlighting uses Node.js and grammars from a local VS Code or Cursor installation. The helper searches macOS application bundles and `/usr/share/{code,cursor}/resources/app` on Linux. Native Windows editor folders are outside its search paths.
+- **Go to definition.** Put the cursor on a symbol and press **F12** or click **Go to Definition**. A definition in another file opens in its own tab, or selects that file's tab if it is open. **Ctrl+Minus** or **Alt+Left** returns to the previous position. Repeat to retrace earlier jumps.
+- **Hover.** In **Symbol view**, hover over a symbol to see its highlighted signature and documentation. Scroll inside the card to read long parameter descriptions. **Text view** switches to plain text.
+- **Semantic colors.** Semantic tokens from the language server color identifiers over the file's syntax highlighting.
+
+## Git changes
+
+![planner.py in the editor with change markers beside lines 14 and 15, and the file marked M in the Files panel.](screenshots/editor.png)
+
+Changed lines get a marker beside their line numbers. As in VS Code, click a marker to review that change below its lines: the version from the last commit in red and the current lines in green. The arrows step through the file's changes, the revert icon restores the committed lines as one undoable edit, and **Esc** closes the view. **Alt+F3** and **Shift+Alt+F3** open the next and previous change from the cursor. **Changes** at the top right of the window shows the whole project's changes.
+
+## Autocomplete
+
+Start typing a name, or type a dot after an object. Suggestions use the current editor buffer, including unsaved changes. **Ctrl+Space** or **Complete** in the editor toolbar opens the list by hand. Use **Up** and **Down** to select, **Tab**, **Enter** or a click to insert, and **Esc** to dismiss. Undo reverses the insertion in one step.
+
+Opening a file starts its language tools in the background. Python tabs in the same project and environment share a language server. As you type more letters, the editor filters the suggestions at once and asks the server for more matches when needed. The list shows VS Code's Codicons for symbol kinds, such as methods, properties, fields and classes.
+
+## Language servers
+
+The selected server provides completions, **F12** definitions, documentation on hover, and semantic highlighting where it supports it. Install the server on the machine that holds the project. Go, Rust, Swift, C/C++ and Lua use `gopls`, `rust-analyzer`, `sourcekit-lsp`, `clangd` and `lua-language-server`.
+
+With an empty profile, automatic selection uses the installed language tools. Python tries BasedPyright, Pyright, ty and Jedi in that order. Both BasedPyright (`uv tool install basedpyright`) and ty (`uv tool install ty`) provide semantic highlighting. To use ty, install it on the machine holding the project and select **ty** in the LSP menu. Workbench runs `ty server` with the Python environment selected for the project. Jedi can also come from the VS Code Python extension. JavaScript and TypeScript use `typescript-language-server` when available and otherwise the TypeScript language service. To switch servers, use the [LSP picker in the status bar](status-bar.md#language-server).
+
+To add servers to the picker, edit `language-servers.json` next to `keys.json` in the Herdr profile (normally `~/.config/herdr-app/`). Each matching entry adds a stdio server to the list, and **Automatic** uses the first one. The focused file rereads this configuration every five seconds, also while it has unsaved edits, and reopening a file reads it at once. Existing installations with only `completion-servers.json` read that file for all language features.
+
+```json
+[
+  {
+    "name": "BasedPyright",
+    "extensions": ["py", "pyi", "pyw"],
+    "languageId": "python",
+    "command": ["basedpyright-langserver", "--stdio"]
+  },
+  {
+    "extensions": ["yaml", "yml"],
+    "languageId": "yaml",
+    "command": ["yaml-language-server", "--stdio"]
+  }
+]
+```
+
+You can add several entries for the same language and give each one a distinct `name`. Each entry also accepts optional `settings` for workspace configuration and `initializationOptions` for the LSP handshake.
+
+## Python environments
+
+Completions, hover, highlighting and **F12** use the packages of the project's Python environment. Pick it from the [status bar](status-bar.md#python-environment). Without a choice, the editor uses the project's `.venv` or the server's default.
+
+## Other machines
+
+In a space on another machine, the panel lists that machine's files and the editor reads and saves them there through `hc`. A local stand-in folder made by [Remote Machines](remote.md) shows the machine's folder too, with a switch at the top of the panel between the machine and this computer, a button to choose a local folder, and one to return to where the tree started.
+
+## Keys and commands
+
+The keys are in `keys.json` under `mod:files-code`: **Cmd+S** and **Ctrl+S** save, **Ctrl+Minus** goes back, and **Alt+F3** and **Shift+Alt+F3** step through changes. The editor handles **F12**, **Alt+Left** and **Ctrl+Space** itself. The command palette lists Files: Show Completions, Files: Go to Definition, Files: Go Back, Files: Show Next Change and Files: Show Previous Change.
+
+To install the editor on its own, see [Dependencies and layout placement](../README.md#dependencies-and-layout-placement).
+
+---
+
+[Back to the README](../README.md)
