@@ -19,6 +19,7 @@ With the status, the session gets the Cursor icon in the Agents panel and the ta
 
 - **Only in Herdr.** The script acts only in a terminal that herdr-core started, and does nothing elsewhere.
 - **The main session.** Background agents and subagents are ignored, so they don't change the session's status.
+- **Queued prompts.** A follow-up queued while Cursor works keeps the session working until the last prompt finishes. The script remembers each terminal's latest prompt in `~/.cursor/herdr-state/turns.sqlite3` and skips the `stop` of an earlier one. Removing a follow-up from the queue sends no event, so before skipping, the script reads the screen with `hc read` and reports the `stop` when Cursor waits for input with nothing queued.
 - **Where it writes.** The status goes to the session's terminal. When Cursor runs the hook without one, the script finds the terminal of the Cursor process that started it.
 - **Quiet.** It answers Cursor with an empty result and ignores its own errors, so a hook never stops Cursor.
 
