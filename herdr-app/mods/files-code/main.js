@@ -219,7 +219,7 @@ async function directory(path, on) {
     if (r.code !== 0) throw new Error(r.stderr || "Cannot list this folder");
     return JSON.parse(r.stdout);
   };
-  if (!on && window()?.platform === "windows") return windowsDirectory();
+  if (!on && window()?.platform === "windows" && !settings()?.wsl) return windowsDirectory();
   const script = '[ -d "$1" ] || exit 3; if [ -e "$1/.git" ]; then printf "1\\0"; else printf "0\\0"; fi; n=0; for p in "$1"/* "$1"/.[!.]* "$1"/..?*; do [ -e "$p" ] || [ -L "$p" ] || continue; name=${p##*/}; [ "$name" = .git ] && continue; if [ -d "$p" ]; then kind=d; else kind=f; fi; printf "%s\\0%s\\0" "$kind" "$name"; if [ -L "$p" ] && [ -f "$p" ]; then realpath "$p" 2>/dev/null; fi; printf "\\0"; n=$((n+1)); [ "$n" -gt 500 ] && break; done; test -d "$1"';
   let r;
   try { r = await exec("sh", ["-c", script, "files", path], { on }); }

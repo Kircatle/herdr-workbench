@@ -74,7 +74,7 @@ foreach ($dir in 'layouts', 'mods', 'assets') {
 Write-Output "Merge the Workbench shortcuts into $keys"
 ```
 
-The default profile is `~/.config/herdr-app` on macOS and Linux, and `%USERPROFILE%\.config\herdr-app` on Windows. When using Herdr Desktop with a WSL distro, run the **Windows** instructions in PowerShell. The desktop app still loads its layout and mods from the Windows profile. [Herdr profile locations](https://github.com/herdrdev/herdr-app/blob/v0.1.20/docs/security.md#what-stays-on-disk) · [Herdr WSL settings](https://github.com/herdrdev/herdr-app/blob/v0.1.20/defaults/AGENTS.md#the-person-settingsjson)
+The default profile is `~/.config/herdr-app` on macOS and Linux, and `%USERPROFILE%\.config\herdr-app` on Windows. When using Herdr Desktop with a WSL distro, run the **Windows** instructions in PowerShell. The desktop app still loads its layout and mods from the Windows profile. [Herdr profile locations](https://github.com/herdrdev/herdr-app/blob/v0.1.21/docs/security.md#what-stays-on-disk) · [Herdr WSL settings](https://github.com/herdrdev/herdr-app/blob/v0.1.21/defaults/AGENTS.md#the-person-settingsjson)
 
 **2. Merge the shortcuts.** Open your profile’s `keys.json` in a text editor alongside the [Workbench key bindings](herdr-app/keys.json). Copy the individual bindings into the matching `global`, `layout:code-files`, and `mod:files-code` objects. Add any missing section once. For a key already present, change its action if you want the Workbench behavior. Keep the rest of your bindings, including the `terminal` section.
 
@@ -119,7 +119,7 @@ If your profile lives outside the default location, set `HERDR_APP_HOME` to its 
 | Keep only this tab | ⌥⌘T | Right-click the tab → **Close Others** |
 | Close every tab in the space | ⌘K, then ⌘W | Right-click a tab → **Close All** |
 
-The split shortcuts above are Herdr’s defaults. You can check the bindings on your installation in the command palette. [Linux and Windows default keys](https://github.com/herdrdev/herdr-app/blob/v0.1.20/defaults/keys.json)
+The split shortcuts above are Herdr’s defaults. You can check the bindings on your installation in the command palette. [Linux and Windows default keys](https://github.com/herdrdev/herdr-app/blob/v0.1.21/defaults/keys.json)
 
 In the example below, **M** marks `planner.py` as modified. Click **Changes** in the upper right to review project changes. Right-click a file to rename it or copy its path. Drag it onto a folder and confirm to move it.
 
@@ -127,7 +127,7 @@ In the example below, **M** marks `planner.py` as modified. Click **Changes** in
 
 ### Language tools and platform support
 
-The workspace and screenshots were tested on macOS with **Herdr Desktop 0.1.20** and **herdr-core 0.1.23**. The manual copy and update commands were also tested in a Linux container. The Linux desktop session and native Windows installation still need end-to-end testing.
+The workspace and screenshots were tested on macOS with **Herdr Desktop 0.1.21** and **herdr-core 0.1.23**. The manual copy and update commands were also tested in a Linux container. The Linux desktop session and native Windows installation still need end-to-end testing.
 
 - **Git and Python.** Install Git for change markers. Several file operations and navigation helpers invoke `python3` by name. On Windows, check that `python3 --version` prints a version in a new terminal, even if you used `py -3` for the installer. The native Windows file tree also uses Windows PowerShell (`powershell.exe`).
 - **Syntax highlighting.** TextMate highlighting uses Node.js and grammars from a local VS Code or Cursor installation. The helper searches macOS application bundles and `/usr/share/{code,cursor}/resources/app` on Linux. Native Windows editor directories are outside its search paths.
