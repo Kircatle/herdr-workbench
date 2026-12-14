@@ -33,6 +33,19 @@
             "mod": "code-tabs"
           },
           "window_drag": true
+        },
+        {
+          "id": "skillshare-toggle",
+          "type": "block",
+          "content": {
+            "mod": "skillshare",
+            "props": {
+              "role": "toggle"
+            }
+          },
+          "size": {
+            "px": 118
+          }
         }
       ]
     },
@@ -101,6 +114,25 @@
               "lone": true
             }
           }
+        },
+        {
+          "id": "skillshare-panel",
+          "type": "column",
+          "children": [
+            {
+              "id": "skillshare",
+              "type": "block",
+              "content": {
+                "mod": "skillshare"
+              }
+            }
+          ],
+          "size": {
+            "px": 400
+          },
+          "min": 380,
+          "max": 720,
+          "hidden": true
         },
         {
           "id": "sidebar",

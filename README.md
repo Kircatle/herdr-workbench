@@ -25,6 +25,7 @@ Each feature has a page with everything it does.
 | [Spaces](docs/spaces.md) | Spaces by machine, worktrees under their checkout, and unusual branch state | `spaces-code` |
 | [New Space and Remote Machines](docs/remote.md) | Open a folder on this computer or on an SSH machine | `space-new`, `remote` |
 | [Agents and Limits](docs/agents.md) | Agents by urgency, with the usage left for Codex and Cursor | `agents-limits` |
+| [Skillshare](docs/skillshare.md) | Install and update skills, see the Git destination and automatically push panel changes | `skillshare` |
 | [Status Bar](docs/status-bar.md) | Branch and agents, and pickers for the language server and Python environment | `code-status` |
 | [Cursor CLI Status](docs/cursor-status.md) | Cursor CLI sessions in the Agents panel | hook in `integrations/cursor` |
 | [GigaCode CLI](#gigacode-cli) | Launch GigaCode from **+** and follow its status in Agents | [`integrations/gigacode`](https://github.com/Kircatle/herdr-gigacode) submodule |
@@ -216,7 +217,7 @@ Choose the [manual installation](#manual-installation) or the [Python installer]
 
 ### Manual installation
 
-These steps use the file-copy tools that come with your OS. Workbench adds one layout, eight mods, and a shared icon set. If you have already edited a Workbench mod, save a copy of it before updating.
+These steps use the file-copy tools that come with your OS. Workbench adds one layout, nine mods, and a shared icon set. If you have already edited a Workbench mod, save a copy of it before updating.
 
 **1. Copy the layout, mods, and icons.** Run the block for your OS from the repository folder.
 
@@ -289,6 +290,7 @@ After `git pull --ff-only`, repeat your chosen installation method. To switch ba
 - Workbench was built against Herdr Desktop 0.1.21 and herdr-core 0.1.23 and tested on macOS. The manual copy and update commands were also tested in a Linux container. The Linux desktop session and native Windows installation still need end-to-end testing.
 - **Git and Python.** Install Git for the change marks. Several file operations and navigation helpers run `python3` by name. On Windows, check that `python3 --version` prints a version in a new terminal, even if you used `py -3` for the installer. The native Windows file tree also uses Windows PowerShell (`powershell.exe`).
 - **Highlighting and language servers.** TextMate highlighting needs Node.js and a local VS Code or Cursor. Completions, hover and <kbd>F12</kbd> need a language server on the machine that holds the project. [Editor](docs/editor.md#language-servers) lists the servers and how to add one.
+- **Skillshare.** The [Skillshare panel](docs/skillshare.md) uses the Skillshare CLI on the selected machine. With a dedicated Git checkout and an upstream branch, changes made through the panel are committed and pushed automatically. Check the destination before installing private skills.
 - **Usage limits.** `agents-limits` runs `python3`. Codex limits come from the active session on macOS or Linux, and Cursor limits from the macOS Keychain and Cursor's API.
 - **Remote folders.** The remote folder picker expects a Unix shell on the machine.
 
@@ -310,6 +312,7 @@ herdr-app do layout.clone --name main --as my-layout
 | `space-new` | `remote` | none: a dialog | `cmd-n` in `global` |
 | `remote` | `space-new` | none: a dialog | `cmd-shift-n` in `global` |
 | `agents-limits` | | the `agents` block | |
+| `skillshare` | | `skillshare-toggle` after tabs and `skillshare-panel` before the sidebar | |
 | `code-status` | `files-code`, `assets` | a new block along the bottom | |
 
 The blocks are those of Herdr's `main` layout: set a block's content to the mod, as in `{ "mod": "files-code" }`. For the status bar, add a block such as `{ "id": "status", "type": "block", "content": { "mod": "code-status" }, "size": { "px": 28 } }`. `code-tabs` shows and hides the nodes `panel` and `panel-body`, and `spaces-code` and `agents-limits` read the width of `sidebar`, so keep those ids. [code-files.json](herdr-app/layouts/code-files.json) shows the whole arrangement.
@@ -325,5 +328,7 @@ The layout and six of the mods started as copies of Herdr's `main`, `files`, `ta
 `integrations/` holds the Cursor hook and the optional GigaCode submodule, `docs/` the feature pages and their pictures, and `third-party/` the licenses of the parts taken from others.
 
 ## License and credits
+
+The Skillshare panel adapts [runkids/skillshare](https://github.com/runkids/skillshare/tree/41be242745a2a1005016de427991a5e517f3ea0d/herdr/skillshare-mod) under its [MIT license](herdr-app/mods/skillshare/LICENSE.txt).
 
 Several mods are adapted from Herdr. File icons come from vscode-icons, and symbol icons from VS Code's Codicons. [Herdr license](third-party/Herdr-LICENSE.txt) · [Lucide notices](third-party/LICENSE-Lucide.txt) · [vscode-icons attribution](herdr-app/assets/vscode-icons/NOTICE.txt) · [Codicons attribution](herdr-app/assets/codicons/NOTICE.txt)

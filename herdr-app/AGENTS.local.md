@@ -35,3 +35,13 @@ uses the editor's project folder when it belongs to the same machine.
   `there: true`) and `new-menu-code` (clone of `new-menu`, opened by code-tabs' +).
 - Codex's sandbox blocks `hc` (it talks to the local herdr-core): approve it when
   Codex asks, or run that Codex without the sandbox.
+
+## Skillshare
+
+The Workbench copy of `mods/skillshare` adds automatic commit and push to
+the Skillshare panel. Keep the stock Skillshare CLI on PATH. Changes made
+through the panel use the Git repository in each skills source, on the
+machine where the action runs. The current branch needs its own upstream
+and a single push URL. An enclosing project's repository is ignored.
+The Git row opens source details and flags pending changes. Update the
+mod from Workbench to keep this integration.
