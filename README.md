@@ -135,7 +135,7 @@ python3 install.py --gigacode
 herdr-app do layout.switch --name code-files
 ```
 
-**Already using Workbench?** Run the same Git command, then `python3 integrations/gigacode/install.py` to install just the integration. A fresh `git clone --recurse-submodules` includes the submodule. GitHub ZIP downloads omit it, so ZIP users can follow the [standalone setup](https://github.com/Kircatle/herdr-gigacode#установка).
+**Already using Workbench?** Run the same Git command, then `python3 integrations/gigacode/install.py` to install just the integration. A fresh `git clone --recurse-submodules` includes the submodule. GitHub ZIP downloads omit it, so ZIP users can follow the [standalone setup](https://github.com/Kircatle/herdr-gigacode#installation).
 
 The integration adds a launcher to `programs.json` in Herdr's profile and merges command hooks into `~/.gigacode/settings.json`. It prints backup paths for files it replaces. Start a new session from **+ → GigaCode** and check for its entry in **Agents**. If the menu doesn't list it, check `command -v gigacode` in that space and reopen the menu after a minute. Usage limits are available for Codex and Cursor only.
 
