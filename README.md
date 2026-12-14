@@ -119,6 +119,8 @@ Herdr then spins the session's tab and tells you when it's done. On macOS, `pyth
 
 The [herdr-gigacode](https://github.com/Kircatle/herdr-gigacode) submodule adds **GigaCode** to the **+** menu. The Agents panel shows when the CLI is working, needs approval or has finished. The same hooks work when you type `gigacode` in a Herdr terminal.
 
+![GigaCode in the Atlas demo workspace with a sample prompt to test a route calculation.](https://raw.githubusercontent.com/Kircatle/herdr-gigacode/main/docs/screenshots/workspace.png)
+
 The launcher works with any version of `gigacode` on the machine's PATH. Run `command -v gigacode` in Herdr to see which command your shell finds. The submodule pins the integration code only. Updating GigaCode itself needs no reinstall if its settings directory stays the same.
 
 To show the GigaCode name and icon while Node.js loads, make sure `~/.local/bin` is on PATH before installing. On macOS and Linux the installer adds `~/.local/bin/herdr-gigacode` when it finds `gigacode` and the launcher name is free. **+ → GigaCode** uses this command to identify the tab before the first hook runs. You can also type `herdr-gigacode` in a terminal. A direct `gigacode` launch can show Node until the first hook.
