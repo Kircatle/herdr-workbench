@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -70,6 +71,13 @@ def build_plan(profile, cursor, args):
 
 def install(profile, cursor, args):
     plan = build_plan(profile, cursor, args)
+    if args.gigacode:
+        installer = REPO / "integrations" / "gigacode" / "install.py"
+        if not installer.is_file():
+            raise ValueError("GigaCode submodule missing. Run: git submodule update --init integrations/gigacode")
+        # Use the same profile even when Workbench and Herdr have different XDG defaults.
+        env = dict(os.environ, HERDR_APP_HOME=str(profile.resolve()))
+        subprocess.run([sys.executable, str(installer)], env=env, check=True)
     changes = {p: data for p, data in plan.items() if not p.exists() or p.read_bytes() != data}
     originals = [path for path in changes if path.exists()]
     if originals:
@@ -104,11 +112,12 @@ def install(profile, cursor, args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cursor", action="store_true", help="add Cursor CLI status hooks")
+    parser.add_argument("--gigacode", action="store_true", help="add the GigaCode launcher and status hooks")
     parser.add_argument("--settings", action="store_true", help="apply the included display and sound settings")
     profile = Path(os.environ.get("HERDR_APP_HOME") or Path.home() / ".config" / "herdr-app").expanduser()
     try:
         install(profile, Path.home() / ".cursor", parser.parse_args())
-    except (OSError, ValueError, TypeError, AttributeError) as error:
+    except (OSError, ValueError, TypeError, AttributeError, subprocess.CalledProcessError) as error:
         sys.exit(f"Installation stopped: {error}")
 
 

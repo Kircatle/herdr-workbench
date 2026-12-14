@@ -8,7 +8,7 @@ It is a small editor, not an IDE. It covers the code around agent work: reading 
 
 ![The Trailhead project in Herdr, with planner.py open above a terminal showing three passing tests.](docs/screenshots/editor-and-tests.png)
 
-**Agent support.** The **+** menu starts the agent CLIs Herdr knows, such as Claude Code, Codex and Cursor. The Agents panel shows the usage left for Codex and Cursor, and an optional hook makes Cursor CLI sessions report their state. The editor, tabs, spaces and status bar work with ordinary terminals too.
+**Agent support.** The **+** menu starts the agent CLIs Herdr knows, such as Claude Code, Codex and Cursor. The Agents panel shows usage left for Codex and Cursor. Optional integrations add [Cursor CLI status](docs/cursor-status.md) and a [GigaCode launcher and status hooks](#gigacode-cli). The editor, tabs, spaces and status bar work with ordinary terminals too.
 
 [Install](#install) · [Keys](#keys) · [Install a single mod](#dependencies-and-layout-placement)
 
@@ -27,6 +27,7 @@ Each feature has a page with everything it does.
 | [Agents and Limits](docs/agents.md) | Agents by urgency, with the usage left for Codex and Cursor | `agents-limits` |
 | [Status Bar](docs/status-bar.md) | Branch and agents, and pickers for the language server and Python environment | `code-status` |
 | [Cursor CLI Status](docs/cursor-status.md) | Cursor CLI sessions in the Agents panel | hook in `integrations/cursor` |
+| [GigaCode CLI](#gigacode-cli) | Launch GigaCode from **+** and follow its status in Agents | [`integrations/gigacode`](https://github.com/Kircatle/herdr-gigacode) submodule |
 
 The `code-files` layout puts them together: the Files panel on the left, the tab bar on top, Spaces and Agents on the right, and the status bar along the bottom. The repository also includes key bindings, display settings and notes for coding agents.
 
@@ -113,6 +114,24 @@ The heading, some menu items and the limit details are in Russian. [Everything a
 <img src="docs/screenshots/integration-cursor.png" alt="A Cursor session listed under Done in the Agents panel, and Herdr's notification that Cursor finished in elevation-profile." width="360">
 
 Herdr then spins the session's tab and tells you when it's done. On macOS, `python3 install.py --cursor` installs the hook. [Everything about Cursor CLI status](docs/cursor-status.md)
+
+### GigaCode CLI
+
+The [herdr-gigacode](https://github.com/Kircatle/herdr-gigacode) submodule adds **GigaCode** to the **+** menu. The Agents panel shows when the CLI is working, needs approval or has finished. The same hooks work when you type `gigacode` in a Herdr terminal.
+
+On macOS or Linux, install GigaCode CLI separately, complete its sign-in and check that `gigacode` and `python3` (3.8+) are on PATH in Herdr. Start Herdr Desktop once. Run these commands from a Git checkout of Workbench.
+
+```sh
+git submodule update --init integrations/gigacode
+python3 install.py --gigacode
+herdr-app do layout.switch --name code-files
+```
+
+**Already using Workbench?** Run the same Git command, then `python3 integrations/gigacode/install.py` to install just the integration. A fresh `git clone --recurse-submodules` includes the submodule. GitHub ZIP downloads omit it, so ZIP users can follow the [standalone setup](https://github.com/Kircatle/herdr-gigacode#установка).
+
+The integration adds a launcher to `programs.json` in Herdr's profile and merges command hooks into `~/.gigacode/settings.json`. It prints backup paths for files it replaces. Start a new session from **+ → GigaCode** and check for its entry in **Agents**. If the menu doesn't list it, check `command -v gigacode` in that space and reopen the menu after a minute. Usage limits are available for Codex and Cursor only.
+
+For a CLI running on an SSH machine, run `python3 integrations/gigacode/install.py --desktop-only` locally and `python3 install.py --hooks-only` from a [standalone checkout](https://github.com/Kircatle/herdr-gigacode) on that machine. After updating Workbench, repeat the submodule update and installation to use the pinned version.
 
 ## The same everywhere
 
@@ -223,7 +242,7 @@ The default profile is `~/.config/herdr-app` on macOS and Linux, and `%USERPROFI
 herdr-app do layout.switch --name code-files
 ```
 
-**Optional settings and hooks.** The bundled [agent notes](herdr-app/AGENTS.local.md) can be copied into your profile as `AGENTS.local.md` or merged with your own notes. To match the screenshots, merge the values from [settings.json](herdr-app/settings.json) into the same file in your profile. For Cursor CLI status on macOS, follow [Cursor CLI Status](docs/cursor-status.md#install).
+**Optional settings and hooks.** The bundled [agent notes](herdr-app/AGENTS.local.md) can be copied into your profile as `AGENTS.local.md` or merged with your own notes. To match the screenshots, merge the values from [settings.json](herdr-app/settings.json) into the same file in your profile. For Cursor CLI status on macOS, follow [Cursor CLI Status](docs/cursor-status.md#install). For GigaCode, follow [GigaCode CLI](#gigacode-cli).
 
 ### Python installer
 
@@ -234,7 +253,7 @@ The installer automates the copy and key merge. It saves changed originals in a 
 | macOS or Linux | `python3 install.py` |
 | Windows PowerShell | `py -3 install.py` (or `python install.py` with Python 3 on PATH) |
 
-If your profile lives outside the default location, set `HERDR_APP_HOME` to its full path before running the installer. This also applies if you set only `XDG_CONFIG_HOME` for Herdr. Add `--settings` to apply the included display and sound settings. On macOS, add `--cursor` for Cursor CLI status hooks. Then run `herdr-app do layout.switch --name code-files`.
+If your profile lives outside the default location, set `HERDR_APP_HOME` to its full path before running the installer. This also applies if you set only `XDG_CONFIG_HOME` for Herdr. Add `--settings` to apply the included display and sound settings. On macOS, add `--cursor` for Cursor CLI status hooks. On macOS or Linux, initialize the [GigaCode submodule](#gigacode-cli) and add `--gigacode` for its launcher and status hooks. Then run `herdr-app do layout.switch --name code-files`.
 
 ### Update or switch back
 
@@ -276,9 +295,9 @@ The layout and six of the mods started as copies of Herdr's `main`, `files`, `ta
 
 `herdr-app/` mirrors a Herdr profile: `layouts/`, `mods/`, `assets/`, the key bindings in `keys.json`, display settings in `settings.json` and agent notes in `AGENTS.local.md`. Herdr runs the copies in its profile (`~/.config/herdr-app`, or `HERDR_APP_HOME`), so a change in the repository takes effect when you install it again.
 
-`install.py` copies the layout, mods and assets and merges the Workbench bindings into your `keys.json`, where a Workbench binding replaces yours for the same key. It adds an empty `language-servers.json` and the agent notes when you have none. `--settings` merges the display settings, and `--cursor` the Cursor hooks. The installer writes each file whole, so the running app never reads half of one, and keeps a copy of every file it changes in `herdr-workbench-backups/` next to the profile.
+`install.py` copies the layout, mods and assets and merges the Workbench bindings into your `keys.json`, where a Workbench binding replaces yours for the same key. It adds an empty `language-servers.json` and the agent notes when you have none. `--settings` merges the display settings, and `--cursor` the Cursor hooks. The optional `--gigacode` flag runs the submodule’s own installer, which keeps its backups beside the original files. The Workbench installer writes each file whole, so the running app never reads half of one, and keeps a copy of every file it changes in `herdr-workbench-backups/` next to the profile.
 
-`integrations/` holds the Cursor hook, `docs/` the feature pages and their pictures, and `third-party/` the licenses of the parts taken from others.
+`integrations/` holds the Cursor hook and the optional GigaCode submodule, `docs/` the feature pages and their pictures, and `third-party/` the licenses of the parts taken from others.
 
 ## License and credits
 

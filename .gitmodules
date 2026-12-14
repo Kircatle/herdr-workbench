@@ -1,0 +1,3 @@
+[submodule "integrations/gigacode"]
+	path = integrations/gigacode
+	url = https://github.com/Kircatle/herdr-gigacode.git
