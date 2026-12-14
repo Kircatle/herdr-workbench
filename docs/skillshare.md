@@ -45,9 +45,9 @@ list first, including any files you edited outside the panel.
 
 ## Layout and panel updates
 
-To add the panel to a custom layout, copy [the mod folder](../herdr-app/mods/skillshare)
+To add the panel to a custom layout, copy [the mod folder](../packages/skillshare/mods/skillshare)
 into the profile's `mods` directory. Copy the `skillshare-toggle` and
-`skillshare-panel` nodes from [code-files.json](../herdr-app/layouts/code-files.json)
+`skillshare-panel` nodes from [code-files.json](../layouts/code-files.json)
 after your tab bar and before the right sidebar respectively. Keep the
 panel outside the Files and Changes stack so it stays open across spaces.
 

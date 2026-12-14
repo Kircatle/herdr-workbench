@@ -1,0 +1,6 @@
+{
+  "global": {
+    "cmd-n": "mod.open:space-new",
+    "cmd-shift-n": "mod.open:remote"
+  }
+}

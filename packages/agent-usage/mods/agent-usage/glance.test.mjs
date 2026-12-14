@@ -1,7 +1,7 @@
 // Modified for Herdr Workbench. See NOTICE.txt.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { events, view } from "../../../tests/mod-view.mjs";
+import { events, view } from "../../../../tests/mod-view.mjs";
 import { AGENTS, CODEX_QUOTA_NETWORK, AGY_QUOTA_NETWORK, COPILOT_QUOTA_NETWORK, quotaAgentsOn } from "./usage-agents.js";
 import { restoreLimits, mergeAgy, codexFiveHour, beginCheck, beginCodexCheck, POLL_SOURCES, settingsSources, ONLINE_CHECKS, HIDDEN_QUOTAS, QUOTA_LINKS, quotaPrefs, quotaId } from "./subscriptions.js";
 import { codexLast, codexPick, sampledCodexWeek, limitRows, dur, levelColor } from "./limits.js";

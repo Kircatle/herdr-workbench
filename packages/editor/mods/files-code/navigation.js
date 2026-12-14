@@ -6,7 +6,7 @@ const JS_FILE = /\.(?:[cm]?[jt]s|[jt]sx)$/i;
 export const canResolve = path => JS_FILE.test(path) || /\.(?:py[wi]?|go|rs|swift|lua|c|cc|cpp|cxx|h|hh|hpp|hxx)$/i.test(path);
 
 export async function pythonProject(root, on, file) {
-  const helper = appHome() + "/assets/python_env.py";
+  const helper = appHome() + "/mods/files-code/assets/python_env.py";
   const script = on ? ["-c", await readTextFile(helper)] : [helper];
   const result = await exec("python3", ["-IB", ...script, "project", root, file], { cwd: root, on, timeout: 8000 });
   if (result.code !== 0) throw new Error(result.stderr.trim() || "Could not locate the Python project.");

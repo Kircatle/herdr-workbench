@@ -3,7 +3,7 @@ import * as mode from "./usage-mode.js";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
-import { events, functionsFrom, view } from "../../../tests/mod-view.mjs";
+import { events, functionsFrom, view } from "../../../../tests/mod-view.mjs";
 import { AGENTS, AGENT_IDS, COLLECT_DEVCONTAINERS, QUOTA_AGENTS, QUOTA_AGENT_IDS, agentKey, agentOf, agentsOn, quotaAgentsOn } from "./usage-agents.js";
 import * as reduce from "./reduce.js";
 import { HOUR_MS, WEEK_MS } from "./pace.js";
@@ -225,7 +225,7 @@ test("Agent Usage off blocks direct opens, refresh and a remote launch pending t
 });
 
 test("the Workbench sidebar starts visible and preserves explicit subscription preferences", () => {
-  const layout = JSON.parse(readFileSync(new URL("../../layouts/code-files.json", import.meta.url), "utf8"));
+  const layout = JSON.parse(readFileSync(new URL("../../../../layouts/code-files.json", import.meta.url), "utf8"));
   const find = node => node.id === "usage-side" ? node : node.children?.map(find).find(Boolean);
   const block = find(layout);
   assert.ok(!block.hidden);

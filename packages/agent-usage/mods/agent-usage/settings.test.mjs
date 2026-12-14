@@ -2,7 +2,7 @@
 import * as mode from "./usage-mode.js";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { events, view, functionsFrom } from "../../../tests/mod-view.mjs";
+import { events, view, functionsFrom } from "../../../../tests/mod-view.mjs";
 import * as rules from "./model-rules.js";
 import * as registry from "./usage-agents.js";
 

@@ -6,9 +6,9 @@ import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { GIT_STATUS, parseGitStatus, sourceLine } from "../herdr-app/mods/skillshare/model.js";
-import { createRunner } from "../herdr-app/mods/skillshare/jobs.js";
-import { operate } from "../herdr-app/mods/skillshare/operations.js";
+import { GIT_STATUS, parseGitStatus, sourceLine } from "../packages/skillshare/mods/skillshare/model.js";
+import { createRunner } from "../packages/skillshare/mods/skillshare/jobs.js";
+import { operate } from "../packages/skillshare/mods/skillshare/operations.js";
 
 // The simulated CLI writes real files in a checkout with a local upstream.
 // It reports its source path so a regression to auto-push can find the repo.

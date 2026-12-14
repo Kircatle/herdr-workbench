@@ -1,0 +1,81 @@
+# Herdr Workbench
+
+Open a file from the tree, review the lines an agent changed and run the tests in a terminal split below the editor. Files, terminals and agents share a tab bar. On the right, see which projects are open, which agents need you and how long your usage limits may last.
+
+![Herdr Workbench](preview.png)
+
+## What you see
+
+Use Herdr’s theme and fonts. In the dark theme, charcoal panes sit on a darker canvas. Give the focused pane a 1 px accent border, the others a muted border. Use 10 px corners, 8 px gaps and 30 px pane headers, even with a single pane.
+
+- **Top, 44 px.** A 256 px Herdr brand area, a flexible row of 29 px tabs with icons and 12.8 px labels, then a 118 px Skillshare button. The tab row ends with **+**, **Files** and **Changes**. The bar replaces the system title bar.
+- **Left, 295 px, adjustable from 160 to 600.** Files shows the project, branch and a 13 px tree with file icons and Git marks. Changes uses the same space.
+- **Center, remaining width.** The active tab holds real terminal and editor panes. The editor uses the configured monospace font, line numbers, a change gutter and a toolbar. Skillshare opens alongside it in a separate 400 px column, adjustable from 380 to 720.
+- **Right, 391 px, adjustable from 44 to 480.** The Limits widget starts at 62 px and adapts to its rows. Spaces and Agents divide the remaining list area about 59/41 above a 69 px footer. Give each list at least 90 px.
+- **Bottom, 28 px.** Show the machine, branch, agent and attention counts, language server, Python environment when relevant and the command palette shortcut.
+
+## How it behaves
+
+- Click a file to reuse one dim, italic preview tab. Double-click, edit or drag it to the tab bar to keep it. Right-click tree entries for file operations. Confirm moves and deletions. Save with Cmd+S or Ctrl+S. Restore unsaved drafts when files reopen and refuse a save if the disk copy changed.
+- Hover over a symbol for documentation. Ctrl+Space requests completions, F12 jumps to a definition and Ctrl+Minus or Alt+Left returns. Click a gutter mark or use Alt+F3 and Shift+Alt+F3 to review changes. Show committed lines in red and edits in green. Reverting a change is undoable. Esc closes the review.
+- Scroll over tabs to switch, drag to reorder, middle-click to close and right-click for bulk actions. Confirm before ending programs in bulk. Remember Files, Changes or neither per space. Cmd+T opens a terminal from the editor in the space’s last terminal directory. **+** offers terminals, installed agents by number, spaces and worktrees.
+- Group spaces by machine and nest worktrees under their checkout. Skip common branch names like main and master. Show ahead/behind counts in green and red. Drag to reorder within a machine. Cmd+N opens the folder chooser. Cmd+Shift+N lets terminals run here or on a remote machine while Files shows the remote project.
+- Pin agents above groups sorted by urgency or space. Blocked agents show **Needs you** or a compact **!**. Working agents have a spinner that turns every 900 ms. Done shows a solid dot until viewed, then idle shows a hollow ring. Click to focus or peek at a helper, hover for Codex or Cursor limits and right-click for close actions. Below 160 px the lists become a numbered rail.
+- Click **Limits** to fold the widget to 30 px. Click a reading or press Cmd+Shift+U for forecasts and usage by machine, project and model. Keep Cursor plan usage separate from paid spending. Click the status bar pickers to change language tools per project and machine. Toggle Skillshare independently of Files to inspect and sync skills.
+
+## Built from
+
+### Install this build
+
+1. Follow the active Herdr profile’s `AGENTS.md`. Review the files and explain program, file and network access below before copying. If a name is taken, rename the incoming layout or mod and update all references, paths and bindings.
+2. Copy each folder matching `packages/*/mods/*` directly into the profile’s `mods/`. The four packages are [Editor](packages/editor/RECIPE.md), [Spaces](packages/spaces/RECIPE.md), [Agent Usage](packages/agent-usage/RECIPE.md) and [Skillshare](packages/skillshare/RECIPE.md). Keep `files-code/assets/` inside its mod.
+3. Copy `layouts/code-files.json` into the profile’s `layouts/`. Merge the repository’s root `keys.json` by section, keeping existing shortcuts unless the user approves a replacement. Leave settings, hooks and optional integrations alone.
+4. Run `herdr-app check` on each installed mod folder. After all ten pass, run `herdr-app do layout.switch --name code-files` using the chosen layout name. Check `herdr-app status` for errors.
+
+After review, [the installer](install.py) can perform steps 2 and 3 with `python3 install.py --add`. It reports occupied shortcuts and stops on name conflicts. Keep the recipe and gallery PNG in the repository. Settings shows the separate illustration at `mods/code-tabs/workbench.svg`.
+
+### Rebuild the window
+
+Build the root as a column. The tree shows node IDs and their content. Herdr supplies `workspace-chrome`, `changes` and `pane`.
+
+```text
+root
+  workspace-header (row)
+    brand             workspace-chrome
+    tabs              code-tabs
+    skillshare-toggle skillshare (role "toggle")
+  work-body (row, padding and gap 8)
+    panel
+      panel-body (stack, files active)
+        files         files-code
+        changes       changes
+    main              active tab with pane headers
+    skillshare-panel
+      skillshare      skillshare
+    sidebar
+      sidebar-lists
+        usage-side    agent-usage (role "side")
+        spaces        spaces-code
+        agents        agents-limits
+      sidebar-footer  workspace-chrome (footer true)
+  status              code-status
+```
+
+- Use GPUI views, `theme()`, `settings()`, `layout()`, `spaces()`, `panes()` and `focused()`. Route keys via `nextCommand()`. Use `run()` for tab and space commands and `layout.select`, `layout.show`, `layout.hide`, `layout.toggle` and `layout.resize`. Share document and tab state via `shared()` and `setShared()`.
+- `files-code` renders the tree by default, an editor with `{root, on, file}` or the server picker with `{serverPicker}`. Use `tab.new`, `pane.focus`, `watchFolder`, `readTextFile` and `writeTextFile` with expected contents. `code-status` opens the Python picker with `{pythonProject}`. Include the Python environment helper, vscode-icons for files, Codicons for symbols and Herdr’s program icons.
+- Use `openOverlay()` for `code-tabs` menus and confirmations, `new-menu-code` with `knownAgents()`, `space-new` and `remote`. The latter accepts `{machine, there}` from `spaces-code`. Use Herdr’s `menu`, `worktree` and `machine-add` dialogs.
+- Feed `agents()` and `terminals()` to `agents-limits`. Publish `setAgentOrder()` and support `terminal.peek` and `terminal.pin`. Use `agent-usage` for the dashboard, settings and compact limits dialog. Initially hide Claude, Copilot and Antigravity via `hiddenQuotas`. The `skillshare` panel follows the focused project and runs the Skillshare CLI.
+
+## Watch out
+
+- Keep the node IDs above. The tabs need `panel` and `panel-body`, both lists measure `sidebar` and the Skillshare button toggles `skillshare-panel`.
+- The tree caps each folder at 500 entries and the total at 5,000. Project operations use `exec` and `hc`, Git, Python 3 and shell commands. The remote browser expects a Unix shell. Local agents working remotely get instruction files under `~/.herdr/remote/`. Run language servers on the project machine. TextMate highlighting uses Node and local VS Code or Cursor grammars.
+- Agent Usage runs Node 18+ to read session data locally and on connected machines. It caches history under `~/.local/state/herdr-usage`. Hiding a quota leaves collection enabled. Online provider checks are optional in the dashboard. Independently, the Agents panel uses the macOS Keychain to query Cursor’s API for eligible local Cursor sessions.
+- Skillshare checks GitHub and configured sources for updates. Its Sync action updates tools. Publishing to Git requires a separate action.
+
+## Done when
+
+- All ten mods pass Herdr’s checks. Switch to Workbench and back with `layout.switch` without losing terminals.
+- Preview two files, keep the second, edit and save it. Review its change, split a terminal below it and run a test. An external edit blocks a stale save.
+- Switching spaces restores each left panel. Folding Limits keeps Spaces usable. The Skillshare button toggles only its own column.
+- A working agent spins, a blocked one draws attention and selecting a finished one clears its done dot.

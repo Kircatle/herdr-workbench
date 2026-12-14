@@ -20,6 +20,27 @@ def blocks(node):
         yield from blocks(child)
 
 
+class GalleryTests(unittest.TestCase):
+    def test_recipes_previews_and_shortcuts(self):
+        shortcuts = {}
+        packages = sorted((REPO / "packages").glob("*/mods"))
+        self.assertTrue(packages)
+        for folder in [REPO, *(mods.parent for mods in packages)]:
+            with self.subTest(folder=folder.name):
+                recipe = (folder / "RECIPE.md").read_text(encoding="utf-8")
+                self.assertTrue(recipe.startswith("# "))
+                self.assertIn("](preview.png)", recipe)
+                with (folder / "preview.png").open("rb") as preview:
+                    self.assertEqual(preview.read(8), b"\x89PNG\r\n\x1a\n")
+                if folder == REPO or not (folder / "keys.json").exists():
+                    continue
+                for section, bindings in read_json(folder / "keys.json").items():
+                    current = shortcuts.setdefault(section, {})
+                    self.assertFalse(current.keys() & bindings.keys())
+                    current.update(bindings)
+        self.assertEqual(shortcuts, read_json(REPO / "keys.json"))
+
+
 class InstallTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -30,11 +51,14 @@ class InstallTests(unittest.TestCase):
                         XDG_CONFIG_HOME=str(self.xdg))
         self.env.pop("HERDR_APP_HOME", None)
 
-    def install_twice(self, profile, *flags):
+    def install(self, *flags):
         command = [sys.executable, str(REPO / "install.py"), *flags]
+        return subprocess.run(command, cwd=self.home, env=self.env,
+                              capture_output=True, text=True)
+
+    def install_twice(self, profile, *flags):
         for attempt in range(2):
-            result = subprocess.run(command, cwd=self.home, env=self.env,
-                                    capture_output=True, text=True)
+            result = self.install(*flags)
             self.assertEqual(result.returncode, 0, result.stderr)
             if attempt:
                 self.assertIn(": 0 files updated", result.stdout)
@@ -47,6 +71,52 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(usage["props"]["role"], "side")
         self.assertIs(usage["props"].get("checkOnline", False), "--usage-online" in flags)
 
+    def test_gallery_add_preserves_shortcuts_and_installs_complete_layout(self):
+        profile = self.xdg / "herdr-app"
+        profile.mkdir(parents=True)
+        keys = {"global": {"cmd-n": "space.new"}, "terminal": {"ctrl-j": "terminal"}}
+        (profile / "keys.json").write_text(json.dumps(keys))
+        result = self.install("--add")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("cmd-n", result.stdout)
+        expected = read_json(REPO / "keys.json")
+        expected["global"].update(keys["global"])
+        expected["terminal"] = keys["terminal"]
+        self.assertEqual(read_json(profile / "keys.json"), expected)
+        self.assertEqual({p.name for p in profile.iterdir()}, {"layouts", "mods", "keys.json"})
+        self.assertFalse((self.home / ".cursor").exists())
+
+        layout = read_json(profile / "layouts/code-files.json")
+        self.assertEqual(layout, read_json(REPO / "layouts/code-files.json"))
+        self.assertTrue((profile / layout["preview"]).is_file())
+        used = {b["content"]["mod"] for b in blocks(layout) if "mod" in b.get("content", {})}
+        # The menus open these dialogs on demand, outside the layout tree.
+        required = (used - {"workspace-chrome", "changes"}) | {"new-menu-code", "space-new", "remote"}
+        self.assertEqual({p.name for p in (profile / "mods").iterdir()}, required)
+        for name in required:
+            for entry in ("mod.json", "main.js"):
+                self.assertTrue((profile / "mods" / name / entry).is_file(), (name, entry))
+        assets = profile / "mods/files-code/assets"
+        for entry in ("python_env.py", "vscode-icons/theme.json",
+                      "vscode-icons/file_type_python.svg", "codicons/symbol-class.svg"):
+            self.assertTrue((assets / entry).is_file(), entry)
+
+    def test_gallery_add_rejects_name_conflicts_before_writing(self):
+        for existing in ("layouts/code-files.json", "mods/agent-usage/main.js"):
+            with self.subTest(existing=existing):
+                profile = self.home / existing.split("/")[0]
+                self.env["HERDR_APP_HOME"] = str(profile)
+                original = profile / existing
+                original.parent.mkdir(parents=True)
+                original.write_text("custom")
+                (profile / "keys.json").write_text("{}")
+                result = self.install("--add")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Names already in use", result.stderr)
+                self.assertEqual({p.relative_to(profile).as_posix(): p.read_text()
+                                  for p in profile.rglob("*") if p.is_file()},
+                                 {"keys.json": "{}", existing: "custom"})
+
     def test_fresh_xdg_profile(self):
         profile = self.xdg / "herdr-app"
         profile.mkdir(parents=True)
@@ -55,7 +125,7 @@ class InstallTests(unittest.TestCase):
 
         mod = profile / "mods/agent-usage"
         for script in ("collect.mjs", "claude-statusline.mjs"):
-            source = REPO / "herdr-app/mods/agent-usage" / script
+            source = REPO / "packages/agent-usage/mods/agent-usage" / script
             self.assertEqual((mod / script).read_bytes(), source.read_bytes())
         for pattern in ("*.test.mjs", "test_history.py", "store-*.json"):
             self.assertEqual(list(profile.rglob(pattern)), [])

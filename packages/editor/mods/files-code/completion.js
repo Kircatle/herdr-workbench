@@ -252,7 +252,7 @@ export class CompletionMenu {
           .accessibility_label(item.label + ", " + (item.kind || "text"))
           .when(selected, el => el.bg(colors.selected)).when(!selected, el => el.hover(s => s.bg(colors.hover)))
           .when(Boolean(item.detail), el => el.tooltip(item.detail))
-          .child(svg("assets/codicons/" + icon + ".svg").size(iconSize).flex_none()
+          .child(svg("mods/files-code/assets/codicons/" + icon + ".svg").size(iconSize).flex_none()
             .text_color(selected ? "#FFFFFF" : colors[tint] ?? colors.text))
           .child(div().flex_1().min_w(0).truncate().font_family(font.font_family).text_size(font.font_size)
             .text_color(selected ? "#FFFFFF" : colors.text).child(item.label))

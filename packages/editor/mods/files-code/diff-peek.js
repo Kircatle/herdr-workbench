@@ -121,7 +121,7 @@ export class ChangePeek {
       .when(enabled, el => el.cursor_pointer().hover(s => s.bg(theme.hover).text_color(theme.foreground))
         .on_click((_e, cx) => action(cx)))
       .when(!enabled, el => el.opacity(0.4))
-      .child(svg("assets/codicons/" + icon + ".svg").size(14));
+      .child(svg("mods/files-code/assets/codicons/" + icon + ".svg").size(14));
     const title = (marks.base?.id === "new" ? "New file" : "Changes since HEAD") + " · " +
       (this.index + 1) + " of " + changes(marks.hunks.length);
     const header = h_flex().h(HEADER).flex_none().pl(10).pr(16).gap(8).items_center().bg(theme.popover)

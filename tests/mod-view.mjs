@@ -1,5 +1,5 @@
 // Herdr Power Tools, Copyright 2026 Stefano Ginella, Apache-2.0.
-// See herdr-app/mods/agent-usage/NOTICE.txt and LICENSE.txt.
+// See packages/agent-usage/mods/agent-usage/NOTICE.txt and LICENSE.txt.
 // Exercise a mod's view methods with an isolated Herdr host. Test imports supply
 // only the services the interaction uses. No owner's app state or CLI is read.
 import { readFileSync } from "node:fs";

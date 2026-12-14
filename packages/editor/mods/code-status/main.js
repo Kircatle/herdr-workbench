@@ -207,7 +207,7 @@ export default class WorkspaceStatus extends View {
       .when(Boolean(project), el => el.child(h_flex().id("python-environment").px(6).h_full().gap(5).items_center()
         .cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground))
         .tooltip(environment?.interpreter ?? "Select Python environment").on_click(() => this.openEnvironment())
-        .child(image("assets/vscode-icons/file_type_python.svg").size(15)).child(environmentLabel(environment))
+        .child(image("mods/files-code/assets/vscode-icons/file_type_python.svg").size(15)).child(environmentLabel(environment))
         .child(svg("mods/files-code/chevron-down.svg").size(10))))
       .child(div().id("palette").text_color(t.dim).on_click(() => run("app.palette")).child(this.hint(t)));
   }

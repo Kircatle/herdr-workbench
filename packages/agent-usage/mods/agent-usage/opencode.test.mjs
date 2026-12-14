@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { functionsFrom, view } from '../../../tests/mod-view.mjs';
+import { functionsFrom, view } from '../../../../tests/mod-view.mjs';
 
 // Only the tests that create a fixture connection require a read-only-capable node:sqlite.
 async function fixtureDatabase() {

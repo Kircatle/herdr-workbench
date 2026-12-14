@@ -1,7 +1,7 @@
 // Modified for Herdr Workbench. See NOTICE.txt.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { events, functionsFrom } from "../../../tests/mod-view.mjs";
+import { events, functionsFrom } from "../../../../tests/mod-view.mjs";
 import * as mode from "./usage-mode.js";
 import * as registry from "./usage-agents.js";
 import * as limits from "./limits.js";

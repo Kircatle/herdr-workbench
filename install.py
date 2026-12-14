@@ -12,7 +12,7 @@ from pathlib import Path
 
 
 REPO = Path(__file__).resolve().parent
-PACKAGE = REPO / "herdr-app"
+LAYOUT = Path("layouts/code-files.json")
 
 
 def load(path):
@@ -27,7 +27,7 @@ def encode(value):
 
 
 def usage_layout():
-    layout = load(PACKAGE / "layouts" / "code-files.json")
+    layout = load(REPO / LAYOUT)
     nodes = [layout]
     while nodes:
         node = nodes.pop()
@@ -38,33 +38,63 @@ def usage_layout():
     raise ValueError("Missing Agent Usage sidebar in code-files.json")
 
 
+def packaged_mods():
+    mods = {}
+    for folder in sorted((REPO / "packages").glob("*/mods/*")):
+        if not folder.is_dir():
+            continue
+        if folder.name in mods:
+            raise ValueError(f"Duplicate mod: {folder} and {mods[folder.name]}")
+        for filename in ("mod.json", "main.js"):
+            if not (folder / filename).is_file():
+                raise ValueError(f"Missing {folder / filename}")
+        mods[folder.name] = folder
+    if not mods:
+        raise ValueError("No mods found under packages/*/mods/")
+    return mods
+
+
 def build_plan(profile, cursor, args):
     keys_path = profile / "keys.json"
     if not keys_path.is_file():
         raise ValueError(f"Start Herdr once before installing. Expected {keys_path}")
-    keys = load(keys_path)
-    for section, bindings in load(PACKAGE / "keys.json").items():
-        keys.setdefault(section, {}).update(bindings)
+    mods = packaged_mods()
+    if args.add:
+        targets = [profile / LAYOUT, *(profile / "mods" / name for name in mods)]
+        taken = [str(path) for path in targets if path.exists() or path.is_symlink()]
+        if taken:
+            raise ValueError("Names already in use. Rename the incoming layout or mods "
+                             "and their references before copying manually:\n" + "\n".join(taken))
 
-    files = {keys_path: encode(keys)}
-    if not any((profile / filename).exists() for filename in ("language-servers.json", "completion-servers.json")):
-        files[profile / "language-servers.json"] = b"[]\n"
-    for folder in ("layouts", "mods", "assets"):
-        for src in (PACKAGE / folder).rglob("*"):
-            relative = src.relative_to(PACKAGE)
-            if src.name.endswith(".test.mjs") or src.match("test_*.py") or ".state" in relative.parts:
+    files = {}
+    for name, folder in mods.items():
+        for src in folder.rglob("*"):
+            if src.name.endswith(".test.mjs") or src.match("test_*.py"):
                 continue
             if src.suffix in {".js", ".cjs", ".mjs", ".py", ".svg", ".json", ".txt"} and src.is_file():
-                files[profile / relative] = src.read_bytes()
-    if args.usage_online:
-        files[profile / "layouts" / "code-files.json"] = usage_layout()
+                files[profile / "mods" / name / src.relative_to(folder)] = src.read_bytes()
+    files[profile / LAYOUT] = usage_layout() if args.usage_online else (REPO / LAYOUT).read_bytes()
+    keys = load(keys_path)
+    for section, bindings in load(REPO / "keys.json").items():
+        current = keys.setdefault(section, {})
+        for key, action in bindings.items():
+            if args.add and key in current and current[key] != action:
+                print(f"Kept existing shortcut: {section} / {key} (Workbench uses {action})")
+                continue
+            current[key] = action
+    files[keys_path] = encode(keys)
+    if args.add:
+        return files
+
+    if not any((profile / filename).exists() for filename in ("language-servers.json", "completion-servers.json")):
+        files[profile / "language-servers.json"] = b"[]\n"
     notes = profile / "AGENTS.local.md"
     if not notes.exists():
-        files[notes] = (PACKAGE / notes.name).read_bytes()
+        files[notes] = (REPO / notes.name).read_bytes()
     if args.settings:
         path = profile / "settings.json"
         settings = load(path) if path.exists() else {}
-        for key, value in load(PACKAGE / path.name).items():
+        for key, value in load(REPO / path.name).items():
             if isinstance(value, dict) and isinstance(settings.get(key), dict):
                 settings[key].update(value)
             else:
@@ -135,15 +165,20 @@ def install(profile, cursor, args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--add", action="store_true",
+                        help="add only the layout, mods and free shortcuts, stopping on name conflicts")
     parser.add_argument("--cursor", action="store_true", help="add Cursor CLI status hooks")
     parser.add_argument("--gigacode", action="store_true", help="add the GigaCode launcher and status hooks")
     parser.add_argument("--settings", action="store_true", help="apply the included display and sound settings")
     parser.add_argument("--usage-online", action="store_true",
                         help="enable Codex and Cursor online quota checks for unset Agent Usage preferences")
+    args = parser.parse_args()
+    if args.add and (args.cursor or args.gigacode or args.settings or args.usage_online):
+        parser.error("--add is a standalone gallery install. Omit it for optional integrations and settings.")
     config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     profile = Path(os.environ.get("HERDR_APP_HOME") or config / "herdr-app").expanduser()
     try:
-        install(profile, Path.home() / ".cursor", parser.parse_args())
+        install(profile, Path.home() / ".cursor", args)
     except (OSError, ValueError, TypeError, AttributeError, subprocess.CalledProcessError) as error:
         sys.exit(f"Installation stopped: {error}")
 

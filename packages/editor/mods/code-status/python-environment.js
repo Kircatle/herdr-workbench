@@ -8,7 +8,7 @@ export const selectedEnvironment = (root, on) => shared(STORE)?.[key(root, on)];
 export const environmentLabel = env => env ? ["Python", env.version, "(" + env.name + ")"].filter(Boolean).join(" ") : "Select Python environment";
 
 export async function environmentRequest(op, root, on, ...args) {
-  const helper = appHome() + "/assets/python_env.py";
+  const helper = appHome() + "/mods/files-code/assets/python_env.py";
   const script = on ? ["-c", await readTextFile(helper)] : [helper];
   const result = await exec("python3", ["-IB", ...script, op, root, ...args], { cwd: root, on, timeout: 8000 });
   if (result.code !== 0) throw new Error(result.stderr.trim() || "Could not read Python environments.");

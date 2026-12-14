@@ -1,18 +1,26 @@
 # Herdr Workbench
 
-## Edit code and run its tests next to your agents.
-
 Workbench adds a file tree, a code editor and Git change review to [Herdr](https://herdr.dev), with the terminal right below the code and your spaces and agents beside it. Install the whole workspace, or pick the mods you need.
 
-It is a small editor, not an IDE. It covers the code around agent work: reading what changed, a quick fix with completions and go to definition, reviewing a change line by line, and running the tests below it. For long stretches of writing code by hand, a debugger or large refactorings, keep your IDE.
+## Install with a coding agent
 
-![The Trailhead project in Herdr, with planner.py open above a terminal showing three passing tests.](docs/screenshots/editor-and-tests.png)
+Start Herdr Desktop once. Paste this line into your coding agent on the same computer.
+
+```text
+Read ~/.config/herdr-app/AGENTS.md, then add this layout: https://github.com/Kircatle/herdr-workbench/tree/main
+```
+
+The [recipe](RECIPE.md) covers all ten mods and the `code-files` layout. If your Herdr profile lives elsewhere, use its path in the prompt. The agent can install from a plain clone without fetching the optional GigaCode submodule.
+
+**Access.** The mods read and edit projects, run local and remote commands, and read agent usage history. For eligible local Cursor sessions, the Agents panel uses macOS Keychain to query Cursor’s API. Skillshare checks for updates. The dashboard’s own online checks are opt-in. [Details](RECIPE.md#watch-out)
+
+![Herdr Workbench showing planner.py above three passing tests, with usage forecasts, spaces and agents on the right.](preview.png)
 
 **Agent support.** The **+** menu starts the agent CLIs Herdr knows, such as Claude Code, Codex and Cursor. The Agents panel shows usage left for Codex and Cursor. Optional integrations add [Cursor CLI status](docs/cursor-status.md) and a [GigaCode launcher and status hooks](#gigacode-cli). The editor, tabs, spaces and status bar work with ordinary terminals too.
 
-[Install](#install) · [Set up another Mac](#set-up-another-mac) · [Keys](#keys) · [Install a single mod](#dependencies-and-layout-placement)
+[Install from a clone](#install) · [Set up another Mac](#set-up-another-mac) · [Keys](#keys) · [Mod packages](#mod-packages)
 
-*Every picture is the real app in a demo workspace with made-up projects and agents.*
+*The screenshots use demo projects, agents and usage figures. The main preview shows Skillshare folded.*
 
 ## What's here
 
@@ -170,7 +178,7 @@ The remote installation includes the launcher. If the local menu uses `herdr-gig
 
 ## Keys
 
-All in [keys.json](herdr-app/keys.json). The bindings use Mac keys. This is what to copy into a `keys.json` of your own.
+The [root keymap](keys.json) contains all Workbench shortcuts. The bindings use Mac keys. Each package with shortcuts also includes its own subset.
 
 | For | Key | Copy |
 |---|---|---|
@@ -235,13 +243,13 @@ git clone https://github.com/Kircatle/herdr-workbench.git
 cd herdr-workbench
 ```
 
-Choose the [manual installation](#manual-installation) or the [Python installer](#python-installer).
+For a first install, use `python3 install.py --add` (Windows `py -3 install.py --add`) and follow [steps 3 and 4](#manual-installation) below. This copies all four packages and the layout, merges free shortcuts and lists any shortcuts it kept. It stops before writing if a mod or layout name is taken. See the [Python installer](#python-installer) for updates and optional integrations.
 
 ### Manual installation
 
-These steps use the file-copy tools that come with your OS. Workbench adds one layout, ten mods, and a shared icon set. If you have already edited a Workbench mod, save a copy of it before updating.
+For a first install without Python, use the file-copy tools that come with your OS. Start from the repository root. If a name is taken, give the incoming copy a new name and update its references as described in [AGENTS.md](AGENTS.md).
 
-**1. Copy the layout, mods, and icons.** Run the block for your OS from the repository folder.
+**1. Copy the mods and layout.** The icons and Python environment helper travel with `files-code`.
 
 **macOS or Linux** · Terminal
 
@@ -253,8 +261,16 @@ These steps use the file-copy tools that come with your OS. Workbench adds one l
     echo "Open Herdr once and check the profile path: $appDir" >&2
     exit 1
   fi
+  for source in layouts/code-files.json packages/*/mods/*; do
+    target="$appDir/${source#packages/*/}"
+    if [ -e "$target" ] || [ -L "$target" ]; then
+      echo "Name already in use: $target" >&2
+      exit 1
+    fi
+  done
   cp -p "$appDir/keys.json" "$appDir/keys.backup-$(date +%Y%m%d-%H%M%S).json"
-  cp -R herdr-app/layouts herdr-app/mods herdr-app/assets "$appDir/"
+  cp -R packages/*/mods/* "$appDir/mods/"
+  cp layouts/code-files.json "$appDir/layouts/"
   echo "Merge the Workbench shortcuts into $appDir/keys.json"
 )
 ```
@@ -272,29 +288,49 @@ $appDir = if ($env:HERDR_APP_HOME) {
 
 $keys = Join-Path $appDir 'keys.json'
 if (!(Test-Path -LiteralPath $keys -PathType Leaf)) { throw "Open Herdr once and check the profile path: $appDir" }
-Copy-Item -LiteralPath $keys -Destination (Join-Path $appDir "keys.backup-$(Get-Date -Format yyyyMMdd-HHmmss).json") -ErrorAction Stop
-foreach ($dir in 'layouts', 'mods', 'assets') {
-    robocopy ".\herdr-app\$dir" (Join-Path $appDir $dir) /E /NFL /NDL /NJH /NJS /NP
-    if ($LASTEXITCODE -ge 8) { throw "Could not copy $dir (robocopy exit $LASTEXITCODE)" }
+$mods = Get-ChildItem -Path '.\packages\*\mods\*' -Directory
+$layout = Join-Path $appDir 'layouts\code-files.json'
+if (Test-Path -LiteralPath $layout) { throw "Name already in use: $layout" }
+foreach ($mod in $mods) {
+    $dest = Join-Path $appDir "mods\$($mod.Name)"
+    if (Test-Path -LiteralPath $dest) { throw "Name already in use: $dest" }
 }
+Copy-Item -LiteralPath $keys -Destination (Join-Path $appDir "keys.backup-$(Get-Date -Format yyyyMMdd-HHmmss).json") -ErrorAction Stop
+foreach ($mod in $mods) {
+    Copy-Item -LiteralPath $mod.FullName -Destination (Join-Path $appDir 'mods') -Recurse -ErrorAction Stop
+}
+Copy-Item -LiteralPath '.\layouts\code-files.json' -Destination $layout -ErrorAction Stop
 Write-Output "Merge the Workbench shortcuts into $keys"
 ```
 
 The default profile is `~/.config/herdr-app` on macOS and Linux, and `%USERPROFILE%\.config\herdr-app` on Windows. When using Herdr Desktop with a WSL distro, run the **Windows** instructions in PowerShell. The desktop app still loads its layout and mods from the Windows profile. [Herdr profile locations](https://github.com/herdrdev/herdr-app/blob/v0.1.21/docs/security.md#what-stays-on-disk) · [Herdr WSL settings](https://github.com/herdrdev/herdr-app/blob/v0.1.21/defaults/AGENTS.md#the-person-settingsjson)
 
-**2. Merge the shortcuts.** Open your profile’s `keys.json` in a text editor alongside the [Workbench key bindings](herdr-app/keys.json). Copy the individual bindings into the matching `global`, `layout:code-files`, and `mod:files-code` objects. Add any missing section once. For a key already present, change its action if you want the Workbench behavior. Keep the rest of your bindings, including the `terminal` section. [Keys](#keys) lists what each binding does.
+**2. Merge the shortcuts.** Open your profile’s `keys.json` alongside the [Workbench key bindings](keys.json). Copy the individual bindings into the matching `global`, `layout:code-files` and `mod:files-code` objects. Add any missing section once. Keep existing assignments unless you want to replace them. [Keys](#keys) lists what each binding does.
 
-**3. Activate Workbench.** Run this in the same shell on any of the three platforms. The file tree should appear on the left and **Spaces** on the right. If the layout fails to load, `herdr-app status` reports the active layout and any file errors.
+**3. Check all ten installed mods.** Run `herdr-app check` on each folder you copied. For example, on macOS or Linux from the checkout, run
+
+```sh
+(
+  set -e
+  appDir="${HERDR_APP_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}/herdr-app}"
+  for mod in packages/*/mods/*; do
+    herdr-app check "$appDir/mods/${mod##*/}"
+  done
+)
+```
+
+**4. Activate Workbench.** With Herdr running, use these commands on any platform. The file tree should appear on the left and **Spaces** on the right. Click **Skillshare** to collapse its panel.
 
 ```sh
 herdr-app do layout.switch --name code-files
+herdr-app status
 ```
 
-**Optional settings and hooks.** The bundled [agent notes](herdr-app/AGENTS.local.md) can be copied into your profile as `AGENTS.local.md` or merged with your own notes. To match the screenshots, merge the values from [settings.json](herdr-app/settings.json) into the same file in your profile. For Cursor CLI status on macOS, follow [Cursor CLI Status](docs/cursor-status.md#install). For GigaCode, follow [GigaCode CLI](#gigacode-cli).
+**Optional settings and hooks.** Merge the [example notes](AGENTS.local.md) and [display settings](settings.json) into the matching profile files if you want them. For Cursor CLI status on macOS, follow [Cursor CLI Status](docs/cursor-status.md#install). For GigaCode, follow [GigaCode CLI](#gigacode-cli).
 
 ### Python installer
 
-The installer automates the copy and key merge. It saves changed originals in a backup directory beside the profile and prints the path. Run it from the repository folder.
+For a new gallery install, use `--add` as described [above](#download-workbench). For an existing Workbench installation or the full setup, the commands below **replace matching files and shortcuts**. They back up changed originals beside the profile and print the backup path. Check for name conflicts with other packages first, especially Agent Usage and Skillshare.
 
 | Platform | Command |
 | --- | --- |
@@ -305,11 +341,13 @@ The installer uses `HERDR_APP_HOME` when set, then `$XDG_CONFIG_HOME/herdr-app`,
 
 ### Update or switch back
 
-After `git pull --ff-only`, run `git submodule update --init integrations/gigacode` if you use GigaCode, then repeat your chosen installation method. To switch back to Herdr’s default layout, run `herdr-app do layout.switch --name main`. The global key bindings apply across layouts. Restore the entries from your saved `keys.json` if you want the previous shortcuts back.
+After `git pull --ff-only`, run `git submodule update --init integrations/gigacode` if you use GigaCode. For a full install, repeat your installer command. For a gallery install, `--add` will stop at the existing names. Review the changes, update only your Workbench copies and merge any new shortcuts. Keep any local renames. Run the mod checks again.
+
+To switch back to Herdr’s default layout, run `herdr-app do layout.switch --name main`. The global key bindings apply across layouts. Restore entries from your saved `keys.json` if you want the previous shortcuts back.
 
 ### Dependencies and layout placement
 
-- Workbench was built against Herdr Desktop 0.1.21 and herdr-core 0.1.23 and tested on macOS. The manual copy and update commands were also tested in a Linux container. The Linux desktop session and native Windows installation still need end-to-end testing.
+- Workbench was built against Herdr Desktop 0.1.21 and herdr-core 0.1.23 and tested on macOS. Linux desktop and native Windows installations still need end-to-end testing.
 - **Git and Python.** Install Git for the change marks. Several file operations and navigation helpers run `python3` by name. On Windows, check that `python3 --version` prints a version in a new terminal, even if you used `py -3` for the installer. The native Windows file tree also uses Windows PowerShell (`powershell.exe`).
 - **Highlighting and language servers.** TextMate highlighting needs Node.js and a local VS Code or Cursor. Completions, hover and <kbd>F12</kbd> need a language server on the machine that holds the project. [Editor](docs/editor.md#language-servers) lists the servers and how to add one.
 - **Skillshare.** Install and configure the Skillshare CLI on each machine where you use the [Skillshare panel](docs/skillshare.md). **Sync** applies changes to your tools. To publish changes to Git, open the source repository at the bottom of the panel.
@@ -317,19 +355,31 @@ After `git pull --ff-only`, run `git submodule update --init integrations/gigaco
 - **Agent Usage.** Install Node.js 18+ on each machine you want to include in the dashboard. The local collector also tries the default version in `~/.nvm` if Herdr cannot find Node on PATH.
 - **Remote folders.** The remote folder picker expects a Unix shell on the machine.
 
-Each mod also works in a layout of your own. Copy its folder from `herdr-app/mods` into the profile's `mods`, together with the folders the table lists, and check it. `assets` goes to the profile root, next to `mods`. On Windows, copy the same folders into `%USERPROFILE%\.config\herdr-app` with Explorer or `robocopy /E`. Herdr loads a copied mod while it runs. Clone a shipped layout before editing it.
+### Mod packages
+
+Choose a package to add its features to another layout. Each recipe describes the blocks, companions and permissions it needs.
+
+| Package | Included mods |
+|---|---|
+| [Editor](packages/editor/RECIPE.md) | `files-code`, `code-tabs`, `new-menu-code`, `code-status` |
+| [Spaces](packages/spaces/RECIPE.md) | `spaces-code`, `space-new`, `remote` |
+| [Agent Usage](packages/agent-usage/RECIPE.md) | `agent-usage`, `agents-limits` |
+| [Skillshare](packages/skillshare/RECIPE.md) | `skillshare` |
+
+Copy the package’s individual mod folders into the profile’s `mods/` directory. Merge its `keys.json` if present, then check each new mod. Clone a shipped layout before editing it. For example, to install the two space dialogs when both names are free, run
 
 ```sh
 appDir="${HERDR_APP_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}/herdr-app}"
-cp -R herdr-app/mods/space-new herdr-app/mods/remote "$appDir/mods/"
+cp -R packages/spaces/mods/space-new packages/spaces/mods/remote "$appDir/mods/"
 herdr-app check "$appDir/mods/space-new"
+herdr-app check "$appDir/mods/remote"
 herdr-app do layout.clone --name main --as my-layout
 ```
 
 | Mod | Copy with it | Place it | Keys |
 |---|---|---|---|
-| `files-code` | `assets` | the `files` block | the `mod:files-code` section |
-| `code-tabs` | `new-menu-code`, `assets` | the `tabs` block | the `layout:code-files` section, under your layout's name |
+| `files-code` | `space-new` for the local home icon | the `files` block | the `mod:files-code` section |
+| `code-tabs` | `new-menu-code`, `files-code` for icons | the `tabs` block | the `layout:code-files` section, under your layout's name |
 | `new-menu-code` | `code-tabs`, `space-new` | none: the tab bar's **+** opens it | |
 | `spaces-code` | `space-new`, `remote` | the `spaces` block | |
 | `space-new` | `remote` | none: a dialog | `cmd-n` in `global` |
@@ -337,24 +387,30 @@ herdr-app do layout.clone --name main --as my-layout
 | `agents-limits` | | the `agents` block | |
 | `agent-usage` | `agents-limits` for Cursor | `usage-side` above `spaces`, with `"props": {"role": "side"}` | `cmd-shift-u` in `global` |
 | `skillshare` | | `skillshare-toggle` after tabs and `skillshare-panel` before the sidebar | |
-| `code-status` | `files-code`, `assets` | a new block along the bottom | |
+| `code-status` | `files-code` | a new block along the bottom | |
 
-The blocks are those of Herdr's `main` layout: set a block's content to the mod, as in `{ "mod": "files-code" }`. For the status bar, add a block such as `{ "id": "status", "type": "block", "content": { "mod": "code-status" }, "size": { "px": 28 } }`. `code-tabs` shows and hides the nodes `panel` and `panel-body`, and `spaces-code` and `agents-limits` read the width of `sidebar`, so keep those ids. [code-files.json](herdr-app/layouts/code-files.json) shows the whole arrangement.
+Set a block’s content to the mod, as in `{ "mod": "files-code" }`. For the status bar, add a block such as `{ "id": "status", "type": "block", "content": { "mod": "code-status" }, "size": { "px": 28 } }`. `code-tabs` shows and hides the nodes `panel` and `panel-body`, and `spaces-code` and `agents-limits` read the width of `sidebar`, so keep those ids. [code-files.json](layouts/code-files.json) shows the whole arrangement.
 
 The layout and six of the mods started as copies of Herdr's `main`, `files`, `tabs`, `new-menu`, `spaces`, `agents` and `workspace-status`, so they don't pick up changes Herdr makes to those later.
 
 ## How the repository works
 
-`herdr-app/` mirrors a Herdr profile: `layouts/`, `mods/`, `assets/`, the key bindings in `keys.json`, display settings in `settings.json` and agent notes in `AGENTS.local.md`. Herdr runs the copies in its profile (`~/.config/herdr-app`, or `HERDR_APP_HOME`), so a change in the repository takes effect when you install it again.
+The root [recipe](RECIPE.md) and [preview](preview.png) describe one layout in [layouts/](layouts). Each [package](packages) has a recipe, a preview and one or more mods under `packages/<feature>/mods/<id>/`. Herdr runs copies under `mods/<id>/` in its own profile. The editor, tabs and status bar share resources under `mods/files-code/assets/`. Earlier installs can leave the previous copies under `assets/` in place.
 
-`install.py` copies the layout, mods and assets and merges the Workbench bindings into your `keys.json`, where a Workbench binding replaces yours for the same key. It adds an empty `language-servers.json` and the agent notes when you have none. `--settings` merges the display settings, and `--cursor` the Cursor hooks. The optional `--gigacode` flag runs the submodule’s own installer, which keeps its backups beside the original files. The Workbench installer writes each file whole, so the running app never reads half of one, and keeps a copy of every file it changes in `herdr-workbench-backups/` next to the profile.
+The [installer](install.py) writes each file atomically and keeps changed originals under `herdr-workbench-backups/` next to the profile. Outside `--add` mode it also supplies missing agent notes and an empty language-server list when you have neither a current nor a legacy server configuration. The GigaCode installer keeps its own backups beside the original files.
 
 `integrations/` holds the Cursor hook and the optional GigaCode submodule, `docs/` the feature pages and their pictures, and `third-party/` the licenses of the parts taken from others.
 
+### Publishing to the Herdr gallery
+
+Run `python3 -m unittest discover -s tests` to check the recipes, previews, shortcuts and installer. Push the layout and packages together to the public repository’s default branch. In GitHub’s **About → Topics**, add `herdr-layout`. The [Herdr gallery](https://herdr.dev/gallery/) lists community layouts automatically, usually within an hour. Add `herdr-mod` only if you also want the individual packages listed as mods.
+
+For a fork, update the GitHub URL in the install prompt to point at your own default branch.
+
 ## License and credits
 
-Agent Usage builds on [Herdr Power Tools](https://github.com/stefanoginella/herdr-powertools/tree/fa24e0063a10eaad9db0af7bad263479c0edd4d4/packages/agent-usage) by Stefano Ginella. [Apache 2.0 license](herdr-app/mods/agent-usage/LICENSE.txt) · [Changes and credits](herdr-app/mods/agent-usage/NOTICE.txt)
+Agent Usage builds on [Herdr Power Tools](https://github.com/stefanoginella/herdr-powertools/tree/fa24e0063a10eaad9db0af7bad263479c0edd4d4/packages/agent-usage) by Stefano Ginella. [Apache 2.0 license](packages/agent-usage/mods/agent-usage/LICENSE.txt) · [Changes and credits](packages/agent-usage/mods/agent-usage/NOTICE.txt)
 
-Workbench includes the original [Skillshare panel](https://github.com/runkids/skillshare/tree/41be242745a2a1005016de427991a5e517f3ea0d/herdr/skillshare-mod) from runkids/skillshare under its [MIT license](herdr-app/mods/skillshare/LICENSE.txt).
+Workbench includes the [Skillshare panel and its gallery preview](https://github.com/runkids/skillshare/tree/41be242745a2a1005016de427991a5e517f3ea0d/herdr/skillshare-mod) from runkids/skillshare under its [MIT license](packages/skillshare/mods/skillshare/LICENSE.txt). The upstream preview shows an earlier CLI version.
 
-Several mods are adapted from Herdr. File icons come from vscode-icons, and symbol icons from VS Code's Codicons. [Herdr license](third-party/Herdr-LICENSE.txt) · [Lucide notices](third-party/LICENSE-Lucide.txt) · [vscode-icons attribution](herdr-app/assets/vscode-icons/NOTICE.txt) · [Codicons attribution](herdr-app/assets/codicons/NOTICE.txt)
+Several mods are adapted from Herdr. File icons come from vscode-icons, and symbol icons from VS Code's Codicons. [Herdr license](third-party/Herdr-LICENSE.txt) · [Lucide notices](third-party/LICENSE-Lucide.txt) · [vscode-icons attribution](packages/editor/mods/files-code/assets/vscode-icons/NOTICE.txt) · [Codicons attribution](packages/editor/mods/files-code/assets/codicons/NOTICE.txt)

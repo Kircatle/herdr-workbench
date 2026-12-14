@@ -1,7 +1,7 @@
 // Bundled with both Herdr mods. Both read the same vscode-icons theme and SVGs.
 import { appHome, readTextFile } from "herdr";
 
-const directory = "assets/vscode-icons/";
+const directory = "mods/files-code/assets/vscode-icons/";
 let theme;
 const files = new Map();
 
