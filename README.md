@@ -133,7 +133,7 @@ The GigaCode integration uses JavaScript. Its installer and hooks use the Node.j
 
 ```sh
 git submodule update --init integrations/gigacode
-cd integrations/gigacode
+cd integrations/gigacode/mods/herdr-gigacode
 sh run-node install.js
 ```
 
@@ -149,7 +149,14 @@ A fresh `git clone --recurse-submodules` includes the submodule. GitHub ZIP down
 
 The integration adds a launcher to `programs.json` in Herdr's profile and merges command hooks into `~/.gigacode/settings.json`. It prints backup paths for files it replaces. Start a new session from **+ → GigaCode** and check for its entry in **Agents**. If the menu doesn't list it, check `command -v gigacode` in that space and reopen the menu after a minute. Usage limits are available for Codex and Cursor only.
 
-For a CLI running on an SSH machine, run `sh run-node install.js --desktop-only` from `integrations/gigacode` locally and `sh run-node install.js --hooks-only` from a [standalone checkout](https://github.com/Kircatle/herdr-gigacode) on that machine. The remote installation includes the launcher. If the local menu uses `herdr-gigacode`, check `command -v herdr-gigacode` on the remote machine too. After updating Workbench, repeat the submodule update and installation on both machines.
+**Running GigaCode over SSH?** Install the Desktop menu locally and the hooks on the remote machine.
+
+| Machine | Working directory | Command |
+| --- | --- | --- |
+| Local | `integrations/gigacode/mods/herdr-gigacode` in Workbench | `sh run-node install.js --desktop-only` |
+| Remote | `mods/herdr-gigacode` in a [standalone checkout](https://github.com/Kircatle/herdr-gigacode) | `sh run-node install.js --hooks-only` |
+
+The remote installation includes the launcher. If the local menu uses `herdr-gigacode`, check `command -v herdr-gigacode` on the remote machine too. After updating Workbench, update the local submodule and remote checkout, then repeat the installation on both machines.
 
 ## The same everywhere
 

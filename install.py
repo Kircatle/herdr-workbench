@@ -72,15 +72,18 @@ def build_plan(profile, cursor, args):
 def install(profile, cursor, args):
     plan = build_plan(profile, cursor, args)
     if args.gigacode:
-        integration = REPO / "integrations" / "gigacode"
+        integration = REPO / "integrations" / "gigacode" / "mods" / "herdr-gigacode"
         installer = integration / "install.js"
         runner = integration / "run-node"
         if not installer.is_file() or not runner.is_file():
-            raise ValueError("GigaCode submodule missing. Run: git submodule update --init integrations/gigacode")
+            raise ValueError("GigaCode submodule missing or outdated. Run git submodule update --init integrations/gigacode")
         # Use the same profile even when Workbench and Herdr have different XDG defaults.
         env = dict(os.environ, HERDR_APP_HOME=str(profile.resolve()))
         if os.name != "posix":
-            raise ValueError("GigaCode hooks require macOS or Linux. For the Windows menu, use node integrations/gigacode/install.js --desktop-only.")
+            raise ValueError(
+                "GigaCode hooks require macOS or Linux. For the Windows menu, "
+                f"use node {installer.relative_to(REPO).as_posix()} --desktop-only."
+            )
         subprocess.run(["/bin/sh", str(runner), str(installer)], env=env, check=True)
     changes = {p: data for p, data in plan.items() if not p.exists() or p.read_bytes() != data}
     originals = [path for path in changes if path.exists()]
