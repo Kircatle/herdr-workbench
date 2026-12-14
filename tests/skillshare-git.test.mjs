@@ -1,16 +1,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { GIT_STATUS, parseGitStatus } from "../herdr-app/mods/skillshare/model.js";
+import { GIT_STATUS, parseGitStatus, sourceLine } from "../herdr-app/mods/skillshare/model.js";
 import { createRunner } from "../herdr-app/mods/skillshare/jobs.js";
+import { operate } from "../herdr-app/mods/skillshare/operations.js";
 
-// A real shell and real Git. Only the CLI is simulated. Distinct paths and
-// branches catch accidentally using the home directory, origin or main.
+// The simulated CLI writes real files in a checkout with a local upstream.
+// It reports its source path so a regression to auto-push can find the repo.
 const fakeCLI = `#!/bin/sh
 set -eu
 case " $* " in
@@ -19,8 +20,8 @@ case " $* " in
   *) exit 41 ;;
 esac
 [ "$scope" = "$SCOPE" ] || exit 42
-case " $* " in *" --dry-run "*) echo '{"planned":[{"name":"alpha"}]}'; exit 0 ;; esac
 case "$1" in
+  sync) echo '{}' ;;
   status) printf '%s\\n' "$STATUS" ;;
   install)
     mkdir -p "$SOURCE/alpha"
@@ -28,8 +29,7 @@ case "$1" in
     echo '{"version":1,"entries":{"alpha":{"source":"owner/repo","version":"1"}}}' > "$SOURCE/.metadata.json"
     echo '{"skills":["alpha"]}' ;;
   update)
-    [ "$2" = --all ] || [ "$2" = alpha ]
-    if grep -q v2 "$SOURCE/alpha/SKILL.md"; then echo '{"updated":0}'; exit 0; fi
+    [ "$2" = --all ]
     echo v2 > "$SOURCE/alpha/SKILL.md"
     echo '{"version":1,"entries":{"alpha":{"source":"owner/repo","version":"2"}}}' > "$SOURCE/.metadata.json"
     echo '{"updated":1,"items":[{"name":"alpha","status":"updated"}]}' ;;
@@ -44,12 +44,12 @@ case "$1" in
 esac
 `;
 
-function fixture(t, { project = false, parent = false, upstream = true, machine = null } = {}) {
-  const home = realpathSync(mkdtempSync(join(tmpdir(), "ss-autopush-")));
+function fixture(t, { project = false, machine = null } = {}) {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "ss-library-")));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const cwd = project ? join(home, "sample project") : null;
   const source = project ? join(cwd, ".skillshare", "skills") : join(home, "custom library");
-  const repo = parent ? cwd : source, bare = join(home, "upstream.git");
+  const bare = join(home, "upstream.git");
   mkdirSync(source, { recursive: true });
   const env = {
     HOME: home, TMPDIR: home, PATH: `${home}:/usr/bin:/bin:/usr/sbin:/sbin`, LC_ALL: "C",
@@ -58,24 +58,17 @@ function fixture(t, { project = false, parent = false, upstream = true, machine 
     STATUS: JSON.stringify({ source: { path: source, exists: true } }),
   };
   writeFileSync(join(home, "skillshare"), fakeCLI, { mode: 0o755 });
-  const git = (...args) => execFileSync("git", args, { env, cwd: repo, encoding: "utf8" }).trimEnd();
+  const git = (...args) => execFileSync("git", args, { env, cwd: source, encoding: "utf8" }).trimEnd();
   const remote = (...args) => git("-C", bare, ...args);
   git("init", "--quiet", "--bare", "-b", "shared", bare);
   git("init", "--quiet", "-b", "work");
   git("config", "user.name", "Test");
   git("config", "user.email", "test@example.invalid");
-  writeFileSync(join(repo, "README.md"), "original\n");
+  writeFileSync(join(source, "README.md"), "original\n");
   git("add", "README.md");
   git("commit", "-qm", "Initial state");
   git("remote", "add", "mirror", bare);
   git("push", "-q", "-u", "mirror", "work:refs/heads/shared");
-  if (!upstream) git("branch", "--unset-upstream");
-  const reject = join(bare, "hooks", "reject");
-  writeFileSync(join(bare, "hooks", "pre-receive"), "#!/bin/sh\necho attempt >> hooks/attempts\ntest ! -f hooks/reject\n", { mode: 0o755 });
-  const attempts = () => {
-    const file = join(bare, "hooks", "attempts");
-    return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").length : 0;
-  };
   const calls = [];
   const exec = (script, args, on) => new Promise((resolve, rejectExec) => {
     calls.push(on);
@@ -96,119 +89,63 @@ function fixture(t, { project = false, parent = false, upstream = true, machine 
     assert.equal(r.code, 0, r.stderr);
     assert.equal(r.stdout, JSON.stringify(expected) + "\n");
     assert.ok(calls.every((on) => on === machine));
-    return r;
   };
-  function published(n) {
-    assert.equal(remote("rev-list", "--count", "shared"), String(n));
-    assert.equal(remote("rev-parse", "shared"), git("rev-parse", "HEAD"));
+  const status = () => parseGitStatus(execFileSync("sh", ["-c", GIT_STATUS, "test", source], { cwd: home, env, encoding: "utf8" }));
+  const head = git("rev-parse", "HEAD");
+  const unchanged = () => {
+    assert.equal(git("rev-parse", "HEAD"), head);
+    assert.equal(remote("rev-parse", "shared"), head);
     assert.equal(remote("for-each-ref", "--format=%(refname)", "refs/heads"), "refs/heads/shared");
-  }
-  const status = () => execFileSync("sh", ["-c", GIT_STATUS, "test", source], { cwd: home, env, encoding: "utf8" });
-  return { source, git, remote, job, published, reject, attempts, status };
+  };
+  return { source, git, job, status, unchanged };
 }
 
 const install = ["install", "owner/repo", "--kind", "skill"];
 const installed = { skills: ["alpha"] };
-const update = ["update", "--all"];
-const updated = { updated: 1, items: [{ name: "alpha", status: "updated" }] };
 
-test("install, update all, toggle and uninstall push only their changes to the configured upstream", async (t) => {
-  const { source, git, remote, job, published, attempts } = fixture(t, { machine: "workstation" });
+test("library changes and sync stay local until publication is requested", async (t) => {
+  const { source, git, job, status, unchanged } = fixture(t, { machine: "workstation" });
   writeFileSync(join(source, "README.md"), "staged\n");
   git("add", "README.md");
   writeFileSync(join(source, "README.md"), "unstaged\n");
-  writeFileSync(join(source, "private draft.md"), "local only\n");
-  const unrelated = () => [git("diff", "--cached"), git("diff"), git("status", "--porcelain")];
-  const before = unrelated();
-  await job([...install, "--dry-run"], { planned: [{ name: "alpha" }] });
-  published(1);
-  assert.equal(attempts(), 0);
+  const staged = git("diff", "--cached");
   await job(install, installed);
-  published(2);
-  assert.equal(remote("show", "shared:alpha/SKILL.md"), "v1");
-  await job(update, updated);
-  published(3);
-  assert.equal(remote("show", "shared:alpha/SKILL.md"), "v2");
-  assert.equal(JSON.parse(remote("show", "shared:.metadata.json")).entries.alpha.version, "2");
-  await job(update, { updated: 0 });
-  published(3);
+  unchanged();
+  const pending = status();
+  assert.equal(pending.branch, "work");
+  assert.equal(pending.upstream, "mirror/shared");
+  assert.ok(pending.files.some((f) => f.path === "alpha/SKILL.md"));
+  assert.equal(sourceLine(pending).warn, true);
+  await job(["update", "--all"], { updated: 1, items: [{ name: "alpha", status: "updated" }] });
+  assert.equal(readFileSync(join(source, "alpha/SKILL.md"), "utf8"), "v2\n");
   await job(["disable", "alpha"], { disabled: ["alpha"] });
-  published(4);
-  assert.equal(remote("show", "shared:.skillignore"), "alpha");
   await job(["enable", "alpha"], { enabled: ["alpha"] });
-  published(5);
+  await job(["sync", "--all"], {});
   await job(["uninstall", "alpha"], { removed: ["alpha"] });
-  published(6);
-  assert.equal(remote("ls-tree", "-r", "--name-only", "shared"), ".metadata.json\nREADME.md");
-  assert.equal(remote("show", "shared:README.md"), "original");
-  assert.deepEqual(unrelated(), before);
-  assert.equal(attempts(), 5);
+  unchanged();
+  assert.equal(git("diff", "--cached"), staged);
+  assert.equal(readFileSync(join(source, "README.md"), "utf8"), "unstaged\n");
 });
 
-test("a project source with its own Git checkout uses the project's source path", async (t) => {
-  const { job, published } = fixture(t, { project: true });
+test("project installs leave a reviewable change in the project library", async (t) => {
+  const { job, status, unchanged } = fixture(t, { project: true });
   await job(install, installed);
-  published(2);
+  unchanged();
+  assert.ok(status().files.some((f) => f.path === "alpha/SKILL.md"));
 });
 
-test("a parent project's Git repository is never used as the skills repository", async (t) => {
-  const { job, source, published, attempts, status } = fixture(t, { project: true, parent: true });
-  assert.equal(parseGitStatus(status()).repo, false);
-  await job(install, installed);
-  assert.equal(readFileSync(join(source, "alpha/SKILL.md"), "utf8"), "v1\n");
-  published(1);
-  assert.equal(attempts(), 0);
-});
-
-test("a branch without an upstream does not publish to an arbitrary remote", async (t) => {
-  const { job, source, remote, attempts, status } = fixture(t, { upstream: false });
-  assert.equal(parseGitStatus(status()).destination, undefined);
-  await job(install, installed);
-  assert.ok(existsSync(join(source, "alpha/SKILL.md")));
-  assert.equal(remote("rev-list", "--all", "--count"), "1");
-  assert.equal(attempts(), 0);
-});
-
-test("a rejected push keeps the commit, preserves CLI output and retries on the next operation", async (t) => {
-  const { job, git, remote, published, reject, attempts } = fixture(t);
-  writeFileSync(reject, "");
-  const result = await job(install, installed);
-  assert.ok(typeof result.gitWarning === "string" && result.gitWarning.trim());
-  assert.equal(attempts(), 1);
-  assert.equal(remote("rev-list", "--count", "shared"), "1");
-  assert.equal(git("rev-list", "--count", "HEAD"), "2");
-  const saved = git("rev-parse", "HEAD");
-  rmSync(reject);
-  await job(update, updated);
-  published(3);
-  assert.equal(remote("rev-parse", "shared^"), saved);
-  assert.equal(remote("show", "shared:alpha/SKILL.md"), "v2");
-});
-
-test("single update preserves local drafts and doesn't publish another user's commits", async (t) => {
-  const { job, source, git, published, remote, attempts } = fixture(t);
-  await job(install, installed);
-  published(2);
-  writeFileSync(join(source, "README.md"), "private\n");
-  git("commit", "-qm", "Local work", "--", "README.md");
-  writeFileSync(join(source, "alpha", "todo.txt"), "draft\n");
-  const res = await job(["update", "alpha"], updated);
-  assert.match(res.gitWarning, /earlier commits/);
-  assert.equal(attempts(), 1);
-  assert.equal(git("show", "HEAD:alpha/SKILL.md"), "v2");
-  assert.equal(git("status", "--porcelain"), "?? alpha/todo.txt");
-  assert.equal(remote("show", "shared:alpha/SKILL.md"), "v1");
-});
-
-test("only a safe repository label and the configured destination branch reach the panel", (t) => {
-  const { git, status } = fixture(t);
-  for (const url of ["git@example.test:acme/notes.git", "https://user:secret@example.test/acme/notes.git?token=test-only-value"]) {
-    git("remote", "set-url", "--push", "mirror", url);
-    const text = status();
-    assert.doesNotMatch(text, /secret|example\.test|test-only-value/);
-    const state = parseGitStatus(text);
-    assert.equal(state.destination, "acme/notes");
-    assert.equal(state.remoteBranch, "shared");
-    assert.equal(state.branch, "work");
-  }
+test("Sync and Commit and push invoke separate CLI commands", async () => {
+  const calls = [];
+  const io = {
+    step() {},
+    async job(args, { on }) {
+      calls.push([on, args]);
+      return { code: 0, stdout: "{}", stderr: "" };
+    },
+  };
+  const on = "workstation";
+  await operate({ op: "sync", scopes: ["global"], on }, io);
+  assert.deepEqual(calls, [[on, ["sync", "--all", "--json", "-g"]]]);
+  await operate({ op: "push", commit: true, message: "Reviewed changes", on }, io);
+  assert.deepEqual(calls.slice(1), [[on, ["push", "-m", "Reviewed changes"]]]);
 });

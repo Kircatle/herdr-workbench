@@ -62,7 +62,7 @@ const kidStatus = (k, listed) => {
 };
 const SORTS = [
   { id: "priority", label: "Priority", icon: "clock" },
-  { id: "grouped", label: "По пространствам", icon: "layers" },
+  { id: "grouped", label: "By space", icon: "layers" },
 ];
 const sortOf = () => SORTS.find((s) => s.id === shared("agents.sort")) ?? SORTS[0];
 const SECTION = { 4: "Needs you", 3: "Done", 2: "Working", 1: "Idle" };
@@ -94,7 +94,7 @@ function openSpaceMenu(cx, spaceId) {
   const actions = choices.map(s => {
     const duplicateName = choices.some(other => other.id !== s.id && other.name === s.name);
     return { space: s.id, addresses: members.get(s.id),
-      label: `Закрыть агентов в пространстве "${s.name}"${duplicateName ? ` · ${s.index}` : ""}` };
+      label: `Close agents in "${s.name}"${duplicateName ? ` · ${s.index}` : ""}` };
   });
   openCloseMenu(cx, actions);
 }

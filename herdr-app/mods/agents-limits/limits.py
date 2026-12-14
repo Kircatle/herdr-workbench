@@ -28,12 +28,12 @@ def window(label, used, reset):
 
 def period(minutes):
     if not number(minutes) or minutes <= 0:
-        return "период"
+        return "Period"
     if minutes % 1440 == 0:
-        return f"{minutes // 1440:g} д"
+        return f"{minutes // 1440:g}d"
     if minutes % 60 == 0:
-        return f"{minutes // 60:g} ч"
-    return f"{minutes:g} мин"
+        return f"{minutes // 60:g}h"
+    return f"{minutes:g}m"
 
 
 def latest_snapshot(path):
@@ -87,8 +87,8 @@ def latest_snapshot(path):
                         group = hashlib.sha256(json.dumps(account).encode()).hexdigest()
                     return {"windows": rows, "at": when.timestamp(),
                             "group": group,
-                            "scope": pool if pool and pool != "codex" else "квота аккаунта"}
-    return {"message": "сессия ещё не сообщила лимит"}
+                            "scope": pool if pool and pool != "codex" else "Account quota"}
+    return {"message": "Waiting for this session to report its limits"}
 
 
 def open_names(pid):
@@ -176,7 +176,7 @@ def codex(address, pid):
         terminal = terminal_info(address)
         pid = (terminal.get("foreground") or {}).get("pid")
     if not isinstance(pid, int) or pid <= 0:
-        return {"message": "ожидание сессии"}
+        return {"message": "Waiting for a session"}
     names = open_names(pid)
     paths = rollout_paths(names)
     if len(paths) == 1:
@@ -212,24 +212,32 @@ def codex(address, pid):
             path = titled_rollout(databases.pop(), terminal["title"], snapshots.keys())
             if path:
                 return snapshots[path]
-    return {"message": "нет данных этой сессии"}
+    return {"message": "No usage data for this session"}
 
 
 def dollars(cents):
     whole, fraction = divmod(int(round(cents)), 100)
-    return f"${whole},{fraction:02d}" if fraction else f"${whole}"
+    return f"${whole}.{fraction:02d}" if fraction else f"${whole}"
 
 
 def additional_spending(used, limit):
     if not number(used) or used < 0:
-        return "Доп. расходы · нет данных"
-    text = f"Доп. расходы · потрачено {dollars(used)}"
+        return "Extra spending · No data"
+    text = f"Extra spending · {dollars(used)}"
     if number(limit) and limit > 0:
-        text += f" из {dollars(limit)}"
+        text += f" of {dollars(limit)}"
     return text
 
 
-def cursor_snapshot(data, member=None, included_reset=None, team=False):
+def cycle_seconds(value):
+    if isinstance(value, str) and value.isdecimal():
+        value = int(value)
+    if not number(value) or value <= 0:
+        return None
+    return value / 1000 if value >= 10**12 else value
+
+
+def cursor_snapshot(data, member=None, included_reset=None, team=False, cycle=None):
     plan = data.get("planUsage") or {}
     member = member or {}
     used = member.get("includedPercentUsed")
@@ -238,29 +246,142 @@ def cursor_snapshot(data, member=None, included_reset=None, team=False):
         used = plan.get("totalPercentUsed")
     if used is None and number(plan.get("limit")) and plan["limit"] > 0 and number(plan.get("includedSpend")):
         used = 100 * plan["includedSpend"] / plan["limit"]
-    reset = int(reset or data.get("billingCycleEnd") or 0) / 1000 or None
-    buckets = [("Включено в тариф", used)] if number(used) else [
+    reset = cycle_seconds(reset or data.get("billingCycleEnd"))
+    buckets = [("Included usage", used)] if number(used) else [
         ("Auto", plan.get("autoPercentUsed")), ("API", plan.get("apiPercentUsed"))]
     rows = [row for label, value in buckets if (row := window(label, value, reset))]
+    budget = None
     if team:
         # Only the signed-in member's row measures their actual additional spend.
         # The generic CLI allowance can still show the full cap after usage.
-        cap = member.get("effectivePerUserLimitDollars")
-        extra = additional_spending(member.get("spendCents", 0) if member else None,
-                                    cap * 100 if number(cap) else None)
+        cap = member.get("effectivePerUserLimitDollars", member.get("monthlyLimitDollars"))
+        cents = member.get("spendCents", 0) if member else None
+        extra = additional_spending(cents, cap * 100 if number(cap) else None)
+        if number(cents) and cents >= 0 and number(cap) and cap > 0:
+            # Paid spend and the included allowance can reset on different days.
+            cycle = cycle or {}
+            budget = {"usedCents": cents, "limitCents": round(cap * 100),
+                      "start": cycle_seconds(cycle.get("subscriptionCycleStart")),
+                      "reset": cycle_seconds(cycle.get("nextCycleStart"))}
     else:
         spend = data.get("spendLimitUsage") or {}
         extra = additional_spending(spend.get("individualUsed"), spend.get("individualLimit"))
-    if not rows:
-        return {"message": "план не сообщает процент", "extra": extra}
-    return {"windows": rows, "at": time.time(), "scope": "текущий аккаунт Cursor CLI", "extra": extra}
+    if not rows and not budget:
+        return {"message": "Usage percentage unavailable for this plan", "extra": extra}
+    snapshot = {"windows": rows, "at": time.time(), "scope": "Current Cursor CLI account", "extra": extra}
+    if budget:
+        snapshot["teamSpend"] = budget
+    start = cycle_seconds(data.get("billingCycleStart"))
+    if start and reset and start < reset:
+        snapshot["start"] = start
+    return snapshot
+
+
+def cursor_history(report, budget, team, user, at, deadline):
+    """Only return anonymous aggregates for the signed-in member's paid cycle.
+
+    DailySpendByCategory may report zero even with paid activity. Reconcile
+    every page of timestamped events with the independently reported balance.
+    Keep fractional cents until the end, including for sub-cent requests.
+    """
+    if not (team and user and budget.get("start") and budget.get("reset")):
+        return None
+    start, end = round(budget["start"] * 1000), int(at * 1000)
+    if not 0 < end - start <= 32 * 86400000 or end >= budget["reset"] * 1000:
+        return None
+    query = {"teamId": team, "userId": user, "startDate": str(start), "endDate": str(end), "pageSize": 500}
+    events, seen = [], set()
+    total = None
+    received = 0
+    for page in range(1, 17):
+        remaining = deadline - time.monotonic()
+        if remaining < 0.5:
+            return None
+        reply = report("GetFilteredUsageEvents", {**query, "page": page}, min(5, remaining))
+        count = int(reply.get("totalUsageEventsCount", -1))
+        rows = reply.get("usageEventsDisplay", [])
+        if count < 0 or count > 8000 or (total is not None and total != count) or not isinstance(rows, list):
+            return None
+        total = count
+        received += len(rows)
+        for row in rows:
+            event_id = row.get("usageEventId")
+            if event_id:
+                if event_id in seen:
+                    return None
+                seen.add(event_id)
+            if row.get("kind") != "USAGE_EVENT_KIND_USAGE_BASED":
+                continue
+            ts = int(row["timestamp"])
+            charge = row.get("chargedCents")
+            if not start <= ts <= end or not number(charge) or charge < 0:
+                return None
+            usage = row.get("tokenUsage") or {}
+            parts = tuple(int(usage.get(k, 0)) for k in
+                          ("inputTokens", "outputTokens", "cacheWriteTokens", "cacheReadTokens"))
+            if min(parts) < 0:
+                return None
+            model = row.get("model")
+            model = model[:80] if isinstance(model, str) and model else "Other"
+            conversation = row.get("conversationId")
+            events.append((ts, charge, parts, model, conversation if isinstance(conversation, str) else ""))
+        if received >= total or not rows:
+            break
+    if received != total or round(math.fsum(e[1] for e in events)) != budget["usedCents"]:
+        return None
+
+    # A point is the cumulative amount at the last event in that local
+    # hour. The client derives daily deltas and a step chart from these.
+    hours, models, buckets, sessions = {}, {}, {}, {}
+    chats = []
+    cumulative = 0
+    for ts, charge, parts, model, conversation in sorted(events):
+        tokens = sum(parts)
+        cumulative += charge
+        clock = datetime.datetime.fromtimestamp(ts / 1000).astimezone()
+        hour = clock.replace(minute=0, second=0, microsecond=0)
+        hours[hour] = [ts, round(cumulative, 6)]
+        summary = models.setdefault(model, [0, 0, 0])
+        summary[0] += 1
+        summary[1] += tokens
+        summary[2] += charge
+        # Keep conversations separate even within one model and hour. Each
+        # machine hashes its local session names with the same cycle prefix.
+        # No conversation ID or folder name enters the shared account report.
+        index = -1
+        if conversation:
+            if conversation not in sessions:
+                tag = hashlib.sha256(f"cursor-usage/{start}/{conversation.lower()}".encode()).hexdigest()[:32]
+                sessions[conversation] = len(chats)
+                chats.append([ts, 0, 0, tag])
+            index = sessions[conversation]
+            session = chats[index]
+            session[0] = ts
+            session[1] += tokens
+            session[2] += charge
+        bucket = buckets.setdefault((hour, model, index), [ts, model, 0, 0, 0, 0, 0, 0, index])
+        bucket[0] = ts
+        bucket[2] += 1
+        bucket[3] += charge
+        for i, value in enumerate(parts, 4):
+            bucket[i] += value
+    ranked = sorted(models.items(), key=lambda item: -item[1][2])
+    rows = list(buckets.values())
+    # The revision changes with the aggregates, not with each poll.
+    digest = hashlib.sha256(json.dumps([start, rows, chats], separators=(",", ":")).encode()).hexdigest()[:24]
+    return {"points": list(hours.values()), "count": len(events),
+            "tokens": sum(sum(e[2]) for e in events),
+            "buckets": rows, "sessions": chats, "revision": digest,
+            "models": [[model, calls, tokens, round(cost, 6)]
+                       for model, (calls, tokens, cost) in ranked[:20]]}
 
 
 def cursor():
+    deadline = time.monotonic() + 13
     login = subprocess.run(["/usr/bin/security", "find-generic-password", "-s", "cursor-access-token",
                             "-a", "cursor-user", "-w"], capture_output=True, timeout=5)
     if login.returncode or not login.stdout.strip():
-        return {"message": "вход Cursor CLI недоступен"}
+        return {"message": "Cursor CLI sign-in unavailable"}
     config_dir = Path(os.environ.get("CURSOR_CONFIG_DIR") or Path.home() / ".cursor")
     config = json.loads((config_dir / "cli-config.json").read_text())
     account = config.get("authInfo") or {}
@@ -271,8 +392,8 @@ def cursor():
     if type(team) is int and team > 0:
         headers["x-cursor-team-id"] = str(team)
 
-    def report(method, query):
-        conn = http.client.HTTPSConnection("api2.cursor.sh", timeout=5)
+    def report(method, query, timeout=5):
+        conn = http.client.HTTPSConnection("api2.cursor.sh", timeout=timeout)
         try:
             conn.request("POST", "/aiserver.v1.DashboardService/" + method, body=json.dumps(query), headers=headers)
             response = conn.getresponse()
@@ -289,7 +410,16 @@ def cursor():
                                           "page": 1, "pageSize": 1})
         member = next((r for r in members.get("teamMemberSpend", []) if r.get("userId") == user), None)
     usage = {} if member and number(member.get("includedPercentUsed")) else report("GetCurrentPeriodUsage", {})
-    return cursor_snapshot(usage, member, members.get("includedUsageResetsAt"), team=bool(team))
+    snapshot = cursor_snapshot(usage, member, members.get("includedUsageResetsAt"), team=bool(team), cycle=members)
+    budget = snapshot.get("teamSpend")
+    if budget:
+        try:
+            history = cursor_history(report, budget, team, user, snapshot["at"], deadline)
+            if history is not None:
+                budget["history"] = history
+        except (ValueError, TypeError, IndexError, KeyError, AttributeError, OverflowError, OSError, http.client.HTTPException):
+            pass  # Keep the balance on timeout, partial results or a changed event format.
+    return snapshot
 
 
 if __name__ == "__main__":
@@ -302,5 +432,5 @@ if __name__ == "__main__":
                 raise ValueError("invalid terminal")
             result = codex(address, int(pid))
     except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError, http.client.HTTPException):
-        result = {"message": "не удалось обновить лимит"}
+        result = {"message": "Could not refresh limits"}
     print(json.dumps(result, ensure_ascii=False))

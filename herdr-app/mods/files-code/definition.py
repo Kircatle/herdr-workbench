@@ -211,7 +211,12 @@ def rpc_send(proc, payload):
     proc.stdin.flush()
 
 
-def rpc_response(proc, request_id, settings):
+class AnalysisPending(ValueError):
+    """The server is still updating its view of the project."""
+
+
+def rpc_response(session, request_id):
+    proc = session.proc
     while True:
         length = None
         while True:
@@ -227,12 +232,14 @@ def rpc_response(proc, request_id, settings):
             raise ValueError("Invalid language server response.")
         msg = json.loads(proc.stdout.read(length))
         if "method" in msg:
+            if msg["method"] == "experimental/serverStatus" and session.language == "rust":
+                session.rust_loading = msg["params"].get("quiescent") is False
             if "id" in msg:
                 result = None
                 if msg["method"] == "workspace/configuration":
                     result = []
                     for query in msg["params"]["items"]:
-                        section = settings
+                        section = session.settings
                         for part in (query.get("section") or "").split("."):
                             if part:
                                 section = section.get(part) if isinstance(section, dict) else None
@@ -240,6 +247,8 @@ def rpc_response(proc, request_id, settings):
                 rpc_send(proc, {"id": msg["id"], "result": result})
         elif msg.get("id") == request_id:
             if msg.get("error"):
+                if request_id != 1 and msg["error"].get("code") == -32801:  # LSP ContentModified
+                    raise AnalysisPending(msg["error"]["message"])
                 raise ValueError(msg["error"]["message"])
             return msg.get("result")
 
@@ -306,6 +315,7 @@ class LspSession:
         self.started_at = time.time()
         language, argv, markers = provider
         self.language = language
+        self.rust_loading = False
         self.backend = (language, tuple(argv))
         binary = executable(argv[0])
         if not binary:
@@ -362,10 +372,12 @@ class LspSession:
                                          "semanticTokens": {"requests": {"full": True, "range": True}, "formats": ["relative"],
                                                             "tokenTypes": list(SEMANTIC_ROLES), "tokenModifiers": ["readonly"],
                                                             "overlappingTokenSupport": False, "multilineTokenSupport": False}}}
+        if language == "rust":
+            capabilities["experimental"] = {"serverStatusNotification": True}
         rpc_send(proc, {"id": 1, "method": "initialize", "params": {
             "processId": os.getpid(), "rootUri": folder["uri"], "workspaceFolders": [folder],
             "initializationOptions": init_options, "capabilities": capabilities}})
-        offered = rpc_response(proc, 1, settings)["capabilities"]
+        offered = rpc_response(self, 1)["capabilities"]
         if offered.get("positionEncoding", "utf-16") != "utf-16":
             raise ValueError("The language server did not negotiate UTF-16 positions.")
         rpc_send(proc, {"method": "initialized", "params": {}})
@@ -429,9 +441,25 @@ class LspSession:
                     params["context"] = {"triggerKind": 2, "triggerCharacter": trigger}
                 else:
                     params["context"] = {"triggerKind": 1}
-        self.request_id += 1
-        rpc_send(self.proc, {"id": self.request_id, "method": "textDocument/" + method, "params": params})
-        result = rpc_response(self.proc, self.request_id, self.settings)
+        retry_until = time.monotonic() + 8
+        delay = 0.1
+        while True:
+            was_loading = self.rust_loading
+            self.request_id += 1
+            rpc_send(self.proc, {"id": self.request_id, "method": "textDocument/" + method, "params": params})
+            try:
+                result = rpc_response(self, self.request_id)
+                # rust-analyzer can return an empty lookup before loading the crate graph.
+                if (was_loading or self.rust_loading) and mode in ("definition", "hover", "completion"):
+                    matches = result.get("items") if mode == "completion" and isinstance(result, dict) else result
+                    if not matches:
+                        raise AnalysisPending("rust-analyzer is indexing the project. Try again shortly.")
+                break
+            except AnalysisPending:
+                if time.monotonic() >= retry_until:
+                    raise
+                time.sleep(delay)
+                delay = min(0.5, delay * 2)
         if mode == "tokens":
             return semantic_rows((result or {}).get("data", []), semantic["legend"], text)
         locations = result or []
@@ -478,6 +506,9 @@ def lsp_lookup(path, root, line, character, text, provider, mode, options=None, 
         if not client.proc:
             client.start(path, root, provider, options)
         return client.query(path, provider[0], text, mode, line, character)
+    except AnalysisPending:
+        # Keep the index and open buffers when the request needs another attempt.
+        raise
     except Exception:
         client.close()
         raise

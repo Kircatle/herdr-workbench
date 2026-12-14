@@ -24,7 +24,7 @@ bg sh -c 'echo $$ >"$2/pid"; cd "$1" 2>/dev/null || cd; d=$2; shift 2; skillshar
 ${READY}`;
 // The same for a script of ours: sh -c START_SCRIPT <name> <dir> <script> <args...>.
 export const START_SCRIPT = `${DETACH}; ${TEMP}; dir=$1; script=$2; shift 2
-bg sh -c 'echo $$ >"$1/pid"; d=$1; script=$2; shift 2; HERDR_JOB_DIR="$d" sh -c "$script" snapshot "$@" >"$d/out" 2>"$d/err" </dev/null; echo $? >"$d/code"' job "$d" "$script" "$dir" "$@" >/dev/null 2>&1 </dev/null &
+bg sh -c 'echo $$ >"$1/pid"; d=$1; script=$2; shift 2; sh -c "$script" snapshot "$@" >"$d/out" 2>"$d/err" </dev/null; echo $? >"$d/code"' job "$d" "$script" "$dir" "$@" >/dev/null 2>&1 </dev/null &
 ${READY}`;
 // sh -c ALIVE <name> <temp folder>: fails when the job stopped without writing its exit code.
 // A killed job nobody reaps stays a zombie (a container without init) that kill -0 still finds,
@@ -45,7 +45,14 @@ export const SWEEP = `for d in "\${TMPDIR:-/tmp}"/skillshare-panel.*; do
   rm -rf "$d"
 done; exit 0`;
 
-export { SOURCE_STATUS as GIT_STATUS } from "./git-sync.js";
+// sh -c GIT_STATUS <name> <source dir> [fetch]: the repo holding the source, its branch line and
+// changed files. Prints "norepo" when the source is not in a git repository.
+export const GIT_STATUS = `cd "$1" 2>/dev/null || { echo norepo; exit 0; }
+top=$(git rev-parse --show-toplevel 2>/dev/null) || { echo norepo; exit 0; }
+cd "$top"
+[ "$2" = fetch ] && git fetch -q 2>/dev/null
+echo "top $top"
+git status --porcelain=v1 --branch --untracked-files=all`;
 
 // sh -c PROJECT <name> <folder>: prints the folder when skillshare treats it as a project.
 export const PROJECT = '[ -f "$1/.skillshare/config.yaml" ] || [ -f "$1/skillshare/config.yaml" ] && printf "%s" "$1"';
@@ -178,9 +185,6 @@ export function parseGitStatus(text) {
   const out = { repo: true, top: null, branch: null, upstream: null, ahead: 0, behind: 0, files: [] };
   for (const line of lines) {
     if (line.startsWith("top ")) out.top = line.slice(4);
-    else if (line.startsWith("remote-branch ")) out.remoteBranch = line.slice(14);
-    else if (line.startsWith("auto ")) out.destination = line.slice(5);
-    else if (line === "fetch-failed") out.fetchFailed = true;
     else if (line.startsWith("## ")) {
       const m = line.slice(3).match(/^(?:No commits yet on )?(\S+?)(?:\.\.\.(\S+))?(?: \[(.*)\])?$/);
       if (m) {

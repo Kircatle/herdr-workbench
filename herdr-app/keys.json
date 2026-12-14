@@ -1,7 +1,8 @@
 {
   "global": {
     "cmd-n": "mod.open:space-new",
-    "cmd-shift-n": "mod.open:remote"
+    "cmd-shift-n": "mod.open:remote",
+    "cmd-shift-u": "mod.open:agent-usage"
   },
   "layout:code-files": {
     "cmd-t": "code-tabs.new_terminal",

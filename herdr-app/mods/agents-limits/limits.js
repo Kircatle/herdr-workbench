@@ -1,10 +1,10 @@
-import { appHome, checking, exec, readTextFile } from "herdr";
+import { appHome, checking, exec, readTextFile, setShared } from "herdr";
 
 function provider(agent) {
   const key = String(agent.app || agent.report?.app || agent.program?.key || "").toLowerCase();
   if (key === "codex") return "Codex";
   if (["cursor", "cursor-agent", "cursor-cli"].includes(key)) return "Cursor";
-  return agent.program?.name || agent.app || "Агент";
+  return agent.program?.name || agent.app || "Agent";
 }
 
 function source(agent, terminal) {
@@ -25,10 +25,12 @@ function source(agent, terminal) {
   return null;
 }
 
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
 function dateText(seconds) {
   const date = new Date(seconds * 1000);
   const two = n => String(n).padStart(2, "0");
-  return `${two(date.getDate())}.${two(date.getMonth() + 1)} ${two(date.getHours())}:${two(date.getMinutes())}`;
+  return `${MONTHS[date.getMonth()]} ${date.getDate()}, ${two(date.getHours())}:${two(date.getMinutes())}`;
 }
 
 function percent(left) {
@@ -72,8 +74,13 @@ export class AgentLimits {
           const r = await exec("python3", ["-IB", ...script, ...query.args], { on: query.machine || null, timeout: 16000 });
           if (r.code !== 0) throw Error();
           entry.data = JSON.parse(r.stdout);
+          // Let Agent Usage reuse this local check even when its own polling is off.
+          if (query.key === "cursor" && (entry.data.windows?.length || entry.data.teamSpend)) {
+            const { at, windows, start, teamSpend } = entry.data;
+            setShared("agents-limits.cursor", { at, windows, start: start ?? null, teamSpend: teamSpend ?? null });
+          }
         } catch {
-          entry.data = { message: "не удалось обновить лимит" };
+          entry.data = { message: "Could not refresh limits" };
         } finally {
           entry.next = Date.now() + query.interval;
           entry.busy = false;
@@ -96,15 +103,15 @@ export class AgentLimits {
       }
     }
     const windows = (data?.windows || []).filter(w => Number.isFinite(w.left) && (!w.reset || w.reset * 1000 > now));
-    if (!windows.length) {
-      let reason = "нет данных о лимите";
-      if (key) reason = data?.message || (data ? "ожидание нового периода" : "загрузка лимита…");
+    if (!windows.length && !data?.teamSpend) {
+      let reason = "No limit data";
+      if (key) reason = data?.message || (data ? "Waiting for the next reset" : "Loading limits…");
       return [`${name} · ${reason}`, data?.extra].filter(Boolean).join("\n");
     }
     return [
       name === "Cursor" ? name : `${name} · ${data.scope}`,
-      ...windows.map(w => `${w.label} · осталось ${percent(w.left)}${w.reset ? " · сброс " + dateText(w.reset) : ""}`),
-      data.extra, data.at && now / 1000 - data.at > 300 && "Данные на " + dateText(data.at),
+      ...windows.map(w => `${w.label} · ${percent(w.left)} left${w.reset ? " · Resets " + dateText(w.reset) : ""}`),
+      data.extra, data.at && now / 1000 - data.at > 300 && "Last updated " + dateText(data.at),
     ].filter(Boolean).join("\n");
   }
 }

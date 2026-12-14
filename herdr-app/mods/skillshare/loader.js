@@ -48,16 +48,15 @@ export async function loadResources(io, on, project, network, progress = () => {
       publish();
     }
     // Source state does not wait for any resource inventory (especially native plugins).
-    if (name === "status") {
+    if (name === "status" && scope === "global") {
       try {
-        if (one.errors.status) one.git = { error: one.errors.status };
-        else if (!status?.source?.path) one.git = { repo: false };
+        if (one.errors.status) git = { error: one.errors.status };
+        else if (!status?.source?.path) git = { repo: false };
         else {
           const r = await io.sh(GIT_STATUS, [status.source.path, network ? "fetch" : ""], on);
-          one.git = r.code === 0 ? parseGitStatus(r.stdout) : { error: failure(r, "git status") };
+          git = r.code === 0 ? parseGitStatus(r.stdout) : { error: failure(r, "git status") };
         }
-      } catch (e) { one.git = { error: String(e?.message ?? e) }; }
-      if (scope === "global") git = one.git;
+      } catch (e) { git = { error: String(e?.message ?? e) }; }
       publish();
     }
   })));

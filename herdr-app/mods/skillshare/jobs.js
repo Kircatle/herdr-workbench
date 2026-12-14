@@ -1,8 +1,7 @@
 // Runs skillshare on a machine: short reads as one exec, longer work as a detached job that is
 // polled until it writes its exit code. No Herdr imports: main.js passes Herdr's exec and file
 // reads in, and the tests pass real sh and fs.
-import { START, START_SCRIPT, ALIVE, SWEEP, JOB_MINUTES, lastLine, parseJSON } from "./model.js";
-import { AUTO_PUSH, changesSource } from "./git-sync.js";
+import { START, START_SCRIPT, ALIVE, SWEEP, JOB_MINUTES, lastLine } from "./model.js";
 
 // withShell(program) turns program(command, args, on), which rejects when the command can't
 // start, into shell(args, on), which runs `sh args` on machine `on`. Windows has no sh on PATH,
@@ -82,16 +81,6 @@ export function createRunner({ exec, readText, pollMs = 500, aliveEvery = 10, bu
 
     async function job(args, { on = null, cwd = null, script = null, sleep }) {
       if (!swept.has(on ?? "")) { swept.add(on ?? ""); sh(SWEEP, [], on); }
-      // A read on the same machine gives the actual source even for custom paths.
-      // No source means normal Skillshare behaviour with no Git side effects.
-      if (!script && changesSource(args)) {
-        const status = await run(["status", "--json", args.includes("-p") ? "-p" : "-g"], { on, cwd });
-        const source = status.code === 0 && parseJSON(status.stdout)?.source?.path;
-        if (source) {
-          script = AUTO_PUSH;
-          args = [source, ...args];
-        }
-      }
       const s = script ? await sh(START_SCRIPT, [cwd ?? "", script, ...args], on) : await sh(START, [cwd ?? "", ...args], on);
       const d = s.stdout.trim();
       if (s.code !== 0 || !d) return { code: s.code || 1, stdout: "", stderr: s.stderr || "Could not start skillshare" };
@@ -102,8 +91,7 @@ export function createRunner({ exec, readText, pollMs = 500, aliveEvery = 10, bu
         const code = await read(`${d}/code`, on);
         if (code !== null && code.trim() !== "") {
           const [stdout, stderr] = await Promise.all([read(`${d}/out`, on), read(`${d}/err`, on)]);
-          const warning = script === AUTO_PUSH ? (await read(`${d}/git-warning`, on))?.trim() : null;
-          return done({ code: Number(code.trim()), stdout: stdout ?? "", stderr: stderr ?? "", ...(warning ? { gitWarning: warning } : {}) });
+          return done({ code: Number(code.trim()), stdout: stdout ?? "", stderr: stderr ?? "" });
         }
         // A job that was killed never writes its code, so check now and then that it still runs.
         if (i % aliveEvery === 0 && (await sh(ALIVE, [d], on)).code === 1) {

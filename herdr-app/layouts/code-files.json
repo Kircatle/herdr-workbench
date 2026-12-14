@@ -10,7 +10,7 @@
       "id": "workspace-header",
       "type": "row",
       "size": {
-        "px": 42
+        "px": 44
       },
       "resizable": false,
       "children": [
@@ -80,7 +80,7 @@
             }
           ],
           "size": {
-            "px": 256
+            "px": 295
           },
           "min": 160,
           "max": 600,
@@ -131,8 +131,7 @@
             "px": 400
           },
           "min": 380,
-          "max": 720,
-          "hidden": true
+          "max": 720
         },
         {
           "id": "sidebar",
@@ -143,13 +142,31 @@
               "type": "column",
               "children": [
                 {
+                  "id": "usage-side",
+                  "type": "block",
+                  "content": {
+                    "mod": "agent-usage",
+                    "props": {
+                      "role": "side",
+                      "hiddenQuotas": {
+                        "copilot": true,
+                        "claude": true,
+                        "agy": true
+                      }
+                    }
+                  },
+                  "size": {
+                    "px": 62
+                  }
+                },
+                {
                   "id": "spaces",
                   "type": "block",
                   "content": {
                     "mod": "spaces-code"
                   },
                   "size": {
-                    "weight": 1
+                    "weight": 1.1821566
                   },
                   "min": 90
                 },
@@ -160,7 +177,7 @@
                     "mod": "agents-limits"
                   },
                   "size": {
-                    "weight": 1
+                    "weight": 0.81784344
                   },
                   "min": 90
                 }
@@ -181,7 +198,7 @@
             }
           ],
           "size": {
-            "px": 248
+            "px": 391
           },
           "min": 44,
           "max": 480,

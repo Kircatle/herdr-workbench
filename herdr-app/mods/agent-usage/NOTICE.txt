@@ -1,0 +1,10 @@
+Herdr Power Tools
+Copyright 2026 Stefano Ginella
+
+Agent Usage and tests/mod-view.mjs are derived from
+https://github.com/stefanoginella/herdr-powertools/tree/fa24e0063a10eaad9db0af7bad263479c0edd4d4
+under the Apache License, Version 2.0 (LICENSE.txt).
+
+Herdr Workbench adds Cursor plan and budget readings, paid usage by project
+and model, quota history and forecasts, folding controls, initial subscription
+preferences, a local nvm fallback and tests for these changes.

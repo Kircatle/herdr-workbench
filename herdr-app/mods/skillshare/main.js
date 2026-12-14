@@ -8,7 +8,7 @@
 // the dialog does not stop it.
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextView, HoverCard } from "gpui-base";
-import { checking, exec, hc, run, spaces, agents, focused, machines, shared, setShared, theme, settings, layout, openOverlay, closeOverlay, nextCommand, readTextFile, knownAgents, props as blockProps } from "herdr";
+import { exec, hc, run, spaces, agents, focused, machines, shared, setShared, theme, settings, layout, openOverlay, closeOverlay, nextCommand, readTextFile, knownAgents, props as blockProps } from "herdr";
 import {
   KINDS, SCOPES, DISCOVER, AUDIT, NOT_RUN,
   parseJSON, lastLine, failure, flag, sourceLine, buildItems, shownRows, toggleLook, endedRequests, afterRead, afterChecks, hookArgs, toggleArgs, rowState, previewTargets, eligibleTargets, targetList, waitsForSync, needsLook, syncScopes, overviewAnswer, resourceProgress, remoteLine, waitingNames, mapLanes, needsBothWays, filterItems, groupItems, sourceGroups, counts,
@@ -24,8 +24,6 @@ const PANEL = "skillshare-panel"; // the layout node the toggle shows and hides;
 const RECENT = "skillshare.recent.v1"; // install sources, newest first
 const IN_SYNC_VIEW = "skillshare.inSyncView.v1"; // "list", or unset for In sync skills/agents grouped by source
 const UPDATING = "skillshare.panelUpdate.v1"; // { to, at } while the panel replaces its own files, for the build that loads after
-// This copy is updated with Workbench. An upstream self-update would erase the integration.
-const BUNDLED = true;
 const POLL = 20000, CHECK_EVERY = 10 * 60 * 1000, RELEASE_EVERY = 60 * 60 * 1000, MACHINES_POLL = 60000, NOTICE_MS = 4000, PROBLEM_MS = 8000;
 // Every notice leaves by itself; a problem stays twice as long so it can be read.
 const expired = (n) => Date.now() - n.at > (n.kind === "warn" || n.kind === "error" ? PROBLEM_MS : NOTICE_MS);
@@ -45,18 +43,13 @@ const { sh } = runner;
 // What operations.js and loader.js run things with, from a view's task: a session of its own, so
 // its calls on another machine queue for that machine's few slots (jobs.js). With lock, the caller
 // holds that machine's lock (channel.js), and every command keeps it fresh.
-const machineIO = (cx, { lock, warnings } = {}) => {
+const machineIO = (cx, { lock } = {}) => {
   const held = lock !== undefined, touch = () => { if (held) channel.touch(lock); };
   const io = runner.session();
   return {
     sh: (...a) => { touch(); return io.sh(...a); },
     run: (...a) => { touch(); return io.run(...a); },
-    job: async (args, opt) => {
-      touch();
-      const r = await io.job(args, { ...opt, sleep: (ms) => { touch(); return cx.sleep(ms); } });
-      if (r.gitWarning) warnings?.push(r.gitWarning);
-      return r;
-    },
+    job: (args, opt) => { touch(); return io.job(args, { ...opt, sleep: (ms) => { touch(); return cx.sleep(ms); } }); },
   };
 };
 
@@ -271,7 +264,7 @@ export default class Skillshare extends View {
     this.role = blockProps()?.role ?? "panel";
     if (this.role === "toggle") return;
     this.handle = cx.focus_handle();
-    if (!checking()) cx.spawn(async (cx) => { try { PROGRAMS = (await knownAgents()) ?? []; cx.notify(); } catch { /* no marks: the generic one shows */ } });
+    cx.spawn(async (cx) => { try { PROGRAMS = (await knownAgents()) ?? []; cx.notify(); } catch { /* no marks: the generic one shows */ } });
     if (this.role !== "panel") return this.initDialog(cx);
 
     this.view = "overview"; this.scope = "all"; this.kind = "skills"; this.query = ""; this.expanded = new Set();
@@ -281,13 +274,12 @@ export default class Skillshare extends View {
     this.latest = null; this.latestAt = 0;
     this.filter = InputState.new({ placeholder: "Filter by name or source" });
     this.filter.on("change", (_e, cx) => { this.query = this.filter.value(); cx.notify(); });
-    if (checking()) return;
     // No remote work while the panel is hidden; showing it again refreshes (see render).
     const hidden = () => Boolean(find(layout(), PANEL)?.hidden);
     cx.timer.every(POLL, (cx) => {
       if (hidden()) return;
       if (!this.busyAt(this.ctx?.on)) this.refresh(cx, false);
-      if (!BUNDLED && Date.now() - this.latestAt > RELEASE_EVERY) this.checkRelease(cx);
+      if (Date.now() - this.latestAt > RELEASE_EVERY) this.checkRelease(cx);
     });
     // Herdr reloads the panel as an update saves its files, which ends the build that started it
     // before it can report. The build the update installed reports for it.
@@ -335,7 +327,7 @@ export default class Skillshare extends View {
         const wantCheck = network || Date.now() - this.checkedAt > CHECK_EVERY || this.checkKey !== `${on}:${project}`;
         const res = await loadResources(io, on, project, network, (partial) => {
           if (token !== this.token) return;
-          this.raw = partial.raw; this.git = partial.git ?? this.git; this.version = partial.version ?? this.version; this.error = null;
+          this.raw = partial.raw; this.git = partial.git; this.version = partial.version ?? this.version; this.error = null;
           this.rebuild(); cx.notify();
         }, this.raw);
         if (token !== this.token) return;
@@ -379,7 +371,6 @@ export default class Skillshare extends View {
   busyAt(on) { return channel.busyAt(on); }
 
   perform(req, cx) {
-    if (BUNDLED && req.op === "panel") return;
     if (req.op === "show") {
       this.view = "library"; this.kind = "skills";
       if (this.project) this.scope = req.scope;
@@ -394,15 +385,13 @@ export default class Skillshare extends View {
     cx.spawn(async (cx) => {
       const step = (text) => { channel.step(req.on, text); cx.notify(); };
       try {
-        const warnings = [];
-        const res = await operate(req, { ...machineIO(cx, { lock: req.on, warnings }), step });
+        const res = await operate(req, { ...machineIO(cx, { lock: req.on }), step });
         // Still here, so this build reports; a build ended by the reload leaves the record for the next.
         if (req.op === "panel") setShared(UPDATING, null);
         if (res.conflict !== undefined) { this.stopped = res.conflict; if (res.conflict) this.openConflict(); }
         if (res.overlay) openDialog({ width: 620, height: 520, props: { role: "text", ...res.overlay } });
         if (res.machines) this.machinesAt = 0;
-        if (warnings.length && res.kind !== "error") channel.say("warn", warnings[0]);
-        else if (res.kind) channel.say(res.kind, res.text);
+        if (res.kind) channel.say(res.kind, res.text);
         if (res.kind === "error") drop(); // it did not happen: the rows go back at once
       } catch (e) { drop(); throw e; } finally {
         req.ended = true;
@@ -457,7 +446,7 @@ export default class Skillshare extends View {
     const ctx = this.context(), key = ctx ? `${ctx.on}|${ctx.folder}|${ctx.spaceFolder}` : null;
     if (key !== this.ctxKey) {
       this.ctxKey = key; this.ctx = ctx; this.token++; this.items = []; this.raw = {}; this.loadedAt = 0; this.projectKnown = false; this.checks = {}; this.checkKey = null; this.git = null; this.project = null; this.loading = false; this.error = null;
-      if (ctx && !checking()) later(cx, (cx) => this.refresh(cx, false));
+      if (ctx) later(cx, (cx) => this.refresh(cx, false));
     }
     const req = this.nextRequest();
     if (req) later(cx, (cx) => this.perform(req, cx));
@@ -471,7 +460,7 @@ export default class Skillshare extends View {
     const folderName = ctx ? (this.project ?? ctx.folder).split("/").filter(Boolean).pop() || "~" : null;
     // Offered only while nothing runs: the reload ends every job's poll. The update then holds
     // every machine's lock (EVERY), so nothing starts until the reloaded panel gives it back.
-    const newPanel = BUNDLED || channel.busyText() ? null : panelUpdate(VERSION, this.latest);
+    const newPanel = channel.busyText() ? null : panelUpdate(VERSION, this.latest);
     const where = ctx ? `${this.project ? folderName : this.projectKnown ? "global" : folderName} · ${ctx.on ?? "this computer"}` : null;
     return v_flex().id("skillshare").track_focus(this.handle).size_full().min_h(0).rounded(10).overflow_hidden()
       .bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(S().body)
@@ -491,36 +480,9 @@ export default class Skillshare extends View {
         .child(div().flex_1()).children([this.view === "machines"
           ? (this.machinesAt ? div().flex_none().text_size(S().label).text_color(t.muted).child(Date.now() - this.machinesAt < 60000 ? "Checked just now" : `Checked ${ago(Date.now() - this.machinesAt)}`) : null)
           : ctx ? this.scopeSwitch(t) : null].filter(Boolean)))
-      .when(this.view !== "machines" && Boolean(ctx), (el) => el.children(this.gitRows(t, ctx)))
       .child(this.view === "machines" ? this.renderMachines(t) : this.view === "library" ? this.renderLibrary(t, ctx) : this.renderOverview(t, ctx))
       .child(this.renderStatus(t))
       .child(this.renderFooter(t, ctx));
-  }
-
-  // Target sync and publishing to Git are independent. Only advertise auto-push
-  // for the visible sources that actually have an eligible upstream.
-  gitRows(t, ctx) {
-    const scopes = !this.project ? ["global"] : this.scope === "all" ? ["global", "project"] : [this.scope];
-    return scopes.flatMap((scope) => {
-      const project = scope === "project";
-      const g = project ? this.raw.project?.git : this.git;
-      if (!g?.destination || !g.upstream) return [];
-      const attention = Boolean(g.ahead || g.behind || g.files?.length || g.fetchFailed);
-      const color = attention ? t.blocked : t.ansi2;
-      const state = g.fetchFailed ? "Check failed" : g.ahead && g.behind ? "Diverged"
-        : g.ahead ? `↑${g.ahead} pending` : g.behind ? `↓${g.behind} behind`
-        : g.files?.length ? `${g.files.length} local` : "Auto-push";
-      const label = scopes.length > 1 ? (project ? "Project" : "Global") : null;
-      return [h_flex().id(`git-sync-${scope}`).flex_none().h(36).px(14).gap(7).items_center()
-        .bg(t.chrome).border_b(1).border_color(t.border).cursor_pointer().hover((s) => s.bg(t.hover))
-        .on_mouse_down("left", stop).on_click(() => openDialog({ width: 480, height: 540, props: { role: "source", on: ctx.on, git: g, projectOnly: project } }))
-        .child(icon("git", 14, color))
-        .when(Boolean(label), (el) => el.child(div().flex_none().text_size(S().label).text_color(t.muted).child(label)))
-        .child(div().min_w(0).truncate().font_semibold().text_size(S().secondary).child(g.destination))
-        .child(div().flex_1().min_w(0).truncate().text_color(t.muted).text_size(S().label).child(g.remoteBranch ?? g.branch ?? ""))
-        .child(h_flex().flex_none().gap(6).items_center().px(8).h(21).rounded(11).bg(t.background)
-          .child(dot(color, 6)).child(div().text_size(S().label).text_color(color).font_semibold().child(state)))];
-    });
   }
 
   // Which source the lists show. A folder with no project only has the global one, so it says so.
@@ -783,8 +745,8 @@ export default class Skillshare extends View {
             .child(lane("Source", plural(m.targets ?? 0, "target"), drift ? `${m.drift} to sync` : "in sync", drift, syncing))
             .when(waits.length > 0, (el) => el.child(div().pl(60).pb(4).truncate().text_size(S().label).text_color(t.muted).child(who))))
           .child(h_flex().h(44).px(12).gap(6).items_center().border_t(1).border_color(t.border)
-            .when(Boolean(m.git?.upstream), (el) => el.child(busy ? disabledButton(`ps-${m.label}`, syncingHere ? "Working…" : label, t, { h: 26, px: 10, size: S().label, spin: syncingHere })
-              : attention ? primary(`ps-${m.label}`, label, t, act, { h: 26, px: 10, size: S().label }) : secondary(`ps-${m.label}`, label, t, act, { h: 26, px: 10, size: S().label })))
+            .child(busy ? disabledButton(`ps-${m.label}`, syncingHere ? "Working…" : label, t, { h: 26, px: 10, size: S().label, spin: syncingHere })
+              : attention ? primary(`ps-${m.label}`, label, t, act, { h: 26, px: 10, size: S().label }) : secondary(`ps-${m.label}`, label, t, act, { h: 26, px: 10, size: S().label }))
             .when(Boolean(newer) || upgrading, (el) => el.child(busy
               ? disabledButton(`up-${m.label}`, upgrading ? "Updating…" : `Update to ${String(newer).replace(/^v/, "")}`, t, { h: 26, px: 10, size: S().label, spin: upgrading })
               : secondary(`up-${m.label}`, `Update to ${String(newer).replace(/^v/, "")}`, t, () => openDialog({ width: 440, height: 220, props: { role: "upgrade", on: m.on, label: m.label, from: m.version, to: newer } }), { h: 26, px: 10, size: S().label })))
@@ -842,9 +804,8 @@ export default class Skillshare extends View {
   }
 
   renderFooter(t, ctx) {
-    if ((this.project && this.scope === "project" && this.view !== "machines") || this.git?.repo === false) return div().h(0);
     const line = sourceLine(this.git);
-    const color = line.warn || this.git?.ahead ? t.blocked : t.muted;
+    const color = line.warn ? t.blocked : t.muted;
     return h_flex().h(40).flex_none().pl(8).pr(8).gap(8).items_center().border_t(1).border_color(t.border)
       .child(h_flex().id("source").flex_1().min_w(0).h(26).px(6).gap(6).items_center().rounded(6).text_size(S().secondary).text_color(color)
         .cursor_pointer().hover((s) => s.bg(t.hover)).on_mouse_down("left", stop)
@@ -1070,8 +1031,7 @@ export default class Skillshare extends View {
       const tag = (text, warn) => h_flex().h(22).px(8).flex_none().items_center().rounded(11).bg(t.selected).text_size(S().label).text_color(warn ? t.blocked : t.muted).child(text);
       const tags = [dirty && tag(plural(dirty, "uncommitted change"), true), ahead && tag(`${plural(ahead, "commit")} to push`, false), behind && tag(`${plural(behind, "commit")} to pull`, true)].filter(Boolean);
       const files = (g.files ?? []).slice(0, 40).map((f) => `${f.code.padEnd(2)} ${f.path}`).join("\n");
-      const manual = g.upstream && !p.projectOnly;
-      const canPull = manual && !dirty && behind > 0;
+      const canPull = g.upstream && !dirty && behind > 0;
       const pullLabel = ahead && behind ? "Pull and merge" : behind ? `Pull ${plural(behind, "commit")}` : "Pull";
       const pull = () => { request({ op: "pull", on: p.on, repo: g.top }); close(); };
       const push = () => behind ? channel.say("warn", "Push rejected · origin has newer commits. Use Sync both ways.") || close() : pushNow();
@@ -1082,19 +1042,18 @@ export default class Skillshare extends View {
         .child(div().text_size(S().label).text_color(t.muted).child(label));
       return dialogFrame(t, "source", this.handle, "Source repository",
         [h_flex().flex_none().gap(8).child(tile(String(dirty), "uncommitted", dirty > 0)).child(tile(`↑${ahead}`, "to push", false)).child(tile(`↓${behind}`, "to pull", behind > 0)),
-          g.destination ? note(t, `Herdr commits skill changes and pushes to ${g.destination} · ${g.upstream}. Existing local edits stay separate.`, t.foreground) : null,
           dirty && behind ? warnBox(t, "Pull is blocked while there are uncommitted changes. Commit them first, or use Sync both ways.") : null,
           ahead && behind ? warnBox(t, `${ahead} local and ${behind} remote commits need merging. Pull keeps both histories, then you can push the result.`) : null,
           sectionLabel(t, `CHANGES ON THIS COMPUTER · ${dirty}`),
           dirty ? monoBox(t, "files", files, true) : note(t, "No uncommitted changes."),
-          dirty && manual ? v_flex().flex_none().gap(6).child(sectionLabel(t, "COMMIT MESSAGE"))
+          dirty ? v_flex().flex_none().gap(6).child(sectionLabel(t, "COMMIT MESSAGE"))
             .child(h_flex().h(34).px(10).items_center().rounded(7).border_1().border_color(t.input).bg(t.chrome)
               .child(Input.new(this.msg).flex_1().min_w(0).h_full().text_size(S().secondary).text_color(t.foreground))) : null,
           g.upstream ? null : note(t, "No remote is set, so there is nothing to pull or push.")],
         [dialogButton("close", "Close", t, close),
-          manual ? dialogButton("pull", pullLabel, t, pull, "secondary", Boolean(canPull)) : null,
-          manual && (dirty || ahead) ? dialogButton("push", dirty ? "Commit and push" : `Push ${plural(ahead, "commit")}`, t, push, "primary") : null],
-        close, null, { sub: `${g.top ?? ""} · ${g.upstream ?? "no remote"}`, lead: [manual ? dialogButton("both", "Sync both ways…", t, both) : null] });
+          g.upstream ? dialogButton("pull", pullLabel, t, pull, "secondary", Boolean(canPull)) : null,
+          g.upstream && (dirty || ahead) ? dialogButton("push", dirty ? "Commit and push" : `Push ${plural(ahead, "commit")}`, t, push, "primary") : null],
+        close, null, { sub: `${g.top ?? ""} · ${g.upstream ?? "no remote"}`, lead: [g.upstream ? dialogButton("both", "Sync both ways…", t, both) : null] });
     }
     if (p.role === "syncboth") {
       const go = () => { request({ op: "syncboth", on: p.on, repo: p.repo }); close(); };
@@ -1227,7 +1186,6 @@ export default class Skillshare extends View {
         const args = ["install", this.source, "--json", "--kind", "skill", flag(this.scope), ...(pr.skills?.length ? ["--skill", pr.skills.join(",")] : []), ...(pr.force ? ["--force"] : [])];
         const r = await job(args, opt);
         const result = installResult(r);
-        if (r.gitWarning) { pr.gitWarning = r.gitWarning; channel.say("warn", r.gitWarning); }
         if (result.error) pr.error = result.error;
         else { pr.at = 3; pr.done = result.done; }
         this.dropClone(p);
@@ -1280,7 +1238,6 @@ export default class Skillshare extends View {
       card = v_flex().flex_none().gap(10).p(12).rounded(8).border_1().border_color(t.ansi2).bg(t.background)
         .child(div().font_semibold().text_color(t.ansi2).child(`${pr.done.length === 1 ? pr.done[0] : plural(pr.done.length, "skill")} ${pr.done.length === 1 ? "is" : "are"} ready`))
         .child(note(t, "Sync to give it to your agents.", t.foreground))
-        .when(Boolean(pr.gitWarning), (el) => el.child(note(t, pr.gitWarning, t.blocked)))
         .child(h_flex().gap(6).child(primary("show", "Show in list", t, show, small)).child(secondary("another", "Install another", t, another, small)));
     } else if (pr.error) {
       card = v_flex().flex_none().gap(10).child(note(t, pr.error, t.ansi1))

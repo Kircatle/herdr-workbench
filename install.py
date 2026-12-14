@@ -26,6 +26,18 @@ def encode(value):
     return (json.dumps(value, indent=2, ensure_ascii=False) + "\n").encode()
 
 
+def usage_layout():
+    layout = load(PACKAGE / "layouts" / "code-files.json")
+    nodes = [layout]
+    while nodes:
+        node = nodes.pop()
+        if node["id"] == "usage-side":
+            node["content"]["props"]["checkOnline"] = True
+            return encode(layout)
+        nodes.extend(node.get("children", []))
+    raise ValueError("Missing Agent Usage sidebar in code-files.json")
+
+
 def build_plan(profile, cursor, args):
     keys_path = profile / "keys.json"
     if not keys_path.is_file():
@@ -39,8 +51,13 @@ def build_plan(profile, cursor, args):
         files[profile / "language-servers.json"] = b"[]\n"
     for folder in ("layouts", "mods", "assets"):
         for src in (PACKAGE / folder).rglob("*"):
-            if src.suffix in {".js", ".cjs", ".py", ".svg", ".json", ".txt"} and src.is_file():
-                files[profile / src.relative_to(PACKAGE)] = src.read_bytes()
+            relative = src.relative_to(PACKAGE)
+            if src.name.endswith(".test.mjs") or src.match("test_*.py") or ".state" in relative.parts:
+                continue
+            if src.suffix in {".js", ".cjs", ".mjs", ".py", ".svg", ".json", ".txt"} and src.is_file():
+                files[profile / relative] = src.read_bytes()
+    if args.usage_online:
+        files[profile / "layouts" / "code-files.json"] = usage_layout()
     notes = profile / "AGENTS.local.md"
     if not notes.exists():
         files[notes] = (PACKAGE / notes.name).read_bytes()
@@ -77,7 +94,7 @@ def install(profile, cursor, args):
         runner = integration / "run-node"
         if not installer.is_file() or not runner.is_file():
             raise ValueError("GigaCode submodule missing or outdated. Run git submodule update --init integrations/gigacode")
-        # Use the same profile even when Workbench and Herdr have different XDG defaults.
+        # Keep the integration in the same profile as Workbench.
         env = dict(os.environ, HERDR_APP_HOME=str(profile.resolve()))
         if os.name != "posix":
             raise ValueError(
@@ -121,7 +138,10 @@ def main():
     parser.add_argument("--cursor", action="store_true", help="add Cursor CLI status hooks")
     parser.add_argument("--gigacode", action="store_true", help="add the GigaCode launcher and status hooks")
     parser.add_argument("--settings", action="store_true", help="apply the included display and sound settings")
-    profile = Path(os.environ.get("HERDR_APP_HOME") or Path.home() / ".config" / "herdr-app").expanduser()
+    parser.add_argument("--usage-online", action="store_true",
+                        help="enable Codex and Cursor online quota checks for unset Agent Usage preferences")
+    config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    profile = Path(os.environ.get("HERDR_APP_HOME") or config / "herdr-app").expanduser()
     try:
         install(profile, Path.home() / ".cursor", parser.parse_args())
     except (OSError, ValueError, TypeError, AttributeError, subprocess.CalledProcessError) as error:

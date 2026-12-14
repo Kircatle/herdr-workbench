@@ -10,7 +10,7 @@ It is a small editor, not an IDE. It covers the code around agent work: reading 
 
 **Agent support.** The **+** menu starts the agent CLIs Herdr knows, such as Claude Code, Codex and Cursor. The Agents panel shows usage left for Codex and Cursor. Optional integrations add [Cursor CLI status](docs/cursor-status.md) and a [GigaCode launcher and status hooks](#gigacode-cli). The editor, tabs, spaces and status bar work with ordinary terminals too.
 
-[Install](#install) · [Keys](#keys) · [Install a single mod](#dependencies-and-layout-placement)
+[Install](#install) · [Set up another Mac](#set-up-another-mac) · [Keys](#keys) · [Install a single mod](#dependencies-and-layout-placement)
 
 *Every picture is the real app in a demo workspace with made-up projects and agents.*
 
@@ -25,7 +25,8 @@ Each feature has a page with everything it does.
 | [Spaces](docs/spaces.md) | Spaces by machine, worktrees under their checkout, and unusual branch state | `spaces-code` |
 | [New Space and Remote Machines](docs/remote.md) | Open a folder on this computer or on an SSH machine | `space-new`, `remote` |
 | [Agents and Limits](docs/agents.md) | Agents by urgency, with the usage left for Codex and Cursor | `agents-limits` |
-| [Skillshare](docs/skillshare.md) | Install and update skills, see the Git destination and automatically push panel changes | `skillshare` |
+| [Agent Usage](docs/agents.md#agent-usage) | Quota forecasts above Spaces and a dashboard by project, machine and model | `agent-usage` |
+| [Skillshare](docs/skillshare.md) | Install and update skills, see which tools need a sync and manage your source repository | `skillshare` |
 | [Status Bar](docs/status-bar.md) | Branch and agents, and pickers for the language server and Python environment | `code-status` |
 | [Cursor CLI Status](docs/cursor-status.md) | Cursor CLI sessions in the Agents panel | hook in `integrations/cursor` |
 | [GigaCode CLI](#gigacode-cli) | Launch GigaCode from **+** and follow its status in Agents | [`integrations/gigacode`](https://github.com/Kircatle/herdr-gigacode) submodule |
@@ -95,7 +96,9 @@ The `code-files` layout puts them together: the Files panel on the left, the tab
 - **Close** an agent or a whole group from its right-click menu.
 - **Fold** the sidebar into a rail with **»**.
 
-The heading, some menu items and the limit details are in Russian. [Everything about agents and limits](docs/agents.md)
+The heading and some menu items are in Russian. Usage tooltips are in English. [Everything about agents and limits](docs/agents.md)
+
+Click a quota above Spaces or press <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>U</kbd> to open [Agent Usage](docs/agents.md#agent-usage). The dashboard separates Cursor plan usage from paid requests and shows when each allowance may run out.
 
 ### Status Bar
 
@@ -173,6 +176,7 @@ All in [keys.json](herdr-app/keys.json). The bindings use Mac keys. This is what
 |---|---|---|
 | New space | <kbd>Cmd</kbd>+<kbd>N</kbd> | `"cmd-n": "mod.open:space-new"` in `global` |
 | Work on a machine | <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd> | `"cmd-shift-n": "mod.open:remote"` in `global` |
+| Agent Usage | <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>U</kbd> | `"cmd-shift-u": "mod.open:agent-usage"` in `global` |
 | New terminal tab | <kbd>Cmd</kbd>+<kbd>T</kbd> | `cmd-t` in `layout:code-files` |
 | Close the other tabs | <kbd>Cmd</kbd>+<kbd>Alt</kbd>+<kbd>T</kbd> | `cmd-alt-t` in `layout:code-files` |
 | Close every tab in the space | <kbd>Cmd</kbd>+<kbd>K</kbd>, <kbd>Cmd</kbd>+<kbd>W</kbd> | `cmd-k cmd-w` in `layout:code-files` |
@@ -204,6 +208,24 @@ irm https://releases.herdr.dev/app/install.ps1 | iex
 
 Launch Herdr once to create the profile. Keep the window open for the layout-switch command below. You can verify the two CLI commands with `herdr-app --version` and `hc --version`. [Official Herdr installation guide](https://github.com/herdrdev/herdr-app#install)
 
+### Set up another Mac
+
+For the full setup, open Herdr Desktop once and leave it running. Install Git, Python 3, Node.js 18+ and the agent CLIs you use. To get the GigaCode launcher, install `gigacode` first and put `~/.local/bin` on PATH.
+
+```sh
+git clone --recurse-submodules https://github.com/Kircatle/herdr-workbench.git
+cd herdr-workbench
+python3 install.py --settings --cursor --gigacode --usage-online
+herdr-app do layout.switch --name code-files
+herdr-app status
+```
+
+This installs ten Workbench mods, the GigaCode mod, display and sound preferences, shortcuts and both sets of CLI hooks. The layout opens Skillshare beside the editor. Click **Skillshare** to hide it on a smaller screen.
+
+- Omit `--usage-online` to leave periodic online checks off in a new Agent Usage profile. The flag enables Codex checks on this computer and connected machines, and Cursor checks on this Mac. Existing choices in **Agent Usage → Settings → Subscriptions** take priority.
+- Sign in to your CLIs on the new machine. Reconnect SSH machines and verify [subscription links](docs/agents.md#agent-usage) there. Install language servers in the projects that need them and set up [your Skillshare library](docs/skillshare.md#move-a-library-to-another-computer) separately.
+- Credentials, terminal sessions, project paths, account links and usage history stay on their original machine.
+
 ### Download Workbench
 
 Run these commands in Terminal or PowerShell. Alternatively, use GitHub’s **Code → Download ZIP**, extract it, and open a shell in the folder containing this README.
@@ -217,7 +239,7 @@ Choose the [manual installation](#manual-installation) or the [Python installer]
 
 ### Manual installation
 
-These steps use the file-copy tools that come with your OS. Workbench adds one layout, nine mods, and a shared icon set. If you have already edited a Workbench mod, save a copy of it before updating.
+These steps use the file-copy tools that come with your OS. Workbench adds one layout, ten mods, and a shared icon set. If you have already edited a Workbench mod, save a copy of it before updating.
 
 **1. Copy the layout, mods, and icons.** Run the block for your OS from the repository folder.
 
@@ -279,19 +301,20 @@ The installer automates the copy and key merge. It saves changed originals in a 
 | macOS or Linux | `python3 install.py` |
 | Windows PowerShell | `py -3 install.py` (or `python install.py` with Python 3 on PATH) |
 
-If your profile lives outside the default location, set `HERDR_APP_HOME` to its full path before running the installer. This also applies if you set only `XDG_CONFIG_HOME` for Herdr. Add `--settings` to apply the included display and sound settings. On macOS, add `--cursor` for Cursor CLI status hooks. On macOS or Linux, initialize the [GigaCode submodule](#gigacode-cli) and add `--gigacode` for its launcher and status hooks. Then run `herdr-app do layout.switch --name code-files`.
+The installer uses `HERDR_APP_HOME` when set, then `$XDG_CONFIG_HOME/herdr-app`, then `~/.config/herdr-app`. Add `--settings` for display and sound preferences and `--usage-online` for the [optional online quota checks](#set-up-another-mac). On macOS, add `--cursor` for Cursor CLI status hooks. On macOS or Linux, initialize the [GigaCode submodule](#gigacode-cli) and add `--gigacode` for its launcher and status hooks. Then run `herdr-app do layout.switch --name code-files`.
 
 ### Update or switch back
 
-After `git pull --ff-only`, repeat your chosen installation method. To switch back to Herdr’s default layout, run `herdr-app do layout.switch --name main`. The global key bindings apply across layouts. Restore the entries from your saved `keys.json` if you want the previous shortcuts back.
+After `git pull --ff-only`, run `git submodule update --init integrations/gigacode` if you use GigaCode, then repeat your chosen installation method. To switch back to Herdr’s default layout, run `herdr-app do layout.switch --name main`. The global key bindings apply across layouts. Restore the entries from your saved `keys.json` if you want the previous shortcuts back.
 
 ### Dependencies and layout placement
 
 - Workbench was built against Herdr Desktop 0.1.21 and herdr-core 0.1.23 and tested on macOS. The manual copy and update commands were also tested in a Linux container. The Linux desktop session and native Windows installation still need end-to-end testing.
 - **Git and Python.** Install Git for the change marks. Several file operations and navigation helpers run `python3` by name. On Windows, check that `python3 --version` prints a version in a new terminal, even if you used `py -3` for the installer. The native Windows file tree also uses Windows PowerShell (`powershell.exe`).
 - **Highlighting and language servers.** TextMate highlighting needs Node.js and a local VS Code or Cursor. Completions, hover and <kbd>F12</kbd> need a language server on the machine that holds the project. [Editor](docs/editor.md#language-servers) lists the servers and how to add one.
-- **Skillshare.** The [Skillshare panel](docs/skillshare.md) uses the Skillshare CLI on the selected machine. With a dedicated Git checkout and an upstream branch, changes made through the panel are committed and pushed automatically. Check the destination before installing private skills.
+- **Skillshare.** Install and configure the Skillshare CLI on each machine where you use the [Skillshare panel](docs/skillshare.md). **Sync** applies changes to your tools. To publish changes to Git, open the source repository at the bottom of the panel.
 - **Usage limits.** `agents-limits` runs `python3`. Codex limits come from the active session on macOS or Linux, and Cursor limits from the macOS Keychain and Cursor's API.
+- **Agent Usage.** Install Node.js 18+ on each machine you want to include in the dashboard. The local collector also tries the default version in `~/.nvm` if Herdr cannot find Node on PATH.
 - **Remote folders.** The remote folder picker expects a Unix shell on the machine.
 
 Each mod also works in a layout of your own. Copy its folder from `herdr-app/mods` into the profile's `mods`, together with the folders the table lists, and check it. `assets` goes to the profile root, next to `mods`. On Windows, copy the same folders into `%USERPROFILE%\.config\herdr-app` with Explorer or `robocopy /E`. Herdr loads a copied mod while it runs. Clone a shipped layout before editing it.
@@ -312,6 +335,7 @@ herdr-app do layout.clone --name main --as my-layout
 | `space-new` | `remote` | none: a dialog | `cmd-n` in `global` |
 | `remote` | `space-new` | none: a dialog | `cmd-shift-n` in `global` |
 | `agents-limits` | | the `agents` block | |
+| `agent-usage` | `agents-limits` for Cursor | `usage-side` above `spaces`, with `"props": {"role": "side"}` | `cmd-shift-u` in `global` |
 | `skillshare` | | `skillshare-toggle` after tabs and `skillshare-panel` before the sidebar | |
 | `code-status` | `files-code`, `assets` | a new block along the bottom | |
 
@@ -329,6 +353,8 @@ The layout and six of the mods started as copies of Herdr's `main`, `files`, `ta
 
 ## License and credits
 
-The Skillshare panel adapts [runkids/skillshare](https://github.com/runkids/skillshare/tree/41be242745a2a1005016de427991a5e517f3ea0d/herdr/skillshare-mod) under its [MIT license](herdr-app/mods/skillshare/LICENSE.txt).
+Agent Usage builds on [Herdr Power Tools](https://github.com/stefanoginella/herdr-powertools/tree/fa24e0063a10eaad9db0af7bad263479c0edd4d4/packages/agent-usage) by Stefano Ginella. [Apache 2.0 license](herdr-app/mods/agent-usage/LICENSE.txt) · [Changes and credits](herdr-app/mods/agent-usage/NOTICE.txt)
+
+Workbench includes the original [Skillshare panel](https://github.com/runkids/skillshare/tree/41be242745a2a1005016de427991a5e517f3ea0d/herdr/skillshare-mod) from runkids/skillshare under its [MIT license](herdr-app/mods/skillshare/LICENSE.txt).
 
 Several mods are adapted from Herdr. File icons come from vscode-icons, and symbol icons from VS Code's Codicons. [Herdr license](third-party/Herdr-LICENSE.txt) · [Lucide notices](third-party/LICENSE-Lucide.txt) · [vscode-icons attribution](herdr-app/assets/vscode-icons/NOTICE.txt) · [Codicons attribution](herdr-app/assets/codicons/NOTICE.txt)
