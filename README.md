@@ -119,6 +119,8 @@ Herdr then spins the session's tab and tells you when it's done. On macOS, `pyth
 
 The [herdr-gigacode](https://github.com/Kircatle/herdr-gigacode) submodule adds **GigaCode** to the **+** menu. The Agents panel shows when the CLI is working, needs approval or has finished. The same hooks work when you type `gigacode` in a Herdr terminal.
 
+To add GigaCode to an existing Herdr setup, you can [paste one line into your coding agent](https://github.com/Kircatle/herdr-gigacode#install-with-a-coding-agent). This keeps your current layout and shortcuts.
+
 ![GigaCode in the Atlas demo workspace with a sample prompt to test a route calculation.](https://raw.githubusercontent.com/Kircatle/herdr-gigacode/main/docs/screenshots/workspace.png)
 
 The launcher works with any version of `gigacode` on the machine's PATH. Run `command -v gigacode` in Herdr to see which command your shell finds. The submodule pins the integration code only. Updating GigaCode itself needs no reinstall if its settings directory stays the same.
