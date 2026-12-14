@@ -119,7 +119,11 @@ Herdr then spins the session's tab and tells you when it's done. On macOS, `pyth
 
 The [herdr-gigacode](https://github.com/Kircatle/herdr-gigacode) submodule adds **GigaCode** to the **+** menu. The Agents panel shows when the CLI is working, needs approval or has finished. The same hooks work when you type `gigacode` in a Herdr terminal.
 
-On macOS or Linux, install GigaCode CLI separately, complete its sign-in and check that `gigacode` and `python3` (3.8+) are on PATH in Herdr. Start Herdr Desktop once. Run these commands from a Git checkout of Workbench.
+The launcher works with any version of `gigacode` on the machine's PATH. Run `command -v gigacode` in Herdr to see which command your shell finds. The submodule pins the integration code only. Updating GigaCode itself needs no reinstall if its settings directory stays the same.
+
+Live status depends on the command hooks your CLI supports. For a CLI without hooks, initialize the submodule below and run `python3 integrations/gigacode/install.py --desktop-only` to add just the launcher.
+
+For the full integration on macOS or Linux, start Herdr Desktop once and check that `gigacode` and `python3` (3.8+) are on PATH in Herdr. Run these commands from a Git checkout of Workbench.
 
 ```sh
 git submodule update --init integrations/gigacode
@@ -131,7 +135,7 @@ herdr-app do layout.switch --name code-files
 
 The integration adds a launcher to `programs.json` in Herdr's profile and merges command hooks into `~/.gigacode/settings.json`. It prints backup paths for files it replaces. Start a new session from **+ → GigaCode** and check for its entry in **Agents**. If the menu doesn't list it, check `command -v gigacode` in that space and reopen the menu after a minute. Usage limits are available for Codex and Cursor only.
 
-For a CLI running on an SSH machine, run `python3 integrations/gigacode/install.py --desktop-only` locally and `python3 install.py --hooks-only` from a [standalone checkout](https://github.com/Kircatle/herdr-gigacode) on that machine. After updating Workbench, repeat the submodule update and installation to use the pinned version.
+For a CLI running on an SSH machine, run `python3 integrations/gigacode/install.py --desktop-only` locally and `python3 install.py --hooks-only` from a [standalone checkout](https://github.com/Kircatle/herdr-gigacode) on that machine. After updating Workbench, repeat the submodule update and installation to pick up changes to the integration.
 
 ## The same everywhere
 
