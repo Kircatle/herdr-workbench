@@ -127,9 +127,17 @@ The launcher works with any version of `gigacode` on the machine's PATH. Run `co
 
 To show the GigaCode name and icon while Node.js loads, make sure `~/.local/bin` is on PATH before installing. On macOS and Linux the installer adds `~/.local/bin/herdr-gigacode` when it finds `gigacode` and the launcher name is free. **+ → GigaCode** uses this command to identify the tab before the first hook runs. You can also type `herdr-gigacode` in a terminal. A direct `gigacode` launch can show Node until the first hook.
 
-Live status depends on the command hooks your CLI supports. For a CLI without hooks, initialize the submodule below and run `python3 integrations/gigacode/install.py --desktop-only` to add just the launcher.
+The GigaCode integration uses JavaScript. Its installer and hooks use the Node.js runtime bundled with GigaCode or look for `node` on PATH. No npm packages are needed. Live status depends on the events your CLI supports.
 
-For the full integration on macOS or Linux, start Herdr Desktop once and check that `gigacode` and `python3` (3.8+) are on PATH in Herdr. Run these commands from a Git checkout of Workbench.
+**Already using Workbench?** To add just GigaCode on macOS or Linux, run these commands from the Workbench checkout. Add `--desktop-only` to the last command for a CLI without hooks.
+
+```sh
+git submodule update --init integrations/gigacode
+cd integrations/gigacode
+sh run-node install.js
+```
+
+**Installing Workbench and GigaCode together?** Start Herdr Desktop once, then run these commands from the Workbench root. The Workbench installer itself uses Python 3.
 
 ```sh
 git submodule update --init integrations/gigacode
@@ -137,11 +145,11 @@ python3 install.py --gigacode
 herdr-app do layout.switch --name code-files
 ```
 
-**Already using Workbench?** Run the same Git command, then `python3 integrations/gigacode/install.py` to install just the integration. A fresh `git clone --recurse-submodules` includes the submodule. GitHub ZIP downloads omit it, so ZIP users can follow the [standalone setup](https://github.com/Kircatle/herdr-gigacode#installation).
+A fresh `git clone --recurse-submodules` includes the submodule. GitHub ZIP downloads omit it, so ZIP users can follow the [standalone setup](https://github.com/Kircatle/herdr-gigacode#installation).
 
 The integration adds a launcher to `programs.json` in Herdr's profile and merges command hooks into `~/.gigacode/settings.json`. It prints backup paths for files it replaces. Start a new session from **+ → GigaCode** and check for its entry in **Agents**. If the menu doesn't list it, check `command -v gigacode` in that space and reopen the menu after a minute. Usage limits are available for Codex and Cursor only.
 
-For a CLI running on an SSH machine, run `python3 integrations/gigacode/install.py --desktop-only` locally and `python3 install.py --hooks-only` from a [standalone checkout](https://github.com/Kircatle/herdr-gigacode) on that machine. The remote installation includes the launcher. If the local menu uses `herdr-gigacode`, check `command -v herdr-gigacode` on the remote machine too. After updating Workbench, repeat the submodule update and installation on both machines.
+For a CLI running on an SSH machine, run `sh run-node install.js --desktop-only` from `integrations/gigacode` locally and `sh run-node install.js --hooks-only` from a [standalone checkout](https://github.com/Kircatle/herdr-gigacode) on that machine. The remote installation includes the launcher. If the local menu uses `herdr-gigacode`, check `command -v herdr-gigacode` on the remote machine too. After updating Workbench, repeat the submodule update and installation on both machines.
 
 ## The same everywhere
 
