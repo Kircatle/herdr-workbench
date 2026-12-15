@@ -16,7 +16,7 @@ between **Project** and **Global**, or choose **All** to see both libraries.
   preview, update, enable, disable or uninstall it.
 - **Machines** shows the CLI version, sync status and any warnings for
   each machine. You can update the CLI here.
-лллллддд
+
 ## Move a library to another computer
 
 Workbench installs the panel. The skills live in a separate repository.
