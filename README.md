@@ -49,7 +49,7 @@ The `code-files` layout puts them together: the Files panel on the left, the tab
 
 ![The files-code panel: a project tree with planner.py marked as modified, and the editor reviewing that change inline, with the committed line in red and the new lines in green.](docs/screenshots/mod-files-code.png)
 
-- **Project Search.** Click the magnifier in **Files** to search the project shown in the tree. Click a match to select it in the editor. Expand **Replace** to preview changes before writing them. The **×** in the Search header clears the query and returns to Files.
+- **Project Search.** Click the magnifier in **Files** to search the project shown in the tree. Click a match to select it in the editor. Expand **Replace** to preview changes before writing them. Press **Esc** in Search or click **×** in its header to clear the query and return to Files.
 - **Language tools:** completions as you type, documentation on hover and semantic colors, from the language server you choose.
 - **Go to definition:** <kbd>F12</kbd> jumps to a symbol's definition, and <kbd>Ctrl</kbd>+<kbd>-</kbd> comes back.
 - **Review a change:** click a marker beside the line numbers, or press <kbd>Alt</kbd>+<kbd>F3</kbd>, to see the committed lines in red and yours in green, step through the changes and revert one.

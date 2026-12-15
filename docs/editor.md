@@ -18,7 +18,7 @@
 
 Click the magnifier in **Files** to search the project shown in the tree. **Cmd+Shift+F** toggles Search and Files and can start a search from one line of selected text. Install ripgrep (`rg`) on the machine that holds the files. In a Git repository, results update as you type. In other folders, press **Enter**.
 
-Each group shows the file’s icon, name and match count. Click the name to fold the group. Click a match to open its tab with the matched text selected, or use **F4** and **Shift+F4** to step through matches. The header’s **×** clears the query and returns to Files. **Esc** returns focus to the active pane and leaves the list open.
+Each group shows the file’s icon, name and match count. Click the name to fold the group. Click a match to open its tab with the matched text selected, or use **F4** and **Shift+F4** to step through matches. Press **Esc** in a search field or the results list, or click **×** in the header, to clear the query and return to Files. To keep the query when switching panels, use **Cmd+Shift+F**.
 
 Search reads saved files. Expand the arrow beside the query to preview replacements, or use **…** to filter paths and include ignored files. Replace writes to disk and applies only to listed matches, up to 2,000 results and 500 matching lines per file. **Undo replace** restores the last replacement for the project on that machine if the files still match what Search wrote.
 

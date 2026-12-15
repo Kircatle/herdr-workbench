@@ -13,7 +13,7 @@ On the left, a 295 px panel shows the branch and a tree of 28 px rows with file 
 ## How it behaves
 
 - Click to preview a file in a reusable italic tab. Type, double-click or drag it onto the bar to keep it. Drag tabs to reorder. Right-click for bulk closing. Cmd+T opens a shell in the space’s last terminal folder when available.
-- Click the magnifier to search the project shown in Files, including when the tree and terminal are on different machines. Cmd+Shift+F toggles Search and Files and uses a one-line editor selection when available. The header’s **×** clears the query and returns to Files. Esc returns focus to the pane.
+- Click the magnifier to search the project shown in Files, including when the tree and terminal are on different machines. Cmd+Shift+F toggles Search and Files and uses a one-line editor selection when available. Press Esc in a search field or the result list, or click **×** in the header, to clear the query and return to Files.
 - Search as you type in a repository, or press Enter outside one. Match case, whole words or a regex. Use the filters for include and exclude globs and ignored files. Alt+Up and Alt+Down recall older and newer queries. Tab and Shift+Tab move between fields. Down enters the results.
 - Click a match or use F4 and Shift+F4 to select the next or previous match in an editor tab. Expand Replace to preview edits. Replace one match, a file’s matches or all listed results. Confirm Replace All. Undo restores files that still contain the replacement’s exact output.
 - Hover over a symbol for documentation. Ctrl+Space suggests completions, F12 follows a definition and Alt+Left returns. Cmd+S or Ctrl+S saves. Reopening a file restores its draft.

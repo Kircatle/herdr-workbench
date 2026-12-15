@@ -24,6 +24,7 @@ async function openSearch() {
     const node = new Proxy({}, { get: (_, key) => (arg, cb) => {
       if (key === "id") id = arg;
       if (key === "on_click") clicks[id] = arg;
+      if (key === "on_key_down" && id === "project-search") state.key = arg;
       if (key === "when" && arg) cb(node);
       return node;
     } });
@@ -108,6 +109,41 @@ for (const query of ["functionsFrom", ""]) {
     assert.equal(panel.ctx.on, null);
   });
 }
+
+for (const field of ["query", "to", "include", "exclude", null]) {
+  test(`Esc in ${field ? `the "${field}" input` : "the results"} returns to Files and cancels delayed focus`, async () => {
+    const { cx, panel, state, timers, calls } = await openSearch();
+    state.query = field === "query" ? "" : "sample";
+    panel.result = { files: [], count: 0 };
+    panel.field = field;
+    if (field) {
+      panel[field] ??= {};
+      panel[field].blur = () => { panel.field = null; };
+    } else panel.handle.is_focused = () => true;
+    const before = state.focuses;
+    let stopped = false;
+    cx.stop_propagation = () => { stopped = true; };
+    state.key({ key: "escape" }, cx);
+    assert.equal(stopped, true);
+    assert.equal(state.active, "files");
+    assert.equal(state.saved, "");
+    assert.equal(panel.result, null);
+    assert.equal(panel.field, null);
+    if (!field) assert.equal(calls.at(-1), "pane.focus");
+    timers.forEach(fn => fn(cx));
+    assert.equal(state.focuses, before);
+  });
+}
+
+test("Esc in a standalone search leaves its query intact", async () => {
+  const { cx, panel, state, calls } = await openSearch();
+  panel.back = null;
+  state.query = "sample";
+  state.key({ key: "escape" }, cx);
+  assert.equal(state.query, "sample");
+  assert.equal(state.active, "search");
+  assert.equal(calls.at(-1), "pane.focus");
+});
 
 test("result groups use project icons and route the selected range to files-code", async () => {
   const { cx, panel, state, clicks, images, data, calls } = await openSearch();

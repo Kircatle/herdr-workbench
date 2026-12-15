@@ -10,7 +10,7 @@ uses the editor's project folder when it belongs to the same machine.
 ## Project Search
 
 The magnifier in Files opens Search for the project on the tree’s machine.
-The Search header’s × clears the query and returns to Files. Cmd-Shift-F
+Esc in Search or the header’s × clears the query and returns to Files. Cmd-Shift-F
 toggles the panels without clearing. F4 and Shift-F4 select matches in
 `files-code`. Install ripgrep (`rg`) on the machine with the project.
 

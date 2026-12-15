@@ -129,7 +129,7 @@ export default class ProjectSearch extends View {
       });
       return;
     }
-    this.back = p?.back ?? null;
+    this.back = p?.back?.stack && p.back.child ? p.back : null;
     this.fixed = typeof p?.root === "string" && p.root ? { cwd: p.root, on: p.on ?? null } : null;
     this.held = new Map(); // tab: its last focused terminal pane (see location())
     this.tops = new Map(); // a folder: its repository's top folder, and when that was read
@@ -728,14 +728,24 @@ export default class ProjectSearch extends View {
     }
   }
 
-  // A key went down in the panel and no binding took it. Escape gives the keyboard back to
-  // the pane; the rest is for the list, while it has the keyboard.
+  // The header's × and Esc in the Files stack share the same exit path.
+  clearSearch(cx) {
+    this.pending = null;
+    this.query.set_value("");
+    this.keep();
+    this.go(cx);
+    if (!this.back) return this.query.focus();
+    this.seen = 0;
+    if (shared(ASK)) setShared(ASK, null);
+    run("layout.select", { stack: this.back.stack, child: this.back.child });
+    this.leave();
+  }
+
   key(e, cx) {
     const m = e.modifiers ?? {};
     if (e.key === "escape") {
-      this.leave();
       cx.stop_propagation();
-      return;
+      return this.back ? this.clearSearch(cx) : this.leave();
     }
     if (!this.handle.is_focused() || m.control || m.alt) return;
     const rows = this.rows(), at = rows.findIndex((r) => r.key === this.cursor), row = rows[at];
@@ -927,7 +937,6 @@ export default class ProjectSearch extends View {
     // A menu or a dialog left something to do. Taken in a task: only one copy gets it.
     if (ops.waiting(this.panelId)) this.after(cx, async (cx) => { const q = ops.take(this.panelId); if (q) this.act(q, cx); cx.notify(); });
     const t = theme(), r = this.result, c = this.ctx;
-    const hasTree = Boolean(this.back?.stack && this.back.child);
     const all = Boolean(r?.files.length) && r.files.every((f) => this.folded.has(f.path));
     // Bare in the sheet, as Herdr's own Files and Changes: no frame of its own, a 32 px header
     // with no line. A window (`props().overlay`, a pinned folder) is never in the sheet;
@@ -946,18 +955,8 @@ export default class ProjectSearch extends View {
         .child(this.icon(t, "ps-fold", all ? ICON.expand : ICON.collapse, all ? "Expand all" : "Collapse all", () => {
           this.folded = all ? new Set() : new Set(r.files.map((f) => f.path));
         }, { off: !r?.files.length }))
-        .child(this.icon(t, "ps-clear", ICON.x, hasTree ? "Clear search and return to Files" : "Clear the search", (cx) => {
-          this.pending = null;
-          this.query.set_value("");
-          this.keep();
-          this.go(cx);
-          if (hasTree) {
-            this.seen = 0;
-            if (shared(ASK)) setShared(ASK, null);
-            run("layout.select", { stack: this.back.stack, child: this.back.child });
-            this.leave();
-          } else this.query.focus();
-        }, { off: !hasTree && !this.query.value() })))
+        .child(this.icon(t, "ps-clear", ICON.x, this.back ? "Clear search and return to Files (Esc)" : "Clear the search",
+          (cx) => this.clearSearch(cx), { off: !this.back && !this.query.value() })))
       .child(this.form(t))
       .child(this.status(t))
       .child(this.list(t));
