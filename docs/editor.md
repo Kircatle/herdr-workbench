@@ -41,7 +41,17 @@ Search reads saved files. Expand the arrow beside the query to preview replaceme
 
 ![planner.py in the editor with change markers beside lines 14 and 15, and the file marked M in the Files panel.](screenshots/editor.png)
 
-Changed lines get a marker beside their line numbers. As in VS Code, click a marker to review that change below its lines: the version from the last commit in red and the current lines in green. The arrows step through the file's changes, the revert icon restores the committed lines as one undoable edit, and **Esc** closes the view. **Alt+F3** and **Shift+Alt+F3** open the next and previous change from the cursor. **Changes** at the top right of the window shows the whole project's changes.
+Click a marker beside the line numbers to review a change in the editor. The arrows step through changes, the revert icon restores the committed lines as one undoable edit, and **Esc** closes the view. **Alt+F3** and **Shift+Alt+F3** open the next and previous change from the cursor.
+
+### Source Control
+
+Click **Changes** in the tab bar. Each repository has its own branch, commit message and file groups. The panel reads saved files on the project machine. Save editor changes first.
+
+- Click a file under **Changes** to compare the index with the working tree. **Staged Changes** compares HEAD with the index. A partially staged file appears in both groups. Each comparison opens in a separate read-only tab. Click the file icon in the toolbar to edit the working copy.
+- The left column shows the old lines in red and the right shows the new lines in green. The columns scroll together. Use the arrows or **Alt+F3** and **Shift+Alt+F3** to move between changes.
+- Hover over a file and click **+** to stage it or **−** to unstage it. The group buttons act on the entire repository. For modified text files, the same controls between the columns act on one block. To discard a change on disk, select its colored row, click the revert icon and confirm. Discarding on disk cannot be undone in the editor.
+- Enter a message and click **Commit** to commit staged changes. With nothing staged, confirm **Commit All** to include unstaged and untracked files. The dropdown also offers **Commit All** when some files are staged. Commits stay local to the project machine.
+- **Graph** shows the latest 40 commits along the current branch’s first-parent history. Click a commit to see its files, then a file to compare it with the parent revision.
 
 ## Autocomplete
 

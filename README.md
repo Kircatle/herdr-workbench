@@ -54,6 +54,7 @@ The `code-files` layout puts them together: the Files panel on the left, the tab
 - **Language tools:** completions as you type, documentation on hover and semantic colors, from the language server you choose.
 - **Go to definition:** <kbd>F12</kbd> jumps to a symbol's definition, and <kbd>Ctrl</kbd>+<kbd>-</kbd> comes back.
 - **Review a change:** click a marker beside the line numbers, or press <kbd>Alt</kbd>+<kbd>F3</kbd>, to see the committed lines in red and yours in green, step through the changes and revert one.
+- **[Source Control](docs/editor.md#source-control).** Click **Changes** to review side-by-side diffs, stage individual changes, commit and browse recent history for the project and its submodules.
 - **The Files panel:** Git marks, VS Code icons, and a right-click menu to create, rename, delete or copy the path of a file.
 - **Nothing lost:** a save never overwrites a file changed on disk, and unsaved text comes back when you reopen a closed tab.
 

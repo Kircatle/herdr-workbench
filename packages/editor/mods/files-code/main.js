@@ -14,6 +14,8 @@ import { SourcePreview } from "./preview.js";
 import { DocumentGit } from "./git-lines.js";
 import { GitTree, byName, pathKey } from "./git-tree.js";
 import { TreeActions } from "./tree-actions.js";
+import { SourceControl } from "./source-control.js";
+import { SplitDiff, revision } from "./split-diff.js";
 
 // The panels share data in one VM, but their host tasks belong to separate copies.
 const scans = globalThis[Symbol.for("herdr.repoStatus.v2")] ??= new Map();
@@ -106,7 +108,7 @@ function location(previous) {
     return { cwd: root, on: local ? null : machine, space: space.id, machine, localBase, remoteRoot, standIn: Boolean(!local && localStandIn) };
   }
   if (pane?.mod === "files-code") {
-    if (document) return { cwd: document.root, on: document.on, space: space?.id };
+    if (document) return { cwd: document.diff?.cwd ?? document.root, on: document.on, space: space?.id };
     // The focused pane is published before its document registration.
     if (previous && previous.space === space?.id)
       return { cwd: previous.cwd, on: previous.on, space: previous.space };
@@ -120,7 +122,7 @@ function filePane(space, path, on, preferred) {
   const tabs = new Map(space.tabs.map(tab => [tab.id, tab]));
   const matches = panes().filter(pane => {
     const tab = tabs.get(pane.tab), doc = index[pane.pane];
-    if (pane.mod !== "files-code" || !tab) return false;
+    if (pane.mod !== "files-code" || !tab || doc?.diff) return false;
     // A tab title alone cannot distinguish identical paths on the two hosts.
     if (!doc) return !space.machine && !standIn(space.folder) && !on && pathKey(tab.name) === pathKey(path);
     if ((doc.on ?? null) !== (on ?? null)) return false;
@@ -133,6 +135,30 @@ function filePane(space, path, on, preferred) {
 function focusFile(pane) {
   run("pane.focus", { pane: pane.pane });
   run("files-code.reopen");
+}
+
+const diffName = doc => absolute(doc.root, doc.file) + " (" + revision(doc.diff) + ")";
+
+function sourceLocation(previous) {
+  const focus = focused(), doc = fileIndex()[focus?.pane];
+  // A comparison keeps the parent project in the panel even in a submodule.
+  if (doc) return { cwd: doc.diff?.cwd ?? doc.root, on: doc.on, space: focus.space };
+  return location(previous);
+}
+
+function openDiff(doc, cx) {
+  const space = activeSpace();
+  if (!space) return;
+  const docs = fileIndex();
+  const existing = panes().find(p => {
+    const d = docs[p.pane];
+    return d?.diff && space.tabs.some(t => t.id === p.tab) && d.on === doc.on &&
+      d.root === doc.root && d.file === doc.file && d.diff.kind === doc.diff.kind && (d.diff.commit ?? null) === (doc.diff.commit ?? null);
+  });
+  if (existing) {
+    run("pane.focus", { pane: existing.pane });
+    run("files-code.refresh_diff");
+  } else openTab(space, { path: diffName(doc), props: doc }, { focus: true, kind: "pinned" }, cx);
 }
 
 // As in VS Code, a clicked file opens as a preview that the next click reuses;
@@ -162,6 +188,7 @@ function reusable(space, tab) {
   if (view) return !view.edit?.dirty && !view.edit?.saving;
   // Not mounted since the app started: a draft from an earlier session still counts.
   const doc = fileIndex()[own[0].pane];
+  if (doc?.diff) return false;
   return !readDraft("edit-draft:" + JSON.stringify(doc ? [doc.on, absolute(doc.root, doc.file)] : [space.machine, tab.name]));
 }
 
@@ -239,6 +266,34 @@ async function directory(path, on) {
 
 export default class Files extends View {
   init(_props, cx) {
+    const options = props();
+    if (options?.sourceControl || options?.diff) {
+      if (checking()) return;
+      loadProjectIcons(cx);
+      const open = ({ root, on, file }, cx, line = 0) => {
+        const space = activeSpace();
+        if (space) this.navigate(space, { root, on, file }, { line, character: 0 }, cx);
+      };
+      if (options.diff) {
+        this.document = options;
+        this.bindDocument();
+        this.diff = new SplitDiff(options, open, cx);
+        cx.timer.every(5000, cx => {
+          if (!options.diff.commit && !this.diff.request && this.selected() && window()?.active !== false) this.diff.refresh(cx);
+        });
+      } else this.control = new SourceControl(sourceLocation, openDiff, open, cx);
+      cx.spawn(async cx => {
+        for (;;) {
+          const command = await nextCommand();
+          if (command === "focus") (this.control ?? this.diff).handle.focus();
+          if (command === "refresh_changes" && this.control) this.control.refresh(cx, true);
+          if (!this.diff || !this.selected()) continue;
+          if (command === "refresh_diff") this.diff.refresh(cx);
+          if (command === "next_change" || command === "previous_change") this.diff.step(command === "next_change" ? 1 : -1, cx);
+        }
+      });
+      return;
+    }
     // Project Search replaces the tree in the stack. Only this zero-height
     // copy handles its requests, even with multiple editor panes visible.
     if (props()?.searchBridge) {
@@ -338,17 +393,22 @@ export default class Files extends View {
     const pane = panes().find(p => p.pane === f.pane);
     if (pane?.mod !== "files-code") return;
     const index = fileIndex(), known = index[pane.pane];
-    const { root, file, on } = this.document;
+    const { root, file, on, diff } = this.document;
     if (known) {
-      if (known.root === root && known.file === file && known.on === on) this.paneId = pane.pane;
+      if (known.root === root && known.file === file && known.on === on &&
+          known.diff?.kind === diff?.kind && known.diff?.commit === diff?.commit) this.paneId = pane.pane;
       return;
     }
     const tab = activeSpace()?.tabs.find(t => t.id === pane.tab);
-    if (tab?.name !== absolute(root, file)) return;
+    if (tab?.name !== (diff ? diffName(this.document) : absolute(root, file))) return;
     this.paneId = pane.pane;
     const live = new Set(panes().map(p => p.pane));
     const next = Object.fromEntries(Object.entries(index).filter(([id]) => live.has(id)));
     const doc = { root, file, on };
+    if (diff) {
+      doc.diff = diff;
+      if (!pane.name) run("pane.rename", { pane: pane.pane, name: "Text Diff Editor" });
+    }
     if (pendingJump?.projectFile && pendingJump.space === f.space && pendingJump.on === on &&
         pendingJump.path === pathKey(absolute(root, file))) doc.projectFile = pendingJump.projectFile;
     next[pane.pane] = doc;
@@ -998,6 +1058,8 @@ export default class Files extends View {
   }
 
   close() {
+    if (this.control) { this.control.close(); return; }
+    if (this.diff) { this.diff.close(); return; }
     if (this.serverMenu) { this.serverMenu.close(); return; }
     this.find?.release();
     this.completion?.dismiss();
@@ -1050,6 +1112,7 @@ export default class Files extends View {
         // Background tabs may not have mounted their editor to register yet.
         if (!index[pane.pane] && (space.machine || standIn(space.folder) || !inside(tab.name, from))) continue;
         const doc = index[pane.pane] ?? { root: context.cwd, file: tab.name, on: space.machine };
+        if (doc.diff) continue;
         if (doc.on !== context.on || !inside(absolute(doc.root, doc.file), from)) continue;
         const view = [...editors].find(v => v.paneId === pane.pane);
         if (view?.edit?.dirty || view?.edit?.saving) continue;
@@ -1164,6 +1227,11 @@ export default class Files extends View {
   }
 
   render(cx) {
+    if (this.control) return this.control.render(cx, fileIndex()[focused()?.pane]);
+    if (this.diff) {
+      if (!this.paneId) this.bindDocument();
+      return this.diff.render(cx);
+    }
     if (this.searchBridge) return div();
     if (this.serverMenu) return this.serverMenu.render(theme());
     if (this.rich?.selectionKey && this.rich.pinned !== pinnedServer(this.rich.selectionKey)) this.refreshLanguageServer(cx);

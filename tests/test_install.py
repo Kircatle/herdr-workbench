@@ -91,14 +91,20 @@ class InstallTests(unittest.TestCase):
         self.assertTrue((profile / layout["preview"]).is_file())
         used = {b["content"]["mod"] for b in blocks(layout) if "mod" in b.get("content", {})}
         # The menus open these dialogs on demand, outside the layout tree.
-        required = (used - {"workspace-chrome", "changes"}) | {"new-menu-code", "space-new", "remote"}
+        required = (used - {"workspace-chrome"}) | {"new-menu-code", "space-new", "remote"}
         self.assertEqual({p.name for p in (profile / "mods").iterdir()}, required)
         for name in required:
             for entry in ("mod.json", "main.js"):
                 self.assertTrue((profile / "mods" / name / entry).is_file(), (name, entry))
         assets = profile / "mods/files-code/assets"
+        changes, = (b["content"] for b in blocks(layout) if b["id"] == "changes")
+        self.assertEqual(changes, {"mod": "files-code", "props": {"sourceControl": True}})
+        for script in ("source-control.js", "source-git.js", "split-diff.js"):
+            self.assertTrue((assets.parent / script).is_file())
         for entry in ("python_env.py", "vscode-icons/theme.json",
-                      "vscode-icons/file_type_python.svg", "codicons/symbol-class.svg"):
+                      "vscode-icons/file_type_python.svg", "codicons/symbol-class.svg",
+                      "codicons/arrow-up.svg", "codicons/arrow-down.svg", "codicons/close.svg",
+                      "codicons/discard.svg", "codicons/go-to-file.svg"):
             self.assertTrue((assets / entry).is_file(), entry)
         search = profile / "mods/project-search"
         for entry in ("search.js", "fieldkeys.js", "open.svg", "copy.svg", "LICENSE.txt", "NOTICE.txt"):
