@@ -5,6 +5,7 @@ import { CURSOR_QUOTA_NETWORK } from "./usage-agents.js";
 import { widgetRows, limitRows } from "./limits.js";
 import { weekView } from "./reduce.js";
 import { quotaPrefs, beginCheck, HIDDEN_QUOTAS, quotaFlags } from "./subscriptions.js";
+import { events, functionsFrom } from "../../../../tests/mod-view.mjs";
 
 const day = 86_400_000;
 const now = Date.now();
@@ -144,4 +145,65 @@ test("no budget is invented for incomplete reports", () => {
   for (const teamSpend of [null,team(-2),team(0,0),team(1,null),{...team(),reset:null}]) {
     assert.equal(cursorReading({ ...report(98), teamSpend }).budget, undefined);
   }
+});
+
+test("temporary team failures keep the last verified spend and its time while the plan advances", async () => {
+  const state = { [CURSOR_QUOTA_NETWORK]: true };
+  const shared = k => state[k];
+  const setShared = (k, v) => { state[k] = v; };
+  const teamKey = "a".repeat(64);
+  const poll = snapshot => checkCursor({
+    shared, setShared, appHome: () => "/app", beginCheck, manual: true, current: () => true,
+    exec: async () => ({ code: 0, stdout: JSON.stringify({ teamKey, ...snapshot }) }),
+  });
+  const at = now - 600_000;
+  await poll({ ...report(90, at), teamSpend: team() });
+  await poll({ ...report(85, at + 300_000), teamUnavailable: true });
+  await poll({ ...report(80), teamUnavailable: true });
+  const prefs = cursorPrefs(shared);
+  assert.equal(prefs.cursor.pct, 20);
+  assert.equal(prefs.cursorBudget.at, at);
+  const [, paid] = limitRows(null, null, now, null, null, [], prefs);
+  assert.equal(paid.label, "Cursor $100");
+  assert.equal(paid.old, true);
+  assert.match(paid.words, /^\$24\.75 left as of /);
+  await poll({ ...report(79, now + 1), teamSpend: team(8000, 15000) });
+  assert.equal(cursorPrefs(shared).cursorBudget.left, "$70 left");
+  assert.equal(cursorPrefs(shared).cursorBudget.cached, undefined);
+  await poll(report(78, now + 2));
+  await poll({ ...report(77, now + 3), teamUnavailable: true });
+  assert.equal(cursorPrefs(shared).cursorBudget, null);
+});
+
+test("Agents and dashboard share a fallback only for a matching member and active paid cycle", async () => {
+  const state = {};
+  const shared = k => state[k];
+  const teamKey = "b".repeat(64);
+  const { cx, settle } = events();
+  let next;
+  const { AgentLimits } = functionsFrom(new URL("../agents-limits/limits.js", import.meta.url), {
+    checking: () => false, appHome: () => "/app", setShared: (k, v) => { state[k] = v; },
+    exec: async () => ({ code: 0, stdout: JSON.stringify(next) }),
+  }, ["AgentLimits"]);
+  async function panel(snapshot) {
+    next = snapshot;
+    new AgentLimits().update([{ app: "Cursor", address: "t1" }], [], cx);
+    await settle();
+  }
+  await panel({ ...report(90, now - 2000), teamKey, teamSpend: team() });
+  await panel({ ...report(65), teamKey, teamUnavailable: true });
+  assert.equal(cursorPrefs(shared).cursor.pct, 35);
+  assert.equal(cursorPrefs(shared).cursorBudget.usedCents, 7525);
+  state[CURSOR_QUOTA_NETWORK] = true;
+  state["agent-usage.cursorReading"] = cursorReading({ ...report(85, now - 1000), teamKey, teamSpend: team(8000) });
+  assert.equal(cursorPrefs(shared).cursorBudget.usedCents, 8000);
+  state[CURSOR_QUOTA_NETWORK] = false;
+  assert.equal(cursorPrefs(shared).cursorBudget.usedCents, 7525);
+  for (const other of [null, "c".repeat(64)]) {
+    await panel({ ...report(60), teamKey: other, teamUnavailable: true });
+    assert.equal(cursorPrefs(shared).cursorBudget, null);
+  }
+  await panel({ ...report(60), teamKey, teamUnavailable: true });
+  state[key].teamSpend.reset = (now - 1) / 1000;
+  assert.equal(cursorPrefs(shared).cursorBudget, null);
 });

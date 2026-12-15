@@ -298,6 +298,8 @@ def cursor_history(report, budget, team, user, at, deadline):
         if remaining < 0.5:
             return None
         reply = report("GetFilteredUsageEvents", {**query, "page": page}, min(5, remaining))
+        if not reply:
+            return None
         count = int(reply.get("totalUsageEventsCount", -1))
         rows = reply.get("usageEventsDisplay", [])
         if count < 0 or count > 8000 or (total is not None and total != count) or not isinstance(rows, list):
@@ -397,9 +399,13 @@ def cursor():
         try:
             conn.request("POST", "/aiserver.v1.DashboardService/" + method, body=json.dumps(query), headers=headers)
             response = conn.getresponse()
-            return json.loads(response.read(1024 * 1024)) if response.status == 200 else {}
+            if response.status == 200:
+                return json.loads(response.read(1024 * 1024))
+            # A temporary failure says nothing about whether the cap still
+            # exists. Never reuse it after an access denial.
+            return None if response.status in (408, 429) or response.status >= 500 else {}
         except (OSError, ValueError, http.client.HTTPException):
-            return {}
+            return None
         finally:
             conn.close()
 
@@ -408,9 +414,14 @@ def cursor():
     if team and user and account.get("email"):
         members = report("GetTeamSpend", {"teamId": team, "userId": user, "searchTerm": account["email"],
                                           "page": 1, "pageSize": 1})
-        member = next((r for r in members.get("teamMemberSpend", []) if r.get("userId") == user), None)
+        member = next((r for r in (members or {}).get("teamMemberSpend", []) if r.get("userId") == user), None)
     usage = {} if member and number(member.get("includedPercentUsed")) else report("GetCurrentPeriodUsage", {})
-    snapshot = cursor_snapshot(usage, member, members.get("includedUsageResetsAt"), team=bool(team), cycle=members)
+    snapshot = cursor_snapshot(usage or {}, member, (members or {}).get("includedUsageResetsAt"), team=bool(team), cycle=members)
+    if team and user and (members is None or "teamSpend" in snapshot):
+        # Match only this member of this team. Keep raw IDs out of shared state.
+        snapshot["teamKey"] = hashlib.sha256(f"cursor-team/{team}/{user}".encode()).hexdigest()
+        if members is None:
+            snapshot["teamUnavailable"] = True
     budget = snapshot.get("teamSpend")
     if budget:
         try:

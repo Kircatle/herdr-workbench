@@ -1,9 +1,10 @@
-// Read the same local, display-only snapshot as the Agents panel. No account
-// identifiers, authentication material or transcript text enter Agent Usage.
+// Read the same local, display-only snapshot as the Agents panel. No raw
+// account identifiers, authentication material or transcript text enter Agent Usage.
 import { agentOn, CURSOR_QUOTA_NETWORK } from "./usage-agents.js";
 
 const PANEL = "agents-limits.cursor";
 const OWN = "agent-usage.cursorReading";
+const OWN_PARTIAL = "agent-usage.cursorPartial";
 const DAY = 86_400_000;
 const PERIOD = 5 * 60_000;
 
@@ -78,18 +79,27 @@ export function cursorReading(snapshot, now = Date.now()) {
   const live = readings.filter(r => r.resets > now);
   const included = (live.length ? live : readings).sort((a, b) => b.pct - a.pct)[0];
   const budget = teamBudget(snapshot.teamSpend, at);
-  return budget ? { at, ...included, budget } : included ?? null;
+  const reading = budget ? { at, ...included, budget } : included ?? null;
+  if (reading && /^[a-f0-9]{64}$/.test(snapshot.teamKey)) reading.teamKey = snapshot.teamKey;
+  return reading;
 }
+
+const newer = (a, b) => b && (!a || b.at > a.at) ? b : a;
 
 export function cursorPrefs(shared) {
   if (!agentOn(shared, "cursor")) return {};
   const cursorOnline = shared(CURSOR_QUOTA_NETWORK) === true;
-  const panel = cursorReading(shared(PANEL));
-  const own = cursorOnline ? shared(OWN) : null;
-  // Never combine two account snapshots. Switching logins drops the old cap.
-  const latest = own && (!panel || panel.at < own.at) ? own : panel;
+  // Each poller keeps its last complete report through repeated team outages.
+  // A successful check without a cap replaces it, even for the same login.
+  const complete = newer(cursorReading(shared(PANEL)), cursorOnline && shared(OWN));
+  const partial = newer(cursorReading(shared("agents-limits.cursorPartial")), cursorOnline && shared(OWN_PARTIAL));
+  const latest = newer(complete, partial);
   const cursor = latest?.pct != null ? latest : null;
-  const cursorBudget = latest?.budget ?? null;
+  let cursorBudget = latest?.budget ?? null;
+  if (latest === partial && partial?.teamKey && partial.teamKey === complete?.teamKey &&
+      complete.budget?.resets > Math.max(Date.now(), partial.at)) {
+    cursorBudget = { ...complete.budget, cached: true };
+  }
   let cursorNotice = null;
   if (!cursor && !cursorBudget) {
     const last = (shared("agent-usage.onlineChecks") ?? []).find(c => c.id === "cursor" && !c.host);
@@ -108,11 +118,16 @@ export async function checkCursor({ shared, setShared, exec, appHome, beginCheck
   if (!manual && now - Math.max(last?.started ?? 0, prefs.cursor?.at ?? prefs.cursorBudget?.at ?? 0) < PERIOD) return;
   const finish = beginCheck(shared, setShared, "cursor");
   let reading = null;
+  let key = OWN;
   try {
     const helper = appHome() + "/mods/agents-limits/limits.py";
     const result = await exec("python3", ["-IB", helper, "cursor"], { timeout: 16_000 });
-    if (result.code === 0) reading = cursorReading(JSON.parse(result.stdout));
+    if (result.code === 0) {
+      const snapshot = JSON.parse(result.stdout);
+      reading = cursorReading(snapshot);
+      if (snapshot.teamUnavailable) key = OWN_PARTIAL;
+    }
   } catch {} // Status is shown in Subscriptions, never expose command output.
   if (!allowed() || !finish(reading)) return;
-  if (reading) setShared(OWN, reading);
+  if (reading) setShared(key, reading);
 }

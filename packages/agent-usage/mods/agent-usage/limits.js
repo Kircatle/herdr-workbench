@@ -314,10 +314,11 @@ function subscriptionRows(subscriptions, now, all = false) {
     for (const item of all ? windows : [windows[0]]) {
       const { label, weekly, b, at, source } = item;
       // A closed client may not report again for days, including Codex.
-      const stale = at != null && now - at > 6 * HOUR_MS;
+      const stale = at != null && (q.cached === true || now - at > 6 * HOUR_MS);
       const bu = weekly && !stale ? burn(week, at ?? now, now) : null;
       const pct = Math.round(b.pct);
-      const words = stale ? `${b.level === "out" ? "dry" : pct + "% used"} as of ${WEEKDAYS[new Date(at).getDay()]} ${clock(at)}` : short(b, now);
+      const balance = q.left ?? (b.level === "out" ? "dry" : pct + "% used");
+      const words = stale ? `${balance} as of ${WEEKDAYS[new Date(at).getDay()]} ${clock(at)}` : short(b, now);
       rows.push({ agent, label, weekly, ...(agent === "copilot" || q.monthly ? { month: true } : {}), order: ranked.indexOf(item), pct, even: Math.round(b.even * 2) / 2,
         ...(source && { source, at }), ...(all && { at, resets: b.resets }), level: b.level, old: stale, words, rate: bu ? `${formatRate(bu.perHour)}%/h` : null,
         ...(agent === "cursor-budget" && { summary: q.summary, left: q.left, resets: q.resets }) });

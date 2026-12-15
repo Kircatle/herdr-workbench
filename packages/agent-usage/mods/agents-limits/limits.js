@@ -76,8 +76,10 @@ export class AgentLimits {
           entry.data = JSON.parse(r.stdout);
           // Let Agent Usage reuse this local check even when its own polling is off.
           if (query.key === "cursor" && (entry.data.windows?.length || entry.data.teamSpend)) {
-            const { at, windows, start, teamSpend } = entry.data;
-            setShared("agents-limits.cursor", { at, windows, start: start ?? null, teamSpend: teamSpend ?? null });
+            const { at, windows, start, teamSpend, teamKey, teamUnavailable } = entry.data;
+            // A plan-only fallback must not overwrite the last team report.
+            setShared(teamUnavailable ? "agents-limits.cursorPartial" : "agents-limits.cursor",
+              { at, windows, start: start ?? null, teamSpend: teamSpend ?? null, teamKey: teamKey ?? null });
           }
         } catch {
           entry.data = { message: "Could not refresh limits" };
