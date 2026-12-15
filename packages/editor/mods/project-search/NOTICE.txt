@@ -1,0 +1,12 @@
+Herdr Power Tools
+Copyright 2026 Stefano Ginella
+
+Project Search and tests/project-search-ops.test.mjs are derived from the
+project-search package. The open.svg and copy.svg icons come from the
+file-explorer package. Both packages are from
+https://github.com/stefanoginella/herdr-powertools/tree/304c7c7d6f9b4fb9772396ab18140cfa9ca62032
+under the Apache License, Version 2.0 (LICENSE.txt).
+
+Herdr Workbench integrates search into the Files panel, routes matches to
+the Workbench editor, adapts keyboard shortcuts and menu icons, and shows
+the same file icons as the tree and tabs.

@@ -2,7 +2,10 @@
   "global": {
     "cmd-n": "mod.open:space-new",
     "cmd-shift-n": "mod.open:remote",
-    "cmd-shift-u": "mod.open:agent-usage"
+    "cmd-shift-u": "mod.open:agent-usage",
+    "cmd-shift-f": "project-search.toggle",
+    "f4": "project-search.next",
+    "shift-f4": "project-search.prev"
   },
   "layout:code-files": {
     "cmd-t": "code-tabs.new_terminal",
@@ -14,6 +17,20 @@
     "ctrl-s": "files-code.save",
     "ctrl--": "files-code.back",
     "alt-f3": "files-code.next_change",
-    "alt-shift-f3": "files-code.previous_change"
+    "alt-shift-f3": "files-code.previous_change",
+    "cmd-shift-f": "files-code.search-project"
+  },
+  "mod:files-code > Input": {
+    "cmd-shift-f": "files-code.search-project"
+  },
+  "mod:project-search": {
+    "alt-up": "project-search.older",
+    "alt-down": "project-search.newer"
+  },
+  "mod:project-search > Input": {
+    "cmd-shift-f": "project-search.toggle",
+    "down": "project-search.list",
+    "tab": "project-search.tab",
+    "shift-tab": "project-search.back-tab"
   }
 }

@@ -100,6 +100,12 @@ class InstallTests(unittest.TestCase):
         for entry in ("python_env.py", "vscode-icons/theme.json",
                       "vscode-icons/file_type_python.svg", "codicons/symbol-class.svg"):
             self.assertTrue((assets / entry).is_file(), entry)
+        search = profile / "mods/project-search"
+        for entry in ("search.js", "fieldkeys.js", "open.svg", "copy.svg", "LICENSE.txt", "NOTICE.txt"):
+            self.assertTrue((search / entry).is_file(), entry)
+        icons = (search / "project-icons.js").read_bytes()
+        for mod in ("files-code", "code-tabs"):
+            self.assertEqual(icons, (profile / "mods" / mod / "project-icons.js").read_bytes())
 
     def test_gallery_add_rejects_name_conflicts_before_writing(self):
         for existing in ("layouts/code-files.json", "mods/agent-usage/main.js"):

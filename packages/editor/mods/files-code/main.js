@@ -238,6 +238,33 @@ async function directory(path, on) {
 
 export default class Files extends View {
   init(_props, cx) {
+    // Project Search replaces the tree in the stack. Only this zero-height
+    // copy handles its requests, even with multiple editor panes visible.
+    if (props()?.searchBridge) {
+      this.searchBridge = true;
+      if (!checking()) cx.spawn(async cx => {
+        for (;;) {
+          const command = await nextCommand();
+          if (command === "search-project") {
+            const view = [...editors].find(v => v.selected());
+            const range = view?.edit?.state.selected_range();
+            const query = range ? view.source.slice(range.start, range.end) : "";
+            if (query && !/[\r\n]/.test(query)) setShared("project-search.toggle-ask", { query, at: Date.now() });
+            run("project-search.toggle");
+          }
+          if (command === "search-result") {
+            const request = shared("project-search.result"), space = activeSpace();
+            if (!request) continue;
+            setShared("project-search.result", null);
+            if (space?.id !== request.space || Date.now() - request.at > 10000) continue;
+            this.navigate(space, request.doc, request.target, cx);
+            // A second hit in the focused document doesn't switch tabs.
+            run("files-code.search-focus");
+          }
+        }
+      });
+      return;
+    }
     if (props()?.serverPicker && !checking()) { this.serverMenu = new ServerPicker(props().serverPicker, cx); return; }
     this.saved = new Map();
     this.entries = new Map(); this.folders = new Set(); this.pending = new Set(); this.gitTree = new GitTree();
@@ -258,6 +285,10 @@ export default class Files extends View {
         if (command === "back" && this.selected()) this.back(cx);
         if ((command === "next_change" || command === "previous_change") && this.selected() && this.rich && !this.plain)
           this.rich.stepPeek(command === "next_change" ? 1 : -1, cx);
+        if (command === "search-focus" && this.selected()) {
+          this.edit?.state.focus();
+          cx.notify();
+        }
         if (command === "focus") (this.edit?.state ?? this.handle).focus();
       }
     });
@@ -710,6 +741,13 @@ export default class Files extends View {
         (value, cx) => this.bufferChanged(value, cx), cx => { this.publishBufferMark(); this.enrich(cx); });
       this.edit.file = path;
       this.source = this.edit.state.value();
+      // A new tab can open directly at the requested line. Avoid drawing the
+      // beginning of the file and scheduling a second render just to jump.
+      const jump = this.documentJump();
+      if (jump && jump.path === pathKey(this.edit.path)) {
+        target = jump.target;
+        pendingJump = null;
+      }
       this.rich = new SourcePreview(this, this.source, target);
       this.completion = new CompletionMenu(this, cx);
       this.rich.git = new DocumentGit(this.rich, this.edit.path, on);
@@ -873,10 +911,16 @@ export default class Files extends View {
     }
   }
 
-  receiveJump(cx) {
+  documentJump() {
     const jump = pendingJump;
-    if (this.scheduledJump === jump || !this.selected() || focused().space !== jump.space || this.on !== jump.on) return;
+    if (!jump || !this.selected() || focused().space !== jump.space || this.on !== jump.on) return;
     if (jump.pane ? jump.pane !== this.paneId : pathKey(absolute(this.root, this.document.file)) !== jump.path) return;
+    return jump;
+  }
+
+  receiveJump(cx) {
+    const jump = this.documentJump();
+    if (!jump || this.scheduledJump === jump) return;
     if (!this.rich && !this.fileError) return;
     // Native selection and focus can only change after render.
     this.scheduledJump = jump;
@@ -1109,6 +1153,7 @@ export default class Files extends View {
   }
 
   render(cx) {
+    if (this.searchBridge) return div();
     if (this.serverMenu) return this.serverMenu.render(theme());
     if (this.rich?.selectionKey && this.rich.pinned !== pinnedServer(this.rich.selectionKey)) this.refreshLanguageServer(cx);
     if (this.rich?.envKey && this.rich.interpreter !==
@@ -1141,7 +1186,22 @@ export default class Files extends View {
         .when(!this.document, el => el.child(div().font_semibold().child("Files")))
         .child(div().flex_1().min_w(0).truncate().text_right().text_size(12).text_color(t.dim)
           .when(Boolean(this.root), el => el.tooltip(this.root)).child(this.file ?? (this.root?.split(/[\\/]/).pop() || this.root) ?? ""))
-        .when(Boolean(this.actions && this.root), el => el.child(this.actions.toolbar("file", t)).child(this.actions.toolbar("folder", t)))
+        .when(Boolean(this.actions && this.root), el => el
+          .child(this.actions.toolbar("file", t))
+          .child(this.actions.toolbar("folder", t))
+          .child(h_flex().id("files-search").size(23).flex_none().items_center().justify_center().rounded(4)
+            .cursor_pointer().text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
+            .accessibility_label("Search in Project").tooltip("Search in Project (⌘⇧F)")
+            .on_click((_e, cx) => {
+              cx.stop_propagation();
+              const f = focused();
+              // Files can show a remote checkout while the shell runs locally.
+              setShared("project-search.ask", { at: Date.now(), tree: {
+                cwd: this.root, on: this.on ?? null, space: f?.space, pane: f?.pane, from: f?.cwd,
+              } });
+              run("project-search.open");
+            })
+            .child(svg("mods/workspace-chrome/search.svg").size(15).flex_none())))
         .when(Boolean(this.edit), el => el.child(this.edit.controls(cx => {
           const { start } = this.edit.state.selected_range();
           this.show(this.file, cx, cursorPosition(this.source, start), true);

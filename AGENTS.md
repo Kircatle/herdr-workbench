@@ -12,8 +12,10 @@ in its app home. Read that profile’s `AGENTS.md` and, if present, its
    network use before installing. In particular, the Agents list can read
    Cursor credentials from macOS Keychain and query Cursor for active local
    sessions. Skillshare checks for updates. The dashboard’s online checks
-   are separate and optional.
-2. Copy the ten mod directories from `packages/*/mods/*` directly into
+   are separate and optional. Project Search runs Git, a shell and
+   ripgrep (`rg`) on the project machine, reads saved files and writes
+   replacements there. It uses Herdr’s connection for remote projects.
+2. Copy the eleven mod directories from `packages/*/mods/*` directly into
    the profile’s `mods/`. Keep their contents together, including
    `files-code/assets/`. Add `layouts/code-files.json`, then merge the
    root `keys.json` once. Leave existing shortcuts in place unless the
@@ -27,7 +29,8 @@ in its app home. Read that profile’s `AGENTS.md` and, if present, its
    hooks, account links and integrations out of a gallery install.
 4. Run `herdr-app check` on each installed mod directory. Switch with
    `herdr-app do layout.switch --name code-files` using the installed name.
-   Verify `herdr-app status` and report any skipped shortcuts.
+   Verify `herdr-app status` and report any skipped shortcuts. Check the
+   Files magnifier, opening a match and returning to Files with **×**.
 
 ## Editing the repository
 

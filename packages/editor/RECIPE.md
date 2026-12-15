@@ -8,26 +8,36 @@ Open a file beside its terminal, follow a definition and review a change without
 
 The 44 px header holds rounded 29 px tabs, a **+** menu and **Files** and **Changes** buttons. A working agent spins, blocked and done agents have dots in their respective theme colors, and idle agents have no indicator.
 
-On the left, a 295 px panel shows the branch and a tree of 28 px rows with file icons and Git marks. The central editor uses the terminal font and shows change markers beside line numbers. The 28 px footer shows the machine, branch, agent counts and available pickers.
+On the left, a 295 px panel shows the branch and a tree of 28 px rows with file icons and Git marks. The magnifier opens Search in the same panel. Group matches under collapsible file headings with the tree’s icons, a path and a count. The central editor uses the terminal font and shows change markers beside line numbers. The 28 px footer shows the machine, branch, agent counts and available pickers.
 
 ## How it behaves
 
 - Click to preview a file in a reusable italic tab. Type, double-click or drag it onto the bar to keep it. Drag tabs to reorder. Right-click for bulk closing. Cmd+T opens a shell in the space’s last terminal folder when available.
+- Click the magnifier to search the project shown in Files, including when the tree and terminal are on different machines. Cmd+Shift+F toggles Search and Files and uses a one-line editor selection when available. The header’s **×** clears the query and returns to Files. Esc returns focus to the pane.
+- Search as you type in a repository, or press Enter outside one. Match case, whole words or a regex. Use the filters for include and exclude globs and ignored files. Alt+Up and Alt+Down recall older and newer queries. Tab and Shift+Tab move between fields. Down enters the results.
+- Click a match or use F4 and Shift+F4 to select the next or previous match in an editor tab. Expand Replace to preview edits. Replace one match, a file’s matches or all listed results. Confirm Replace All. Undo restores files that still contain the replacement’s exact output.
 - Hover over a symbol for documentation. Ctrl+Space suggests completions, F12 follows a definition and Alt+Left returns. Cmd+S or Ctrl+S saves. Reopening a file restores its draft.
 - Click a change marker or press Alt+F3 to compare committed lines in red with current lines in green. Revert is undoable. Esc closes the comparison.
 
 ## Built from
 
-Copy all four folders under `mods/` into the profile’s `mods/`. Merge free shortcuts from `keys.json`, adapting `layout:code-files` to the destination layout. Check each folder with `herdr-app check`.
+Copy all five folders under `mods/` into the profile’s `mods/`. Merge free shortcuts from `keys.json`, adapting `layout:code-files` to the destination layout. Check each folder with `herdr-app check`.
 
 - Put `code-tabs` in `tabs`. It calls `tab.new` and opens `new-menu-code` with agents from `knownAgents()` and Herdr’s `worktree` dialogs.
 - Inside `panel`, keep a `panel-body` stack with `files` using `files-code` and `changes` using Herdr’s `changes`. The bar calls `layout.select`, `layout.show` and `layout.hide` per space.
+- Add `search` to that stack with `project-search` and props `{"back":{"stack":"panel-body","child":"files"}}`. The magnifier sends the tree’s folder and host through `project-search.ask` and runs `project-search.open`.
+- Add a zero-height `search-commands` row outside the panel. Its `search-keys` block runs `project-search` with `{"keys":true,"show":{"panel":"panel","stack":"panel-body","child":"search"}}`. Its `search-editor` block runs `files-code` with `{"searchBridge":true}`. Keep both visible so they can receive commands while the tree or Search is hidden.
+- Pass the path, host and selection through `project-search.result` and run `files-code.search-result`. Reuse the matching file tab or open one and reveal the match. Keep the `mod:files-code > Input` and `mod:project-search > Input` bindings for native fields. Search, Files and tabs each load their own `project-icons.js` and share `mods/files-code/assets/vscode-icons/`.
 - With no props, `files-code` draws the tree. With `{root, file, on}` it edits a document. The bottom `code-status` block opens `files-code` with `serverPicker` or itself with `pythonProject`. Keep Codicons, vscode-icons and the Python helper in `mods/files-code/assets/`.
 
 ## Watch out
 
 Install Workbench Spaces for **New space** and the local home icon. The tree stops at 500 entries per folder and 5,000 overall. The mods watch, read and modify project files. They run a shell or PowerShell, Git, Python 3 and configured language servers on the project machine. Remote saves use `hc`. TextMate highlighting requires Node.js and local VS Code or Cursor grammars.
 
+Install ripgrep (`rg`) on each project machine. Search runs Git and shell commands there, reads saved files and keeps recent queries locally. Results stop at 2,000 matches and 500 matching lines per file. Replace writes directly to disk and skips a file if a selected match has changed. Remote reads and writes use Herdr’s connection. Search makes no web requests. For local results, the menu reads optional `external-apps.json` in the profile, checks installed apps and Obsidian vault settings, and can launch the chosen app.
+
 ## Done when
 
 Two single clicks reuse one preview. Editing keeps it open. An external edit blocks a stale save. Changing the language server affects the current project, and switching spaces restores each space’s panel choice.
+
+Open Search with the panel hidden. Step between matches in a new tab and an existing one. Change a matched line externally before Replace All. Check that its file stays untouched and that Undo restores the other files. Click **×** to return to Files.

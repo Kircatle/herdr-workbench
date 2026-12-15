@@ -9,6 +9,8 @@ import { initialTokens, sourceColors, typeNamesIn } from "./syntax.js";
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 // The gutter strip left of the line numbers that holds the Git change marks.
 const MARK_WIDTH = 12;
+// The same pane can replace its preview without resizing the scroll target.
+let nextJumpId = 0;
 const isMac = () => window()?.platform === "macos";
 const wideLetters = /[\p{Ideographic}\p{Script=Hangul}\p{Script=Hiragana}\p{Script=Katakana}\uFF01-\uFF60]/gu;
 const wideLetter = new RegExp(wideLetters.source, "u");
@@ -176,6 +178,7 @@ export class SourcePreview {
 
   // Show the change with its peek, scrolling as little as possible.
   revealPeek() {
+    this.jump = null;
     const peek = this.peek, rowHeight = this.rowHeight;
     peek.layout(rowHeight, this.viewSize?.height);
     const height = this.scroll.viewport_size().height || this.owner.previewHeight || 500;
@@ -247,14 +250,20 @@ export class SourcePreview {
       : clamp(top, Math.max(0, row - page + 1), row);
     // The native handle reveals a child with the smallest possible movement.
     const edge = center ? (nextTop > top ? nextTop + page - 1 : nextTop) : row;
+    // A mouse-up or resize from the previous frame must not replace the
+    // destination with the old scroll offset before layout consumes the jump.
+    this.sync?.cancel();
+    this.sync = null;
+    this.jump = center ? { id: ++nextJumpId, top, row } : null;
     this.first = Math.floor(nextTop / 12) * 12;
     this.revealEdge = edge;
     this.revealHeight = 0;
     this.scroll.scroll_to_item(1);
   }
 
-  syncScroll(cx) {
-    if (this.sync || this.closed) return;
+  syncScroll(cx, manual = false) {
+    if (manual) this.jump = null;
+    if (this.sync || this.jump || this.closed) return;
     this.sync = cx.timer.after(20, cx => {
       this.sync = null;
       const row = this.rowFromY(this.scroll.offset().y);
@@ -263,16 +272,56 @@ export class SourcePreview {
     });
   }
 
-  visibleContent(colors,gutter) {
-    const {start,end} = this.visibleRows(), rows=[], peek = this.peek;
-    const before = this.rowTop(start), after = this.rowTop(this.lines.length) - this.rowTop(end);
-    if (before) rows.push(div().id("source-before").h(before).flex_none());
-    for (let i=start;i<end;i++) {
-      rows.push(this.row(i,colors));
-      if (peek && i === peek.end - 1) rows.push(div().id("change-peek-space").h(peek.height).flex_none());
+  finishJump(jump, cx, attempt = 0) {
+    if (this.closed || this.jump !== jump) return;
+    const y = this.scroll.offset().y, height = this.scroll.viewport_size().height;
+    const target = this.rowTop(jump.row);
+    // Herdr can report the new anchor's size one frame before it publishes
+    // the new offset. Keep both screens until the target is in view.
+    const visible = target >= y - 1 && target + this.rowHeight <= y + height + 1;
+    if (!visible && attempt < 3) {
+      cx.notify();
+      cx.timer.after(16, cx => this.finishJump(jump, cx, attempt + 1));
+      return;
     }
-    if (after > 0) rows.push(div().id("source-after").h(after).flex_none());
-    return rows.concat(this.gutterColumn(start, end, colors, gutter));
+    this.jump = null;
+    if (visible) this.first = Math.floor(this.rowFromY(y) / 12) * 12;
+    // The handle moves after layout. Paint that position immediately even
+    // if our prediction was correct and no more input events arrive.
+    cx.notify();
+  }
+
+  visibleContent(colors,gutter) {
+    const target = this.visibleRows(), ranges = [target], rows = [], numbers = [], peek = this.peek;
+    // Keep the current screen filled until the native scroll takes effect.
+    // A long jump only costs two viewports, never the rows between them.
+    if (this.jump) {
+      const start = clamp(this.jump.top, 0, this.lines.length);
+      const height = this.scroll.viewport_size().height || this.owner.previewHeight || 500;
+      const end = Math.min(this.lines.length, start + Math.ceil(height / this.rowHeight) + 1);
+      if (end < target.start) ranges.unshift({ start, end });
+      else if (start > target.end) ranges.push({ start, end });
+      else {
+        target.start = Math.min(start, target.start);
+        target.end = Math.max(end, target.end);
+      }
+    }
+    let last = 0;
+    const padTo = row => {
+      const gap = this.rowTop(row) - this.rowTop(last);
+      if (gap > 0) rows.push(div().h(gap).flex_none());
+    };
+    for (const { start, end } of ranges) {
+      padTo(start);
+      for (let i = start; i < end; i++) {
+        rows.push(this.row(i, colors));
+        if (peek && i === peek.end - 1) rows.push(div().id("change-peek-space").h(peek.height).flex_none());
+      }
+      numbers.push(...this.gutterColumn(start, end, colors, gutter));
+      last = end;
+    }
+    padTo(this.lines.length);
+    return rows.concat(numbers);
   }
 
   // Line numbers are one text block per color, with each line one row high.
@@ -606,7 +655,7 @@ export class SourcePreview {
     if (this.peek && !this.peek.sync()) this.peek = null;
     this.peek?.layout(this.rowHeight, this.viewSize?.height);
     const gutter = this.gutter = Math.ceil((String(this.lines.length).length+2)*this.size*.66)+8;
-    const rows = this.visibleContent(colors, gutter);
+    const rows = this.visibleContent(colors, gutter), jump = this.jump;
     const row = this.rowAt(this.end);
     const prefix = this.lines[row].slice(0, this.end - this.lineStart(row));
     // Only build native elements near the viewport. Text runs carry no handlers;
@@ -623,7 +672,7 @@ export class SourcePreview {
         // The pane can keep the same size when navigation replaces the preview.
         if (h !== this.owner.previewHeight) { this.owner.previewHeight = h; this.syncScroll(cx); cx.notify(); }
       })
-      .on_window_mouse_move((e,cx)=>{ if (e.pressed_button === "left") this.syncScroll(cx); })
+      .on_window_mouse_move((e,cx)=>{ if (e.pressed_button === "left") this.syncScroll(cx, true); })
       .on_window_mouse_up("left", (_e, cx) => {
         if (this.drag) {
           this.drag = false;
@@ -641,7 +690,9 @@ export class SourcePreview {
         // Shape the prefix in the code font. The target includes the gutter
         // so returning to the start of a line brings its number back into view.
         .child(div().flex_none().h(0).whitespace_nowrap().invisible().child(visual(prefix, 0)))
-        .child(div().flex_none().mt(this.rowTop(this.revealEdge)).w(gutter + 4).h(this.revealHeight || this.rowHeight))
+        .child(div().flex_none().mt(this.rowTop(this.revealEdge)).w(gutter + 4).h(this.revealHeight || this.rowHeight)
+          .when(Boolean(jump), el => el.id("source-jump-" + jump.id)
+            .on_size_change((_size, cx) => this.finishJump(jump, cx))))
         .child(v_flex().id("source-content").absolute().top(0).left(0).min_w_full().pl(gutter).pb(12)
           .whitespace_nowrap().text_color(colors.foreground).cursor_text()
           .on_mouse_down("left", (e, cx) => this.pointerDown(e, cx))
@@ -651,7 +702,7 @@ export class SourcePreview {
             if (this.cardContains(e.position)) {
               cx.stop_propagation(); return;
             }
-            this.owner.completion?.dismiss(cx); this.dismiss(cx); this.syncScroll(cx);
+            this.owner.completion?.dismiss(cx); this.dismiss(cx); this.syncScroll(cx, true);
           })
           .child(div().id("source-cell").absolute().top(0).left(0).invisible().child("0".repeat(64))
             .on_size_change(size => { if (size.width > 0) this.cell = size.width / (settings().zoom || 1) / 64; }))

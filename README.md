@@ -10,7 +10,7 @@ Start Herdr Desktop once. Paste this line into your coding agent on the same com
 Read ~/.config/herdr-app/AGENTS.md, then add this layout: https://github.com/Kircatle/herdr-workbench/tree/main
 ```
 
-The [recipe](RECIPE.md) covers all ten mods and the `code-files` layout. If your Herdr profile lives elsewhere, use its path in the prompt. The agent can install from a plain clone without fetching the optional GigaCode submodule.
+The [recipe](RECIPE.md) covers all eleven mods and the `code-files` layout. If your Herdr profile lives elsewhere, use its path in the prompt. The agent can install from a plain clone without fetching the optional GigaCode submodule.
 
 **Access.** The mods read and edit projects, run local and remote commands, and read agent usage history. For eligible local Cursor sessions, the Agents panel uses macOS Keychain to query Cursor’s API. Skillshare checks for updates. The dashboard’s own online checks are opt-in. [Details](RECIPE.md#watch-out)
 
@@ -28,7 +28,7 @@ Each feature has a page with everything it does.
 
 | Feature | In short | Mod IDs |
 |---|---|---|
-| [Editor](docs/editor.md) | The Files panel, an editor with language tools, and inline Git change review | `files-code` |
+| [Editor](docs/editor.md) | A file tree, project search and replace, language tools and inline Git change review | `files-code`, `project-search` |
 | [Tab Bar](docs/tab-bar.md) | Files, terminals and agents in one row, closing in bulk, and the **+** menu | `code-tabs`, `new-menu-code` |
 | [Spaces](docs/spaces.md) | Spaces by machine, worktrees under their checkout, and unusual branch state | `spaces-code` |
 | [New Space and Remote Machines](docs/remote.md) | Open a folder on this computer or on an SSH machine | `space-new`, `remote` |
@@ -49,6 +49,7 @@ The `code-files` layout puts them together: the Files panel on the left, the tab
 
 ![The files-code panel: a project tree with planner.py marked as modified, and the editor reviewing that change inline, with the committed line in red and the new lines in green.](docs/screenshots/mod-files-code.png)
 
+- **Project Search.** Click the magnifier in **Files** to search the project shown in the tree. Click a match to select it in the editor. Expand **Replace** to preview changes before writing them. The **×** in the Search header clears the query and returns to Files.
 - **Language tools:** completions as you type, documentation on hover and semantic colors, from the language server you choose.
 - **Go to definition:** <kbd>F12</kbd> jumps to a symbol's definition, and <kbd>Ctrl</kbd>+<kbd>-</kbd> comes back.
 - **Review a change:** click a marker beside the line numbers, or press <kbd>Alt</kbd>+<kbd>F3</kbd>, to see the committed lines in red and yours in green, step through the changes and revert one.
@@ -66,7 +67,7 @@ The `code-files` layout puts them together: the Files panel on the left, the tab
 - **Close in bulk:** right-click a tab for Close Others, Close to the Right or Left, Close All Files and Close All. It asks first when programs would end.
 - **Drag and drop:** reorder tabs, or drop a file from the tree to open it at that spot.
 - **The + menu:** a terminal, any installed agent by its number key, a new space or a Git worktree.
-- **Per space:** **Files** and **Changes** remember which side panel each space had open.
+- **Per space.** Herdr remembers which panel you left open in each space, including Files, Search and Changes. A closed panel stays closed.
 
 <kbd>Cmd</kbd>+<kbd>T</kbd> opens a terminal in the space's last terminal folder. [Everything about the tab bar](docs/tab-bar.md)
 
@@ -189,6 +190,10 @@ The [root keymap](keys.json) contains all Workbench shortcuts. The bindings use 
 | Close the other tabs | <kbd>Cmd</kbd>+<kbd>Alt</kbd>+<kbd>T</kbd> | `cmd-alt-t` in `layout:code-files` |
 | Close every tab in the space | <kbd>Cmd</kbd>+<kbd>K</kbd>, <kbd>Cmd</kbd>+<kbd>W</kbd> | `cmd-k cmd-w` in `layout:code-files` |
 | Save | <kbd>Cmd</kbd>+<kbd>S</kbd>, <kbd>Ctrl</kbd>+<kbd>S</kbd> | `cmd-s` and `ctrl-s` in `mod:files-code` |
+| Toggle Search and Files | <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> | `cmd-shift-f` in `global`, `mod:files-code` and both `> Input` sections |
+| Next and previous match | <kbd>F4</kbd>, <kbd>Shift</kbd>+<kbd>F4</kbd> | `f4` and `shift-f4` in `global` |
+| Older and newer queries | <kbd>Alt</kbd>+<kbd>↑</kbd>, <kbd>Alt</kbd>+<kbd>↓</kbd> | `alt-up` and `alt-down` in `mod:project-search` |
+| Move to results or between fields | <kbd>↓</kbd>, <kbd>Tab</kbd>, <kbd>Shift</kbd>+<kbd>Tab</kbd> | `down`, `tab` and `shift-tab` in `mod:project-search > Input` |
 | Back after go to definition | <kbd>Ctrl</kbd>+<kbd>-</kbd> | `ctrl--` in `mod:files-code` |
 | Next and previous change | <kbd>Alt</kbd>+<kbd>F3</kbd>, <kbd>Shift</kbd>+<kbd>Alt</kbd>+<kbd>F3</kbd> | `alt-f3` and `alt-shift-f3` in `mod:files-code` |
 
@@ -218,7 +223,7 @@ Launch Herdr once to create the profile. Keep the window open for the layout-swi
 
 ### Set up another Mac
 
-For the full setup, open Herdr Desktop once and leave it running. Install Git, Python 3, Node.js 18+ and the agent CLIs you use. To get the GigaCode launcher, install `gigacode` first and put `~/.local/bin` on PATH.
+For the full setup, open Herdr Desktop once and leave it running. Install Git, ripgrep, Python 3, Node.js 18+ and the agent CLIs you use. To get the GigaCode launcher, install `gigacode` first and put `~/.local/bin` on PATH.
 
 ```sh
 git clone --recurse-submodules https://github.com/Kircatle/herdr-workbench.git
@@ -228,7 +233,7 @@ herdr-app do layout.switch --name code-files
 herdr-app status
 ```
 
-This installs ten Workbench mods, the GigaCode mod, display and sound preferences, shortcuts and both sets of CLI hooks. The layout opens Skillshare beside the editor. Click **Skillshare** to hide it on a smaller screen.
+This installs eleven Workbench mods, the GigaCode mod, display and sound preferences, shortcuts and both sets of CLI hooks. The layout opens Skillshare beside the editor. Click **Skillshare** to hide it on a smaller screen.
 
 - Omit `--usage-online` to leave periodic online checks off in a new Agent Usage profile. The flag enables Codex checks on this computer and connected machines, and Cursor checks on this Mac. Existing choices in **Agent Usage → Settings → Subscriptions** take priority.
 - Sign in to your CLIs on the new machine. Reconnect SSH machines and verify [subscription links](docs/agents.md#agent-usage) there. Install language servers in the projects that need them and set up [your Skillshare library](docs/skillshare.md#move-a-library-to-another-computer) separately.
@@ -305,9 +310,9 @@ Write-Output "Merge the Workbench shortcuts into $keys"
 
 The default profile is `~/.config/herdr-app` on macOS and Linux, and `%USERPROFILE%\.config\herdr-app` on Windows. When using Herdr Desktop with a WSL distro, run the **Windows** instructions in PowerShell. The desktop app still loads its layout and mods from the Windows profile. [Herdr profile locations](https://github.com/herdrdev/herdr-app/blob/v0.1.21/docs/security.md#what-stays-on-disk) · [Herdr WSL settings](https://github.com/herdrdev/herdr-app/blob/v0.1.21/defaults/AGENTS.md#the-person-settingsjson)
 
-**2. Merge the shortcuts.** Open your profile’s `keys.json` alongside the [Workbench key bindings](keys.json). Copy the individual bindings into the matching `global`, `layout:code-files` and `mod:files-code` objects. Add any missing section once. Keep existing assignments unless you want to replace them. [Keys](#keys) lists what each binding does.
+**2. Merge the shortcuts.** Open your profile’s `keys.json` alongside the [Workbench key bindings](keys.json). Copy the individual bindings into the matching sections, including both `> Input` sections for Project Search. Add any missing section once. Keep existing assignments unless you want to replace them. [Keys](#keys) lists what each binding does.
 
-**3. Check all ten installed mods.** Run `herdr-app check` on each folder you copied. For example, on macOS or Linux from the checkout, run
+**3. Check all eleven installed mods.** Run `herdr-app check` on each folder you copied. For example, on macOS or Linux from the checkout, run
 
 ```sh
 (
@@ -349,6 +354,7 @@ To switch back to Herdr’s default layout, run `herdr-app do layout.switch --na
 
 - Workbench was built against Herdr Desktop 0.1.21 and herdr-core 0.1.23 and tested on macOS. Linux desktop and native Windows installations still need end-to-end testing.
 - **Git and Python.** Install Git for the change marks. Several file operations and navigation helpers run `python3` by name. On Windows, check that `python3 --version` prints a version in a new terminal, even if you used `py -3` for the installer. The native Windows file tree also uses Windows PowerShell (`powershell.exe`).
+- **Project Search.** Install ripgrep (`rg`) on each machine that holds projects you search. Search runs Git and shell commands there and reads saved files. Replace writes directly to disk. Remote searches and edits use Herdr’s connection to that machine. Search makes no calls to an online search service.
 - **Highlighting and language servers.** TextMate highlighting needs Node.js and a local VS Code or Cursor. Completions, hover and <kbd>F12</kbd> need a language server on the machine that holds the project. [Editor](docs/editor.md#language-servers) lists the servers and how to add one.
 - **Skillshare.** Install and configure the Skillshare CLI on each machine where you use the [Skillshare panel](docs/skillshare.md). **Sync** applies changes to your tools. To publish changes to Git, open the source repository at the bottom of the panel.
 - **Usage limits.** `agents-limits` runs `python3`. Codex limits come from the active session on macOS or Linux, and Cursor limits from the macOS Keychain and Cursor's API.
@@ -361,7 +367,7 @@ Choose a package to add its features to another layout. Each recipe describes th
 
 | Package | Included mods |
 |---|---|
-| [Editor](packages/editor/RECIPE.md) | `files-code`, `code-tabs`, `new-menu-code`, `code-status` |
+| [Editor](packages/editor/RECIPE.md) | `files-code`, `project-search`, `code-tabs`, `new-menu-code`, `code-status` |
 | [Spaces](packages/spaces/RECIPE.md) | `spaces-code`, `space-new`, `remote` |
 | [Agent Usage](packages/agent-usage/RECIPE.md) | `agent-usage`, `agents-limits` |
 | [Skillshare](packages/skillshare/RECIPE.md) | `skillshare` |
@@ -378,7 +384,8 @@ herdr-app do layout.clone --name main --as my-layout
 
 | Mod | Copy with it | Place it | Keys |
 |---|---|---|---|
-| `files-code` | `space-new` for the local home icon | the `files` block | the `mod:files-code` section |
+| `files-code` | `space-new` for the local home icon, `project-search` for the magnifier | the `files` block | the `mod:files-code` section |
+| `project-search` | `files-code` for opening matches and file icons | `search` in `panel-body` and the [`search-commands` row](packages/editor/RECIPE.md#built-from) | the search bindings in [Editor’s keymap](packages/editor/keys.json) |
 | `code-tabs` | `new-menu-code`, `files-code` for icons | the `tabs` block | the `layout:code-files` section, under your layout's name |
 | `new-menu-code` | `code-tabs`, `space-new` | none: the tab bar's **+** opens it | |
 | `spaces-code` | `space-new`, `remote` | the `spaces` block | |
@@ -395,7 +402,7 @@ The layout and six of the mods started as copies of Herdr's `main`, `files`, `ta
 
 ## How the repository works
 
-The root [recipe](RECIPE.md) and [preview](preview.png) describe one layout in [layouts/](layouts). Each [package](packages) has a recipe, a preview and one or more mods under `packages/<feature>/mods/<id>/`. Herdr runs copies under `mods/<id>/` in its own profile. The editor, tabs and status bar share resources under `mods/files-code/assets/`. Earlier installs can leave the previous copies under `assets/` in place.
+The root [recipe](RECIPE.md) and [preview](preview.png) describe one layout in [layouts/](layouts). Each [package](packages) has a recipe, a preview and one or more mods under `packages/<feature>/mods/<id>/`. Herdr runs copies under `mods/<id>/` in its own profile. The editor, Search, tabs and status bar share resources under `mods/files-code/assets/`. Earlier installs can leave the previous copies under `assets/` in place.
 
 The [installer](install.py) writes each file atomically and keeps changed originals under `herdr-workbench-backups/` next to the profile. Outside `--add` mode it also supplies missing agent notes and an empty language-server list when you have neither a current nor a legacy server configuration. The GigaCode installer keeps its own backups beside the original files.
 
@@ -408,6 +415,8 @@ Run `python3 -m unittest discover -s tests` to check the recipes, previews, shor
 For a fork, update the GitHub URL in the install prompt to point at your own default branch.
 
 ## License and credits
+
+Workbench adapts [Stefano Ginella’s Project Search](https://github.com/stefanoginella/herdr-powertools/tree/304c7c7d6f9b4fb9772396ab18140cfa9ca62032/packages/project-search) for its file tree and editor. [Apache 2.0 license](packages/editor/mods/project-search/LICENSE.txt) · [Changes and credits](packages/editor/mods/project-search/NOTICE.txt)
 
 Agent Usage builds on [Herdr Power Tools](https://github.com/stefanoginella/herdr-powertools/tree/fa24e0063a10eaad9db0af7bad263479c0edd4d4/packages/agent-usage) by Stefano Ginella. [Apache 2.0 license](packages/agent-usage/mods/agent-usage/LICENSE.txt) · [Changes and credits](packages/agent-usage/mods/agent-usage/NOTICE.txt)
 

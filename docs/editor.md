@@ -14,6 +14,14 @@
 - **Move.** Drag a file onto a folder and confirm.
 - **Limits.** The tree lists up to 500 entries per folder and 5,000 in all.
 
+## Project search
+
+Click the magnifier in **Files** to search the project shown in the tree. **Cmd+Shift+F** toggles Search and Files and can start a search from one line of selected text. Install ripgrep (`rg`) on the machine that holds the files. In a Git repository, results update as you type. In other folders, press **Enter**.
+
+Each group shows the file’s icon, name and match count. Click the name to fold the group. Click a match to open its tab with the matched text selected, or use **F4** and **Shift+F4** to step through matches. The header’s **×** clears the query and returns to Files. **Esc** returns focus to the active pane and leaves the list open.
+
+Search reads saved files. Expand the arrow beside the query to preview replacements, or use **…** to filter paths and include ignored files. Replace writes to disk and applies only to listed matches, up to 2,000 results and 500 matching lines per file. **Undo replace** restores the last replacement for the project on that machine if the files still match what Search wrote.
+
 ## Editing
 
 - **Save** with **Save**, **Ctrl+S** or **Cmd+S**. A save is refused when the file changed on disk after you opened it, so nothing written elsewhere is lost.

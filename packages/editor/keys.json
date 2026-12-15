@@ -9,6 +9,25 @@
     "ctrl-s": "files-code.save",
     "ctrl--": "files-code.back",
     "alt-f3": "files-code.next_change",
-    "alt-shift-f3": "files-code.previous_change"
+    "alt-shift-f3": "files-code.previous_change",
+    "cmd-shift-f": "files-code.search-project"
+  },
+  "global": {
+    "cmd-shift-f": "project-search.toggle",
+    "f4": "project-search.next",
+    "shift-f4": "project-search.prev"
+  },
+  "mod:files-code > Input": {
+    "cmd-shift-f": "files-code.search-project"
+  },
+  "mod:project-search": {
+    "alt-up": "project-search.older",
+    "alt-down": "project-search.newer"
+  },
+  "mod:project-search > Input": {
+    "cmd-shift-f": "project-search.toggle",
+    "down": "project-search.list",
+    "tab": "project-search.tab",
+    "shift-tab": "project-search.back-tab"
   }
 }

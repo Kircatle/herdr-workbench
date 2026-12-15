@@ -7,6 +7,20 @@ use `code-tabs.new_terminal`. From an editor, the new shell inherits the last
 terminal directory in that space. A space without a remembered directory
 uses the editor's project folder when it belongs to the same machine.
 
+## Project Search
+
+The magnifier in Files opens Search for the project on the tree’s machine.
+The Search header’s × clears the query and returns to Files. Cmd-Shift-F
+toggles the panels without clearing. F4 and Shift-F4 select matches in
+`files-code`. Install ripgrep (`rg`) on the machine with the project.
+
+When updating, keep the `search` child of `panel-body` and the zero-height
+`search-commands` row with `search-keys` and `search-editor`. Keep the
+`searchBridge` and `search-focus` handlers in `files-code/main.js` and both
+`> Input` sections in `keys.json`. Keep `project-icons.js` in sync across
+`project-search`, `files-code` and `code-tabs`. All three read file icons
+from `mods/files-code/assets/vscode-icons/`.
+
 ## Agents on this Mac working on another machine (`mods/remote`)
 
 - "Work on a machine…" (`mod.open remote`, cmd-shift-n; props `{ machine, there }`):

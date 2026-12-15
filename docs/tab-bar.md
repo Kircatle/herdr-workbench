@@ -30,7 +30,7 @@ The menu remembers each machine's agents and shows them at once while it checks 
 
 The keys are in `keys.json` under `layout:code-files`: **Cmd+T** opens a terminal, **Cmd+Alt+T** closes the other tabs, and **Cmd+K Cmd+W** closes every tab in the space. Put them under your own layout's section to use them there. The command palette lists Tabs: Close Others, Close to the Right, Close to the Left, Close All Files and Close All.
 
-**Files** and **Changes** show and hide the layout nodes `panel` and `panel-body`, a stack with `files` and `changes` children, as in the `code-files` layout and Herdr's `main`.
+**Files** and **Changes** control the left `panel`. Its `panel-body` stack in `code-files` holds `files`, `changes` and `search`. The magnifier in Files opens [Project Search](editor.md#project-search) in the same panel.
 
 To install the tab bar on its own, see [Dependencies and layout placement](../README.md#dependencies-and-layout-placement).
 

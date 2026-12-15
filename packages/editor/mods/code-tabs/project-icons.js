@@ -1,4 +1,4 @@
-// Bundled with both Herdr mods. Both read the same vscode-icons theme and SVGs.
+// Files, tabs and search share the vscode-icons theme bundled with files-code.
 import { appHome, readTextFile } from "herdr";
 
 const directory = "mods/files-code/assets/vscode-icons/";
