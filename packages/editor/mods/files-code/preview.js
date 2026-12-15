@@ -231,7 +231,7 @@ export class SourcePreview {
 
   focusAfterLayout(cx) {
     cx.timer.after(0, () => {
-      if (!this.closed && !this.owner.plain && this.owner.selected()) this.owner.edit.state.focus();
+      if (!this.closed && !this.owner.plain && !this.owner.find?.focused && this.owner.selected()) this.owner.edit.state.focus();
     });
   }
 
@@ -614,16 +614,21 @@ export class SourcePreview {
     const a = clamp(selection.start - base, 0, line.length), b = clamp(selection.end - base, 0, line.length);
     const caret = selection.start === selection.end && this.end >= base && this.end <= base + line.length ? this.end - base : -1;
     const lit = this.card?.row === i ? this.card : this.hot?.row === i ? this.hot : null;
-    if (a >= b && caret < 0 && !lit) return runs.map(run => run.color === fg ? run.text : div().text_color(run.color).child(run.text));
-    const cuts = [a, b, caret, lit?.start ?? -1, lit?.end ?? -1].filter(n => n > 0 && n < line.length).sort((x, y) => x - y);
+    const find = this.owner.find;
+    const hits = find?.visible && find.matches.length ? find.inLine(base, line.length) : [];
+    if (a >= b && caret < 0 && !lit && !hits.length) return runs.map(run => run.color === fg ? run.text : div().text_color(run.color).child(run.text));
+    const cuts = [a, b, caret, lit?.start ?? -1, lit?.end ?? -1, ...hits].filter(n => n > 0 && n < line.length).sort((x, y) => x - y);
     const out = [];
+    let cut = 0, boundary = 0;
     for (const run of runs) {
       let from = run.start, column = run.column;
       const piece = to => {
         if (to <= from) return;
         if (from === caret) out.push(this.caret(colors));
         const text = visual(line.slice(from, to), column);
+        while (boundary < hits.length && hits[boundary] <= from) boundary++;
         const bg = a < b && from >= a && to <= b ? colors.selection
+          : boundary % 2 ? colors.match
           : lit && from >= lit.start && to <= lit.end ? colors.hover : null;
         if (!bg && run.color === fg) out.push(text);
         else {
@@ -634,7 +639,7 @@ export class SourcePreview {
         }
         column += text.length; from = to;
       };
-      for (const cut of cuts) if (cut > from && cut < run.end) piece(cut);
+      while (cut < cuts.length && cuts[cut] < run.end) piece(cuts[cut++]);
       piece(run.end);
     }
     if (caret === line.length) out.push(this.caret(colors));

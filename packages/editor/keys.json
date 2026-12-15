@@ -10,6 +10,8 @@
     "ctrl--": "files-code.back",
     "alt-f3": "files-code.next_change",
     "alt-shift-f3": "files-code.previous_change",
+    "cmd-f": "files-code.find",
+    "ctrl-f": "files-code.find",
     "cmd-shift-f": "files-code.search-project"
   },
   "global": {
@@ -18,6 +20,8 @@
     "shift-f4": "project-search.prev"
   },
   "mod:files-code > Input": {
+    "cmd-f": "files-code.find",
+    "ctrl-f": "files-code.find",
     "cmd-shift-f": "files-code.search-project"
   },
   "mod:project-search": {

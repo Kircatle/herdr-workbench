@@ -7,6 +7,11 @@
   "focusable": true,
   "palette": [
     {
+      "title": "Files: Find in File",
+      "command": "files-code.find",
+      "words": "search text current document"
+    },
+    {
       "title": "Files: Show Completions",
       "command": "files-code.complete",
       "words": "autocomplete suggestions IntelliSense Ctrl Space"

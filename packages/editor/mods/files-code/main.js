@@ -8,6 +8,7 @@ import { absolute, canResolve, cursorPosition, definition, LanguageService, pyth
 
 import { languageOptions, pinnedServer, ServerPicker } from "./server-picker.js";
 import { FileEdit, diskText, readDraft } from "./edit.js";
+import { FileFind } from "./find.js";
 import { CompletionMenu } from "./completion.js";
 import { SourcePreview } from "./preview.js";
 import { DocumentGit } from "./git-lines.js";
@@ -280,6 +281,7 @@ export default class Files extends View {
           this.show(this.document.file, cx);
         }
         if (command === "save" && this.selected()) this.edit?.save(cx);
+        if (command === "find" && this.selected()) this.openFind(cx);
         if (command === "definition" && this.selected()) this.jump(cx);
         if (command === "complete" && this.selected()) this.completion?.trigger(cx);
         if (command === "back" && this.selected()) this.back(cx);
@@ -709,7 +711,14 @@ export default class Files extends View {
     return "edit-draft:" + JSON.stringify([this.on, absolute(this.root, file)]);
   }
 
+  openFind(cx) {
+    if (!this.rich) return;
+    this.find ??= new FileFind(this);
+    this.find.open(cx);
+  }
+
   show(path, cx, target = null, discard = false, initial = null) {
+    this.find?.release(); this.find = null;
     this.languageReady = false; this.server = null; this.languageError = null;
     this.completion?.dismiss(); this.completion = null;
     this.edit?.release(!discard); this.edit = null;
@@ -823,6 +832,7 @@ export default class Files extends View {
     if (!this.rich) return;
     const rich = this.rich;
     rich.update(value, cx);
+    this.find?.refresh(cx, false);
     this.completion?.changed(previous, cx);
     this.completion?.observeCaret(cx);
     rich.git.changed(cx);
@@ -989,6 +999,7 @@ export default class Files extends View {
 
   close() {
     if (this.serverMenu) { this.serverMenu.close(); return; }
+    this.find?.release();
     this.completion?.dismiss();
     editors.delete(this);
     this.actions?.reset();
@@ -1174,7 +1185,9 @@ export default class Files extends View {
     const showBranch = branch?.name && branch.space === activeSpace()?.id && branch.pane === focused()?.pane
       && branch.terminal === focused()?.terminal && (!this.context?.machine || (branch.on === this.on && branch.cwd
         && (branch.cwd === this.root || branch.cwd.startsWith(this.root.replace(/\/$/, "") + "/"))));
-    const semantic = this.rich && !this.plain;
+    // Native Text view hides its selection while the query has focus. Use the
+    // highlighted preview for Find, leaving the tab's view preference intact.
+    const semantic = this.rich && (!this.plain || this.find?.visible);
     const canGoBack = this.document && jumpHistories.get(focused()?.space)?.length > 0;
     if (this.completion?.request && !this.completion.current(this.completion.request)) this.completion.dismiss();
     this.completion?.observeCaret(cx);
@@ -1202,11 +1215,17 @@ export default class Files extends View {
               run("project-search.open");
             })
             .child(svg("mods/workspace-chrome/search.svg").size(15).flex_none())))
-        .when(Boolean(this.edit), el => el.child(this.edit.controls(cx => {
-          const { start } = this.edit.state.selected_range();
-          this.show(this.file, cx, cursorPosition(this.source, start), true);
-          cx.notify();
-        })));
+        .when(Boolean(this.edit), el => el.child(h_flex().id("open-file-find").size(24).flex_none()
+          .items_center().justify_center().rounded(4).cursor_pointer().text_color(this.find?.visible ? t.accent : t.muted)
+          .hover(s => s.bg(t.hover).text_color(t.foreground)).accessibility_label("Find in file")
+          .tooltip(window()?.platform === "macos" ? "Find in file (⌘F)" : "Find in file (Ctrl+F)")
+          .on_click((_e, cx) => this.openFind(cx))
+          .child(svg("mods/workspace-chrome/search.svg").size(15)))
+          .child(this.edit.controls(cx => {
+            const { start } = this.edit.state.selected_range();
+            this.show(this.file, cx, cursorPosition(this.source, start), true);
+            cx.notify();
+          })));
     return v_flex().id("files").size_full().min_h(0).rounded(10).overflow_hidden().bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(13)
       .track_focus(this.handle)
       .when(Boolean(this.completion?.items), el => this.completion.bindMenu(el))
@@ -1214,6 +1233,11 @@ export default class Files extends View {
         .on_window_mouse_move((e, cx) => this.dragMove(e, cx))
         .on_window_mouse_up("left", (_e, cx) => this.dragEnd(cx, true)))
       .on_key_down((e, cx) => {
+        if (this.find?.visible && e.key === "escape" && (this.find.focused || !this.completion?.items)) {
+          cx.stop_propagation();
+          return this.find.close(cx);
+        }
+        if (this.find?.focused) return;
         if (this.completion?.key(e, cx)) return;
         if (this.actions?.key(e, cx)) return;
         if (e.key.toLowerCase() === "f12" && this.rich?.canNavigate) {
@@ -1229,7 +1253,7 @@ export default class Files extends View {
           this.followingKeys = true;
           cx.timer.after(0, cx => {
             this.followingKeys = false;
-            if (!this.plain && this.rich?.followSelection()) cx.notify();
+            if ((!this.plain || this.find?.visible) && this.rich?.followSelection()) cx.notify();
           });
         }
       })
@@ -1258,7 +1282,8 @@ export default class Files extends View {
         .text_size(11).text_color(this.target != null ? t.foreground : t.dim).truncate()
         .child(this.target != null ? "Move to " + (this.target || this.root?.split(/[\\/]/).pop() || "the root folder")
           : this.press?.drag?.open ? "Drop on a folder to move, on the tab bar to open" : "Drop on a folder to move")))
-      .when(Boolean(this.rich), el => el.child(h_flex().h(28).flex_none().px(10).gap(8).items_center()
+      .when(Boolean(this.find?.visible), el => el.child(this.find.render(t)))
+      .when(Boolean(this.rich && !this.find?.visible), el => el.child(h_flex().h(28).flex_none().px(10).gap(8).items_center()
         .when(Boolean(this.rich?.canNavigate), bar => bar
           .child(div().id("go-definition").cursor_pointer().px(5).rounded(4).text_size(12).text_color(t.accent)
             .hover(s => s.bg(t.hover)).on_click((_e, cx) => this.jump(cx)).child("Go to Definition"))

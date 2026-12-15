@@ -14,6 +14,12 @@
 - **Move.** Drag a file onto a folder and confirm.
 - **Limits.** The tree lists up to 500 entries per folder and 5,000 in all.
 
+## Find in file
+
+Click the magnifier beside **Save** or press **Cmd+F** or **Ctrl+F** in the editor. Find searches the current tab’s text, including unsaved edits. Select text on one line before opening Find to use it as the query. Each tab remembers its last query while the document stays open.
+
+Use **Aa** to match case and **ab** to match whole words. **Enter** and **Shift+Enter** move forward and backward, wrapping at either end of the file. The counter shows the current match. Find highlights the other visible matches in amber. **Esc** or **×** closes Find and returns focus to the editor. If you started in Text view, the editor restores that view when Find closes.
+
 ## Project search
 
 Click the magnifier in **Files** to search the project shown in the tree. **Cmd+Shift+F** toggles Search and Files and can start a search from one line of selected text. Install ripgrep (`rg`) on the machine that holds the files. In a Git repository, results update as you type. In other folders, press **Enter**.
@@ -79,7 +85,7 @@ In a space on another machine, the panel lists that machine's files and the edit
 
 ## Keys and commands
 
-The keys are in `keys.json` under `mod:files-code`: **Cmd+S** and **Ctrl+S** save, **Ctrl+Minus** goes back, and **Alt+F3** and **Shift+Alt+F3** step through changes. The editor handles **F12**, **Alt+Left** and **Ctrl+Space** itself. The command palette lists Files: Show Completions, Files: Go to Definition, Files: Go Back, Files: Show Next Change and Files: Show Previous Change.
+The keys are in `keys.json` under `mod:files-code`. **Cmd+S** and **Ctrl+S** save, **Ctrl+Minus** goes back, and **Alt+F3** and **Shift+Alt+F3** step through changes. Keep the Find keys in `mod:files-code > Input` as well. The editor handles **F12**, **Alt+Left** and **Ctrl+Space** itself. The command palette groups Find in File, Show Completions, Go to Definition, Go Back, Show Next Change and Show Previous Change under Files.
 
 To install the editor on its own, see [Dependencies and layout placement](../README.md#dependencies-and-layout-placement).
 

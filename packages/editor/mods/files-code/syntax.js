@@ -40,6 +40,7 @@ export function sourceColors(background) {
     foreground: isDark ? "#D4D4D4" : "#333333", background,
     bracket0: isDark ? "#FFD700" : "#0431FA", bracket1: isDark ? "#DA70D6" : "#319331",
     bracket2: isDark ? "#179FFF" : "#7B3814", hover: isDark ? "#294052" : "#DDEEFF",
+    match: isDark ? "#614B24" : "#FFE49A",
     selection: isDark ? "#264F78" : "#ADD6FF", gutter: isDark ? "#858585" : "#6E7681" };
 }
 
