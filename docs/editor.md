@@ -8,7 +8,8 @@
 
 ## Files panel
 
-- **Marks and icons.** Files and folders carry VS Code icons, and a changed file carries its Git mark: M for modified, A for added or new, D for deleted and U for a conflict. The current branch sits above the tree.
+- **Git marks.** Modified files show an amber **M**. Untracked files show a green **U**, which changes to **A** when you stage them. Deleted files show a red **D** and conflicts show a red **!**. Git-ignored names appear dimmed.
+- **Folders.** A colored name and a dot on the right show changes inside a folder, even when collapsed. Red takes priority over green, then amber. The tree keeps the VS Code icons and shows the current branch above the files.
 - **Preview or keep.** A click opens the file in a preview tab, in italics, which the next click reuses. Double-click it, start editing, or drag it to the tab bar to keep its tab. A file that is already open gets its tab selected instead.
 - **New, rename, delete.** Right-click for New file, New folder, Rename, Copy path and Delete. Delete asks first, and says so when a folder's contents go with it.
 - **Move.** Drag a file onto a folder and confirm.

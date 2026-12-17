@@ -13,13 +13,13 @@ import { CompletionMenu } from "./completion.js";
 import { SourcePreview } from "./preview.js";
 import { ReferencePeek } from "./references.js";
 import { DocumentGit } from "./git-lines.js";
-import { GitTree, byName, pathKey } from "./git-tree.js";
+import { GitTree, byName, pathKey, strongerMark } from "./git-tree.js";
 import { TreeActions } from "./tree-actions.js";
 import { SourceControl } from "./source-control.js";
 import { SplitDiff, revision } from "./split-diff.js";
 
-// The panels share data in one VM, but their host tasks belong to separate copies.
-const scans = globalThis[Symbol.for("herdr.repoStatus.v2")] ??= new Map();
+// Share scans between Files copies only. The stock panels don't expect ignored paths.
+const scans = new Map();
 
 async function repoStatus(root, on, { after, visiting, urgent, allowInactive }, cx, current) {
   const repo = JSON.stringify([on, root]), now = Date.now();
@@ -39,7 +39,8 @@ async function repoStatus(root, on, { after, visiting, urgent, allowInactive }, 
         if (!allowInactive && window()?.active === false) return;
         next.started = Date.now();
         try {
-          next.status = await exec("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"], { cwd: root, on });
+          next.status = await exec("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "status",
+            "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignored=matching"], { cwd: root, on });
         } catch (error) {
           next.error = error;
         } finally {
@@ -265,6 +266,14 @@ async function readDocument(path, on) {
 
 const PER_FOLDER = 500, TOTAL = 5000;
 
+function treeColor(mark, t, dark) {
+  if (mark === "D" || mark === "!") return t.ansi1;
+  if (mark === "A") return t.ansi2;
+  // VS Code distinguishes untracked files from staged additions with a brighter green.
+  if (mark === "U") return dark ? "#73c991" : "#007100";
+  return t.ansi3;
+}
+
 async function directory(path, on) {
   const windowsDirectory = async () => {
     // Windows PowerShell otherwise uses the console code page; exec decodes UTF-8.
@@ -478,7 +487,7 @@ export default class Files extends View {
 
   publishBufferMark() {
     const edit = this.edit, base = this.rich?.git?.base;
-    const mark = edit?.dirty ? { path: edit.path, target: base?.path, kind: base ? (base.id === "new" ? "A" : "M") : "●" } : null;
+    const mark = edit?.dirty ? { path: edit.path, target: base?.path, kind: base ? (base.id === "new" ? "U" : "M") : "●" } : null;
     const signature = JSON.stringify(mark);
     if (!this.paneId || this.bufferSignature === signature) return;
     const docs = fileIndex(), doc = docs[this.paneId];
@@ -492,18 +501,16 @@ export default class Files extends View {
   }
 
   unsavedEntries() {
-    const files = new Map(), folders = new Set(), docs = fileIndex();
+    const tree = new GitTree(), docs = fileIndex();
     for (const pane of panes()) {
       const doc = docs[pane.pane], mark = doc?.unsaved;
       if (!mark || doc.on !== this.on) continue;
       for (const path of [mark.path, mark.target]) {
-        if (!path) continue;
-        const key = pathKey(path);
-        files.set(key, mark.kind);
-        for (let parent = parentOf(key); parent && !folders.has(parent); parent = parentOf(parent)) folders.add(parent);
+        if (path) tree.files.set(pathKey(path), mark.kind);
       }
     }
-    return { files, folders };
+    tree.indexFolders();
+    return tree;
   }
 
   selected() { return Boolean(this.paneId && this.paneId === focused()?.pane); }
@@ -1239,16 +1246,20 @@ export default class Files extends View {
     if (action === "file") this.openFile(next, cx);
   }
 
-  rows(prefix, depth, out, t, dark, unsaved) {
+  rows(prefix, depth, out, t, dark, unsaved, parentIgnored = this.gitTree.ignored.has("")) {
     if (out.length >= TOTAL || depth > 40) return out;
     for (const entry of this.gitTree.children(prefix, this.entries.get(prefix) ?? [])) {
       if (out.length >= TOTAL) break;
       const path = prefix ? `${prefix}/${entry.name}` : entry.name, open = this.folders.has(path);
       const full = pathKey(absolute(this.root, path)), linkedPath = entry.target && pathKey(entry.target);
       const dirty = unsaved.files.get(full) ?? unsaved.files.get(linkedPath);
-      const mark = this.gitTree.files.get(path) ?? this.gitTree.targetFiles.get(linkedPath) ?? dirty ?? (entry.ghost ? "D" : null);
-      const changedFolder = entry.dir && !mark && (this.gitTree.folders.has(path) || unsaved.folders.has(full));
-      const color = mark === "A" ? t.ansi2 : mark === "D" || mark === "U" ? t.ansi1 : t.blocked;
+      const ignored = parentIgnored || this.gitTree.ignored.has(path);
+      let mark = this.gitTree.files.get(path) ?? this.gitTree.targetFiles.get(linkedPath) ?? dirty;
+      if (entry.dir) {
+        const children = strongerMark(this.gitTree.folders.get(path), unsaved.folders.get(full));
+        mark = strongerMark(mark, children);
+      }
+      const color = mark ? treeColor(mark, t, dark) : ignored ? t.muted : null;
       const dragging = Boolean(this.press?.drag), target = this.target;
       const row = h_flex().id(`file-${path}`).h(28).flex_none().pl(8 + depth * 18).pr(8).gap(7).items_center().rounded(7).hover(s => s.bg(t.hover))
         .when(dragging, el => el.cursor_grabbing()).when(!dragging && (!entry.ghost || entry.dir), el => el.cursor_pointer())
@@ -1266,12 +1277,14 @@ export default class Files extends View {
           .when(entry.dir, folder => folder.on_click((_e, cx) => this.toggle(path, cx))))
         .child(entry.dir ? svg(`mods/files-code/chevron-${open ? "down" : "right"}.svg`).size(12).flex_none().text_color(t.dim) : div().w(12).flex_none())
         .child(image(projectIcon(path, dark, entry.dir, open)).size(16).flex_none())
-        .child(div().flex_1().min_w(0).truncate().when(Boolean(mark), el => el.text_color(color))
+        .child(div().flex_1().min_w(0).truncate().when(Boolean(color), el => el.text_color(color))
           .when(entry.ghost, el => el.line_through()).child(entry.name))
-        .when(Boolean(mark), el => el.child(div().flex_none().text_size(11).font_semibold().text_color(color).when(Boolean(dirty), badge => badge.tooltip("Unsaved changes")).child(mark)))
-        .when(changedFolder, el => el.child(div().size(6).flex_none().rounded(3).bg(t.blocked)));
+        .when(Boolean(mark), el => el.child(h_flex().w(14).flex_none().items_center().justify_center()
+          .when(Boolean(dirty), badge => badge.tooltip("Unsaved changes"))
+          .child(entry.dir ? div().size(6).rounded(3).bg(color).opacity(0.4)
+            : div().text_size(11).font_semibold().text_color(color).opacity(0.8).child(mark))));
       out.push(this.actions.anchor(row, path));
-      if (entry.dir && open) this.rows(path, depth + 1, out, t, dark, unsaved);
+      if (entry.dir && open) this.rows(path, depth + 1, out, t, dark, unsaved, ignored);
     }
     return out;
   }
