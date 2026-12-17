@@ -7,7 +7,7 @@ under the Apache License, Version 2.0 (LICENSE.txt).
 
 Herdr Workbench adds Cursor plan and budget readings, paid usage by project
 and model, quota history and forecasts, folding controls, initial subscription
-preferences, GigaCode usage, configurable ruble rates and reporting periods,
+preferences, live GigaCode usage, configurable ruble rates and reporting periods,
 local Node.js discovery for nvm and macOS installations, and tests for these changes.
 
 The GigaCode icon is from the official GigaCode VS Code extension

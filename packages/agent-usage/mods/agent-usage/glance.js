@@ -2,7 +2,8 @@
 // The glance of the limits: the sidebar widget (props `{ role: "side" }`). A click on it opens
 // the dialog.
 //
-// They never run a collection. Every TICK, while Herdr is the active app, they run the collector's
+// Local GigaCode changes wake a dedicated incremental read. Every TICK, while Herdr is active,
+// the widget also reconciles missed events as part of the collector's
 // limits step (`collect.mjs --limits`): for Claude, the statusline's cache file, a few hundred
 // bytes, and limits.json, so the widget believes what the dialog does, a reset of the limit
 // too; without node, they read the cache file and its age themselves. For Copilot, its user
@@ -25,7 +26,8 @@ import { checkCursor } from "./cursor.js";
 import { fromCache, codexLast, codexPick, sampledCodexWeek, limitRows, levelColor, dur } from "./limits.js";
 import { agentIcon } from "./usage-icon.js";
 import { gigaRow } from "./gigacode.js";
-import { QUOTA_AGENTS, quotaAgentsOn } from "./usage-agents.js";
+import { watchGiga } from "./gigacode-live.js";
+import { QUOTA_AGENTS, agentOn, quotaAgentsOn } from "./usage-agents.js";
 import { quotaPrefs, beginCheck, beginCodexCheck, POLL_SOURCES, settingsSources, mergeAgy, codexFiveHour } from "./subscriptions.js";
 import { WEEK_MS } from "./pace.js";
 import { sh } from "./sh.js";
@@ -180,11 +182,40 @@ export default class Glance {
   }
 
   stop() {
+    this.stopGiga();
     this.timer?.cancel();
     this.timer = null;
     this.pollId++;
     this.inFlight = null;
     this.refreshing = null;
+  }
+
+  stopGiga() {
+    this.gigaWatch?.cancel();
+    this.gigaWatch = null;
+    this.liveDoc = null;
+  }
+
+  // Keep project and model details in memory for a dashboard sharing this
+  // poll. Only anonymous time buckets go through persisted shared state.
+  observeGiga(cx, doc) {
+    if (!doc || !this.prefs.gigacode) return;
+    if (doc.gigaDetail && doc.at >= (this.liveDoc?.at ?? 0)) {
+      this.liveDoc = { ...doc.gigaDetail, gigaRevision: doc.gigaRevision, gigacode: doc.gigacode, at: doc.at };
+    }
+    if (this.gigaWatch?.folder === doc.gigaWatch && this.gigaWatch?.node === doc.gigaNode && !this.gigaWatch?.ended) return;
+    this.gigaWatch?.cancel();
+    this.gigaWatch = null;
+    if (!doc.gigaWatch || !this.timer) return;
+    this.gigaWatch = watchGiga(cx, doc.gigaWatch, doc.gigaNode, () => this.timer && usageOn() && agentOn(shared, "gigacode"), (next, task) => {
+      if (next.at < (this.liveDoc?.at ?? 0) || next.gigaRevision === this.liveDoc?.gigaRevision) return;
+      this.liveDoc = next;
+      const poll = shared(POLL_SOURCES) ?? {};
+      if (next.at < (poll.gigacodeAt ?? 0)) return;
+      setShared(POLL_SOURCES, { ...poll, gigacodeAt: next.at, gigacode: next.gigacode ?? [] });
+      this.syncSources(settingsSources(shared));
+      if (this.updateShown(Date.now())) task.notify();
+    });
   }
 
   // The sidebar and Settings use the same winner when a full scan overlaps
@@ -292,6 +323,7 @@ export default class Glance {
       if (this.syncDashboard(Date.now())) cx.notify();
       // A dashboard collection or a manual refresh can finish while a poll is in flight.
       if (id !== this.pollId) return;
+      this.observeGiga(cx, doc);
       if (checkAgy && quotaPrefs(shared).online && quotaAgentsOn(shared).includes("agy")) {
         this.acceptAgy(agy, Date.now());
         this.agyAt = Math.max(this.agyAt, now);
@@ -361,7 +393,7 @@ export default class Glance {
     let finish, finishCodex, doc;
     try {
       const flags = ["claude", "copilot"].filter((a) => !on(a)).map((a) => `--no-${a}`);
-      if (!this.prefs.gigacode) flags.push("--no-gigacode");
+      flags.push(this.prefs.gigacode ? "--gigacode-live" : "--no-gigacode");
       if (onlineCopilot && on("copilot") && quotaPrefs(shared).copilotOnline) {
         flags.push("--copilot-quota-network");
         finish = beginCheck(shared, setShared, "copilot");
@@ -504,6 +536,7 @@ export default class Glance {
     if (repoll || JSON.stringify(this.prefs) !== JSON.stringify(prefs)) {
       this.enabled = enabled;
       this.prefs = prefs;
+      if (!prefs.gigacode) this.stopGiga();
       if (!prefs.codexOnline) this.codexOnlineAt = 0;
       if (!prefs.online) this.agy = null;
       if (!prefs.online || !enabled.includes("agy")) this.agyAt = 0;

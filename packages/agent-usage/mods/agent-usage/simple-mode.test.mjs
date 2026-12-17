@@ -58,7 +58,7 @@ test("a shortcut hands off to one compact overlay and toggles it closed", async 
   assert.equal(dialog.render(cx)[0].pct, 13);
   assert.equal(timers.size, 1);
   await dialog.collect(cx);
-  assert.deepEqual(calls, [["node", "--limits"]]);
+  assert.deepEqual(calls, [["node", "--limits", "--gigacode-live"]]);
   open({ overlay: "default" });
   assert.deepEqual(closed, ["default", "default", "small"]);
   assert.equal(opened.length, 1);
@@ -111,7 +111,7 @@ test("Simple mode shares one local Codex check and shows both CLI windows", asyn
   const side = open({ role: "side" });
   const dialog = open({ role: "limits", overlay: "small" });
   await settle();
-  assert.deepEqual(calls, [["node", "--limits", "--codex-quota-network"]]);
+  assert.deepEqual(calls, [["node", "--limits", "--gigacode-live", "--codex-quota-network"]]);
   const rows = dialog.render(cx).filter(row => row.agent === sources.quotaId(cli));
   assert.deepEqual(rows.map(row => row.pct), [21, 29]);
   assert.deepEqual(side.glance.shown.filter(row => row.agent === sources.quotaId(cli)).map(r => r.pct), [21, 29]);

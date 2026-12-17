@@ -43,11 +43,12 @@ import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { layoutOptions, notify, readTextFile, writeTextFile, home, appHome, checking, machines, spaces, panes, agents, theme, settings, shared, setShared, run, props, nextCommand, openOverlay, closeOverlay, window as app } from "herdr";
 import { exec } from "./exec.js";
 import { checkCursor } from "./cursor.js";
-import { prepare, importedViews, onlineViews, weekView, rangeView, yearView, burning, gigaSummary, tokens, weekSpan, RANGES, WEEKDAYS, MONTHS, SCRATCH_KEY, EVAL_BOX, YEAR_WEEKS, COLORS, TOP, shiftDay } from "./reduce.js";
+import { prepare, withLiveGiga, importedViews, onlineViews, weekView, rangeView, yearView, burning, gigaSummary, tokens, weekSpan, RANGES, WEEKDAYS, MONTHS, SCRATCH_KEY, EVAL_BOX, YEAR_WEEKS, COLORS, TOP, shiftDay } from "./reduce.js";
 import { HOUR_MS, localMidnight, nextLocalMidnight, usableStart, WEEK_MS, evenAt, MONTH_MAX_DAYS } from "./pace.js";
 import { verdict, limitBlock, paceWords, levelColor, dayWord, clock, dur, dryAt, byDanger, widgetRows, shortWhen as whenShort } from "./limits.js";
 import { agentIcon } from "./usage-icon.js";
 import { GIGA_PRICE_NOTE, rubEstimate, gigaMetrics, gigaTip, gigaCharts } from "./gigacode.js";
+import { watchGiga } from "./gigacode-live.js";
 import Glance, { publishLimits, DASHBOARD_LIMITS } from "./glance.js";
 import * as alias from "./alias.js";
 import { runRemote } from "./remote-run.js";
@@ -443,6 +444,7 @@ export default class Usage extends View {
 
   close() {
     this.closing = true;
+    this.gigaWatch?.cancel();
     if (this.glance && sidebar === this.glance) {
       this.glance.stop();
       sidebar = null;
@@ -654,6 +656,13 @@ export default class Usage extends View {
       };
       if (!current()) return;
       this.data = data;
+      const localDoc = docs.find(d => d.machine === null)?.doc;
+      this.gigaFolder = localDoc?.gigaWatch;
+      this.gigaNode = localDoc?.gigaNode;
+      if (this.gigaWatch?.ended) this.gigaWatch = null;
+      this.gigaAt = docs[0].doc.at ?? t0;
+      this.gigaRevision = docs[0].doc.gigaRevision;
+      this.fullSnapshot = null;
       this.buildCodexViews(snap, quotaPrefs(shared));
       this.localTz = data.tz;
       this.cache = new Map(RANGES.map((r) => [`${r.id}|`, ranges[r.id]]));
@@ -726,13 +735,56 @@ export default class Usage extends View {
     cx.spawn(async (cx) => { await cx.sleep(0); await this.collect(cx); });
   }
 
+  // The sidebar owns the watch while mounted. A standalone dashboard
+  // without a sidebar takes it over and releases it on close.
+  followGiga(cx, enabled) {
+    const folder = enabled && !sidebar?.timer && this.gigaFolder;
+    if (this.gigaWatch && (this.gigaWatch.folder !== folder || this.gigaWatch.node !== this.gigaNode)) {
+      this.gigaWatch.cancel();
+      this.gigaWatch = null;
+    }
+    if (folder && !this.gigaWatch) {
+      this.gigaWatch = watchGiga(cx, folder, this.gigaNode, () => this.active() && agentOn(shared, "gigacode"), (doc, task) => {
+        this.liveDoc = doc;
+        task.notify();
+      });
+    }
+    const doc = sidebar?.timer ? sidebar.liveDoc : this.liveDoc;
+    if (!enabled || !doc || !this.data || this.busy || this.applyingGiga || doc.at <= this.gigaAt ||
+        doc.gigaRevision === this.gigaRevision) return;
+    const previous = this.data;
+    this.applyingGiga = true;
+    cx.spawn(async task => {
+      try {
+        await task.sleep(0);
+        if (!this.active() || previous !== this.data || !agentOn(shared, "gigacode")) return;
+        const data = withLiveGiga(previous, doc, this.snap.gigaRates);
+        const rv = rangeView(data, this.range, this.filter, doc.at, this.snap.claims);
+        this.data = data;
+        this.gigaAt = doc.at;
+        this.gigaRevision = doc.gigaRevision;
+        this.fullSnapshot ??= this.snap;
+        this.snap = { ...this.snap, projects: data.projects, hasTop: data.top.length > 0, year: yearView(data, doc.at) };
+        this.cache = new Map([[`${this.range}|${this.filter ?? ""}`, rv]]);
+        this.pending.clear();
+        this.version++;
+        this.shapes.clear();
+        this.memo = null;
+        this.linkSig = null;
+      } finally {
+        this.applyingGiga = false;
+        task.notify();
+      }
+    });
+  }
+
   // The figures of the range shown, for the filter; worked out in a task the first time.
   // A filter is only taken once the rows are here (toggle()), so it never shows unfiltered.
   ensure(cx) {
     const k = `${this.range}|${this.filter ?? ""}`;
     const v = this.cache.get(k);
     if (v) return v;
-    if (!this.filter || !this.data) return this.snap?.ranges?.[this.range] ?? null;
+    if ((!this.filter && !this.fullSnapshot) || !this.data) return this.snap?.ranges?.[this.range] ?? null;
     if (!this.pending.has(k)) {
       this.pending.add(k);
       const { range, filter, data } = this;
@@ -889,7 +941,8 @@ export default class Usage extends View {
     cx.notify();
     if (!this.snap || checking()) return;
     this.snap = { ...this.snap, folds: f };
-    const snap = this.snap;
+    // Only persist a consistent snapshot of all periods and the year.
+    const snap = this.fullSnapshot ? { ...this.fullSnapshot, folds: f } : this.snap;
     cx.spawn(async () => { await this.save(snap); });
   }
 
@@ -2019,7 +2072,7 @@ export default class Usage extends View {
       row.child(tab);
     });
     if (rv?.from != null && lay.W >= 990) {
-      const end = this.snap.at;
+      const end = this.fullSnapshot ? this.data.now : this.snap.at;
       const year = new Date(end).getFullYear(), firstYear = new Date(rv.from).getFullYear();
       const first = date(rv.from) + (firstYear === year ? "" : " " + firstYear);
       const last = date(end) + " " + year;
@@ -2716,6 +2769,7 @@ export default class Usage extends View {
     const t = theme();
     const enabled = agentsOn(shared);
     this.followSettings(cx, enabled);
+    this.followGiga(cx, enabled.includes("gigacode"));
     this.followCodex(cx);
     const root = v_flex().id("usage").size_full().min_h(0).bg(t.popover).text_color(t.foreground).text_size(BODY)
       .track_focus(this.handle).tab_index(0).tab_stop(false)

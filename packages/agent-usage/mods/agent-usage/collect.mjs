@@ -16,6 +16,7 @@
 //   --docker-timeout <ms>  how long docker may take to answer (default 3000; a copy gets 10 times that)
 //   --pretty        indent the JSON
 //   --limits        local quota files, caches and GigaCode totals, optional Codex and Copilot checks
+//   --gigacode-live  just local GigaCode changes, or include incremental chat reads with --limits
 //   --cursor-cycle <ms>    return cycle-specific matches for Cursor CLI session metadata
 //   --no-quotas     skip local quota files (for connected machines)
 //   --codex-quota-network    allow Codex CLI to read ChatGPT account limits online
@@ -232,6 +233,7 @@ function parseArgs(argv) {
     else if (a === '--docker-timeout') { o.dockerTimeout = Number(val()); if (!Number.isFinite(o.dockerTimeout) || o.dockerTimeout <= 0) throw new Error('--docker-timeout needs a number of ms'); }
     else if (a === '--pretty') o.pretty = true;
     else if (a === '--limits') o.limits = true;
+    else if (a === '--gigacode-live') o.gigaLive = true;
     else if (a === '--help' || a === '-h') o.help = true;
     else throw new Error(`unknown flag ${argv[i]}`);
   }
@@ -304,18 +306,21 @@ function matchLines(data, needles, onLine) {
 }
 
 // The plain Node prefilter: reads a file in large pieces and decodes only the lines that match.
-function scanFile(file, needles, onLine) {
+function scanFile(file, needles, onLine, cursor = null) {
   let fd;
   try { fd = fs.openSync(file, 'r'); } catch { return; }
   const CH = 1 << 20;
-  const buf = Buffer.allocUnsafe(CH);
+  const buf = Buffer.allocUnsafe(cursor ? Math.max(1, Math.min(CH, cursor.size - cursor.offset)) : CH);
   let pending = [];
   const emit = (data) => matchLines(data, needles, (s, e) => onLine(data.toString('utf8', s, e)));
   try {
     for (;;) {
       let n;
-      try { n = fs.readSync(fd, buf, 0, CH, null); } catch { break; }
+      const length = cursor ? Math.min(buf.length, cursor.size - cursor.offset) : CH;
+      if (length <= 0) break;
+      try { n = fs.readSync(fd, buf, 0, length, cursor?.offset ?? null); } catch { break; }
       if (n === 0) break;
+      if (cursor) cursor.offset += n;
       const chunk = buf.subarray(0, n);
       const last = chunk.lastIndexOf(10);
       if (last < 0) { pending.push(Buffer.from(chunk)); continue; }
@@ -325,7 +330,16 @@ function scanFile(file, needles, onLine) {
       emit(data);
       if (last + 1 < n) pending.push(Buffer.from(chunk.subarray(last + 1)));
     }
-    if (pending.length) emit(Buffer.concat(pending));
+    if (pending.length) {
+      const tail = Buffer.concat(pending);
+      // A writer may still be appending the last event. Retry a partial line
+      // from disk next time without caching any of the chat text.
+      if (cursor) {
+        try { JSON.parse(tail.toString('utf8')); }
+        catch { cursor.offset -= tail.length; return; }
+      }
+      emit(tail);
+    }
   } finally {
     fs.closeSync(fd);
   }
@@ -1129,25 +1143,73 @@ function gigaBillable(models) {
   return counts;
 }
 
-// A transcript that hasn't made it into usage_record.jsonl yet. Reconstruct
-// only the counters from system telemetry, never assistant messages as well.
-function gigaTranscript(file) {
-  let first, last, lastEvent;
-  const models = Object.create(null);
-  const tools = { totalCalls: 0, totalSuccess: 0, byName: Object.create(null) };
-  const files = { linesAdded: 0, linesRemoved: 0 };
+// Check the bytes just before a saved offset in case a file was rewritten.
+function gigaAnchor(file, offset) {
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+    const buf = Buffer.alloc(Math.min(128, offset));
+    if (fs.readSync(fd, buf, 0, buf.length, offset - buf.length) !== buf.length) return null;
+    return createHash('sha256').update(buf).digest('hex');
+  } catch { return null; }
+  finally { if (fd != null) fs.closeSync(fd); }
+}
+
+// A snapshot already includes responses through its timestamp. Seed the
+// counters from it, then count only the later events of a resumed session.
+const gigaBase = saved => saved ? createHash('sha256').update(JSON.stringify(saved)).digest('base64url') : null;
+
+function gigaTranscript(file, st, prior, records, key, now) {
+  const identity = st.dev + ':' + st.ino;
+  let chat;
+  if (prior?.identity === identity && prior.base === gigaBase(records.get(prior.key)) &&
+      prior.offset <= st.size && prior.ts <= now && !(prior.retryAt <= now)) {
+    if (prior.size === st.size && prior.mtime === st.mtimeMs) return prior;
+    if (st.size > prior.size && prior.anchor && gigaAnchor(file, prior.offset) === prior.anchor) chat = { ...prior };
+  }
+  chat ??= { identity, offset: 0, base: null, ts: 0, models: {},
+    tools: { totalCalls: 0, totalSuccess: 0, byName: {} }, files: { linesAdded: 0, linesRemoved: 0 } };
+  chat.size = st.size;
+  chat.mtime = st.mtimeMs;
+  const { tools, files } = chat;
+  const models = chat.models = Object.assign(Object.create(null), chat.models);
+  tools.byName = Object.assign(Object.create(null), tools.byName);
   const num = gigaNumber;
   scanFile(file, [Buffer.from('"timestamp"')], line => {
-    last = line;
-    if (first && !line.includes('"ui_telemetry"')) return;
+    if (chat.key && !line.includes('"ui_telemetry"')) return;
     let r;
     try { r = JSON.parse(line); } catch { return; }
-    if (!r?.sessionId) return;
-    first ??= { sessionId: r.sessionId, timestamp: r.timestamp, cwd: r.cwd };
+    if (typeof r?.sessionId !== 'string' || !r.sessionId) return;
+    const ts = Date.parse(r.timestamp);
+    if (!Number.isFinite(ts)) return;
+    if (!chat.key) {
+      chat.key = key(r.sessionId);
+      chat.start = ts;
+      chat.project = typeof r.cwd === 'string' ? r.cwd : '/';
+      chat.base = gigaBase(records.get(chat.key));
+    }
     if (r.type !== 'system' || r.subtype !== 'ui_telemetry') return;
-    lastEvent = r.timestamp;
+    const saved = records.get(chat.key);
+    if (ts <= (saved?.ts ?? 0)) return;
     const e = r.systemPayload?.uiEvent;
     const kind = String(e?.['event.name']).split('.').pop();
+    if (!['tool_call', 'api_response', 'api_error'].includes(kind)) return;
+    if (ts > now) {
+      chat.retryAt = Math.min(chat.retryAt ?? ts, ts);
+      return;
+    }
+    if (saved && !chat.ts) {
+      chat.project = saved.project;
+      chat.start = Math.min(chat.start, saved.ts - saved.session.durationMs);
+      for (const m of saved.models) models[m.model] = { requests: m.n, inputTokens: m.in + m.cr,
+        outputTokens: m.out, cachedTokens: m.cr, totalTokens: tokSum(m), thoughtsTokens: m.thoughts, totalLatencyMs: m.latencyMs };
+      tools.totalCalls = saved.session.calls;
+      tools.totalSuccess = saved.session.success;
+      for (const t of saved.session.tools) tools.byName[t.name] = { count: t.calls, success: t.success, totalDurationMs: t.ms };
+      files.linesAdded = saved.session.added;
+      files.linesRemoved = saved.session.removed;
+    }
+    chat.ts = Math.max(chat.ts, ts);
     if (kind === 'tool_call' && typeof e.function_name === 'string') {
       const t = tools.byName[e.function_name] ??= { count: 0, success: 0, totalDurationMs: 0 };
       t.count++; tools.totalCalls++;
@@ -1167,13 +1229,9 @@ function gigaTranscript(file) {
       m.thoughtsTokens += num(e.thoughts_token_count);
       m.totalTokens += num(e.total_token_count) || num(e.input_token_count) + num(e.output_token_count);
     }
-  });
-  if (!first || !Object.keys(models).length) return null;
-  const startTime = Date.parse(first.timestamp);
-  let timestamp = Date.parse(lastEvent);
-  try { timestamp = Date.parse(JSON.parse(last).timestamp) || timestamp; } catch {}
-  return { version: 1, sessionId: first.sessionId, project: first.cwd, startTime,
-    timestamp: timestamp || startTime, durationMs: timestamp - startTime, models, tools, files };
+  }, chat);
+  chat.anchor = gigaAnchor(file, chat.offset);
+  return chat;
 }
 
 function gigaRecord(r, now) {
@@ -1223,16 +1281,19 @@ function readGigaCode(root, now, stateDir, light) {
     if (s) records.set(key(r.sessionId), s);
   });
 
-  // The one-minute widget never opens chats. Cache only the missing sessions'
-  // counters from the last full scan, superseded as soon as the CLI saves them.
+  // Plain --limits can still use the last anonymous counters without opening chats.
   const cache = stateDir && path.join(stateDir, 'gigacode.json');
-  const live = [];
+  const saved = cache && readJson(cache);
   if (light) {
-    const saved = cache && readJson(cache);
     if (saved?.root === key('') && Array.isArray(saved.live)) {
-      for (const s of saved.live) if (s?.ts <= now && !records.has(s.key)) records.set(s.key, s);
+      for (const s of saved.live) if (s?.ts <= now && gigaBase(records.get(s.key)) === (s.base ?? null)) records.set(s.key, s);
     }
   } else {
+    const index = stateDir && path.join(stateDir, 'gigacode-chats.json');
+    const previous = index && readJson(index);
+    const old = previous?.root === key('') ? previous.chats ?? {} : {};
+    const chats = {}, live = [];
+    let changed = false;
     const entries = dir => {
       try { return fs.readdirSync(dir, { withFileTypes: true }); } catch { return []; }
     };
@@ -1240,24 +1301,29 @@ function readGigaCode(root, now, stateDir, light) {
     const since = records.size ? now - 35 * 86400000 : 0; // /stats live history horizon
     for (const p of entries(projects)) {
       if (!p.isDirectory()) continue;
-      const chats = path.join(projects, p.name, 'chats');
-      for (const f of entries(chats)) {
+      const dir = path.join(projects, p.name, 'chats');
+      for (const f of entries(dir)) {
         if (!f.isFile() || !f.name.endsWith('.jsonl') || f.name.endsWith('.ledger.jsonl')) continue;
-        if (records.has(key(path.basename(f.name, '.jsonl')))) continue;
-        const file = path.join(chats, f.name);
+        const file = path.join(dir, f.name);
         const st = stat(file);
         if (!st || st.mtimeMs < since) continue;
-        const r = gigaTranscript(file);
-        const s = gigaRecord(r, now);
-        if (!s || records.has(key(r.sessionId))) continue;
-        const id = key(r.sessionId);
-        records.set(id, s);
-        live.push({ key: id, ts: s.ts, n: s.n, T: s.T, billable: s.billable });
+        const id = key(file);
+        const chat = gigaTranscript(file, st, old[id], records, key, now);
+        if (old[id] !== chat) changed = true;
+        chats[id] = chat;
+        if (!chat.ts) continue;
+        const s = gigaRecord({ version: 1, sessionId: chat.key, timestamp: chat.ts, project: chat.project,
+          durationMs: chat.ts - chat.start, models: chat.models, tools: chat.tools, files: chat.files }, now);
+        if (!s || s.ts <= (records.get(chat.key)?.ts ?? 0)) continue;
+        records.set(chat.key, s);
+        live.push({ key: chat.key, base: chat.base, ts: s.ts, n: s.n, T: s.T, billable: s.billable });
       }
     }
-    if (cache && (live.length || exists(cache))) {
+    if (cache && (changed || Object.keys(old).length !== Object.keys(chats).length ||
+        (live.length || saved) && JSON.stringify(saved?.live) !== JSON.stringify(live))) {
       try {
         fs.mkdirSync(stateDir, { recursive: true });
+        writeAtomic(index, { root: key(''), chats });
         writeAtomic(cache, { root: key(''), live });
       } catch (e) { process.stderr.write(`collect: GigaCode summary not kept: ${e.message}\n`); }
     }
@@ -2924,9 +2990,7 @@ function finish(col, sources, home, now, evals = null, cpCache = [], openCode = 
 
   const outRows = [...rows.values()].map((r) => ({ ...r, cost: r.cost === null ? null : round6(r.cost) }));
   const outSess = [...sessRows.values()].map(({ ids, ...r }) => ({ ...r, n: ids.size }));
-  const d = new Date(now);
-  const quarter = new Date(d.getFullYear(), d.getMonth() - d.getMonth() % 3, 1).getTime();
-  const topFrom = Math.min(quarter, now - TOP_DAYS * 86400000);
+  const topFrom = topSince(now);
   const candidates = tops.filter(x => x.last >= topFrom && x.last <= now);
   const punchOut = [...punch.values()].filter((p) => p.n > 0).sort((a, b) => a.dow - b.dow || a.h - b.h).map((p) => ({ ...p, cost: round6(p.cost) }));
   let punchDays = 0;
@@ -3549,7 +3613,13 @@ function cmp(a, b) {
   return 0;
 }
 
-const HELP = `usage: node collect.mjs [--home <dir>] [--state <dir> | --no-state] [--no-rg] [--now <ms>] [--no-devcontainers] [--no-claude] [--no-codex] [--no-copilot] [--no-opencode] [--no-agy] [--no-gigacode] [--cursor-cycle <ms>] [--no-quotas] [--docker-timeout <ms>] [--pretty] [--limits | --agy-limits] [--agy-quota-network] [--copilot-quota-network] [--codex-quota-network]\n`;
+const HELP = `usage: node collect.mjs [--home <dir>] [--state <dir> | --no-state] [--no-rg] [--now <ms>] [--no-devcontainers] [--no-claude] [--no-codex] [--no-copilot] [--no-opencode] [--no-agy] [--no-gigacode] [--gigacode-live] [--cursor-cycle <ms>] [--no-quotas] [--docker-timeout <ms>] [--pretty] [--limits | --agy-limits] [--agy-quota-network] [--copilot-quota-network] [--codex-quota-network]\n`;
+
+function topSince(now) {
+  const d = new Date(now);
+  const quarter = new Date(d.getFullYear(), d.getMonth() - d.getMonth() % 3, 1).getTime();
+  return Math.min(quarter, now - TOP_DAYS * 86400000);
+}
 
 async function main(argv) {
   const t0 = Date.now();
@@ -3562,6 +3632,28 @@ async function main(argv) {
   // The widget polls Agy separately. Never let the ordinary --limits poll start its command.
   const on = (agent) => !opt.off.includes(agent);
   const customHome = opt.home !== null;
+  const gigaRoot = expandHome(!customHome && (process.env.GIGACODE_HOME || process.env.QWEN_HOME) || path.join(home, '.gigacode'), home);
+  const giga = on('gigacode') && !opt.agyLimits ? readGigaCode(gigaRoot, now, stateDir, opt.limits && !opt.gigaLive) : null;
+  const activity = giga?.days?.length ? { gigacode: giga.days } : {};
+  if (giga && (!opt.limits || opt.gigaLive) && isDir(gigaRoot)) {
+    activity.gigaWatch = gigaRoot === path.join(home, '.gigacode') ? true : path.resolve(gigaRoot);
+    activity.gigaNode = process.execPath;
+  }
+  if (giga?.records.size && (!opt.limits || opt.gigaLive)) {
+    activity.gigaRevision = createHash('sha256').update(JSON.stringify([...giga.records.values()])).digest('base64url');
+  }
+  if (opt.gigaLive && !opt.agyLimits) {
+    const rows = [], sessions = [], top = [];
+    if (giga?.records.size) appendGigaCode(giga.records, {
+      hourlyFrom: dayShift(localParts(now).d, -(HOURLY_DAYS - 1)), topFrom: topSince(now),
+      tops: top, mapProject: projectMapper([], herdrWorktrees(home)),
+    }, rows, sessions);
+    if (!opt.limits) {
+      process.stdout.write(JSON.stringify({ v: V, at: now, ...activity, rows, sessions, top }) + '\n');
+      return;
+    }
+    if (giga) activity.gigaDetail = { rows, sessions, top };
+  }
   // Read once, under the history lock after slow commands and scans. A widget poll
   // may have saved a newer reading meanwhile. Without state, read at output time.
   const quotaDir = opt.quotas && !opt.agyLimits && path.join(home, '.local', 'state', 'herdr-usage', 'quotas');
@@ -3584,9 +3676,6 @@ async function main(argv) {
   const cacheAt = readCache ? opt.now ?? Date.now() : undefined;
   const cpCache = readCache ? readCopilotCache(copilotCacheFile(home, !customHome)) : [];
   const online = { ...codexCheck, ...(freshCopilot && { copilotOnline: freshCopilot }) };
-  const gigaRoot = !customHome && (process.env.GIGACODE_HOME || process.env.QWEN_HOME) || path.join(home, '.gigacode');
-  const giga = on('gigacode') && !opt.agyLimits ? readGigaCode(expandHome(gigaRoot, home), now, stateDir, opt.limits) : null;
-  const activity = giga?.days?.length ? { gigacode: giga.days } : {};
   if (opt.limits || opt.agyLimits) {
     const limits = on('claude') && !opt.agyLimits ? claudeLimits(home) : null;
     if (stateDir && (limits || agyLim || (quotaDir && exists(quotaDir)))) {
