@@ -137,6 +137,14 @@ function focusFile(pane) {
   run("files-code.reopen");
 }
 
+function focusTreeFile(space, pane) {
+  // Keep an existing editor (including its draft) in its original tab.
+  const shown = unpinnedFilePane(space.tabs.find(t => t.active));
+  const replace = shown && shown.tab !== pane.tab && fileIndex()[shown.pane]?.diff;
+  focusFile(pane);
+  if (replace) run("tab.close", { id: shown.tab });
+}
+
 const diffName = doc => absolute(doc.root, doc.file) + " (" + revision(doc.diff) + ")";
 
 function sourceLocation(previous) {
@@ -158,15 +166,30 @@ function openDiff(doc, cx) {
   if (existing) {
     run("pane.focus", { pane: existing.pane });
     run("files-code.refresh_diff");
-  } else openTab(space, { path: diffName(doc), props: doc }, { focus: true, kind: "pinned" }, cx);
+    return;
+  }
+  // Leave the comparison unmarked so only the active one can be reused.
+  openTab(space, { path: diffName(doc), props: doc }, { focus: true }, cx);
 }
 
 // As in VS Code, a clicked file opens as a preview that the next click reuses;
 // dragging it to the tab bar, double-clicking or editing pins it. Unmarked file
-// tabs (from before) are reused only while shown. { [tab]: { space, kind } }
+// tabs are reused only while shown. { [tab]: { space, kind } }
 const tabKinds = () => shared("files-code.tabs") ?? {};
 // The tree's drag in progress; the tab bar (code-tabs) drops it into a new tab.
 const DRAG = Symbol.for("herdr.files-code.drag");
+
+// Older versions pinned every comparison automatically. Clear only those
+// marks once, before the tab bar starts accepting explicit pins on diffs.
+function enableDiffPreviews() {
+  if (shared("files-code.diff-previews")) return;
+  const docs = fileIndex(), marks = { ...tabKinds() };
+  for (const p of panes()) {
+    if (docs[p.pane]?.diff && marks[p.tab]?.kind === "pinned") delete marks[p.tab];
+  }
+  setShared("files-code.tabs", marks);
+  setShared("files-code.diff-previews", true);
+}
 
 function markTab(spaceId, tabId, kind) {
   const all = spaces(), next = {};
@@ -180,15 +203,20 @@ function markTab(spaceId, tabId, kind) {
   setShared("files-code.tabs", next);
 }
 
-// A lone unpinned file pane without unsaved edits; terminals and agents never qualify.
+function unpinnedFilePane(tab) {
+  if (!tab || tabKinds()[tab.id]?.kind === "pinned") return null;
+  const own = panes().filter(p => p.tab === tab.id);
+  return own.length === 1 && own[0].mod === "files-code" ? own[0] : null;
+}
+
 function reusable(space, tab) {
-  const own = tab ? panes().filter(p => p.tab === tab.id) : [];
-  if (own.length !== 1 || own[0].mod !== "files-code" || tabKinds()[tab.id]?.kind === "pinned") return false;
-  const view = [...editors].find(v => v.paneId === own[0].pane);
+  const pane = unpinnedFilePane(tab);
+  if (!pane) return false;
+  const view = [...editors].find(v => v.paneId === pane.pane);
   if (view) return !view.edit?.dirty && !view.edit?.saving;
+  const doc = fileIndex()[pane.pane];
+  if (doc?.diff) return Boolean(tab.active);
   // Not mounted since the app started: a draft from an earlier session still counts.
-  const doc = fileIndex()[own[0].pane];
-  if (doc?.diff) return false;
   return !readDraft("edit-draft:" + JSON.stringify(doc ? [doc.on, absolute(doc.root, doc.file)] : [space.machine, tab.name]));
 }
 
@@ -269,6 +297,7 @@ export default class Files extends View {
     const options = props();
     if (options?.sourceControl || options?.diff) {
       if (checking()) return;
+      enableDiffPreviews();
       loadProjectIcons(cx);
       const open = ({ root, on, file }, cx, line = 0) => {
         const space = activeSpace();
@@ -485,7 +514,7 @@ export default class Files extends View {
     this.requestedFile = key;
     const existing = filePane(space, path, on);
     if (existing && [...editors].some(view => view.paneId === existing.pane && (view.edit || view.fileError))) {
-      focusFile(existing);
+      focusTreeFile(space, existing);
       if (pin) markTab(space.id, existing.tab, "pinned");
       return;
     }
@@ -528,7 +557,7 @@ export default class Files extends View {
         cx.timer.after(3000, () => { if (readyFile === request) readyFile = null; });
       }
       if (pane) {
-        if (focus) focusFile(pane);
+        if (focus) focusTreeFile(space, pane);
         if (request.pin) markTab(space.id, pane.tab, "pinned");
       } else if (focus) {
         openTab(space, request, { focus, replace: previewTab(space), kind: request.pin ? "pinned" : "preview" }, cx);

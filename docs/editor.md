@@ -47,7 +47,8 @@ Click a marker beside the line numbers to review a change in the editor. The arr
 
 Click **Changes** in the tab bar. Each repository has its own branch, commit message and file groups. The panel reads saved files on the project machine. Save editor changes first.
 
-- Click a file under **Changes** to compare the index with the working tree. **Staged Changes** compares HEAD with the index. A partially staged file appears in both groups. Each comparison opens in a separate read-only tab. Click the file icon in the toolbar to edit the working copy.
+- Click a file under **Changes** to compare the index with the working tree. **Staged Changes** compares HEAD with the index. A partially staged file appears in both groups. Click the file icon in the toolbar to edit the working copy.
+- Each comparison opens in a read-only preview tab. Opening a file from **Files** replaces the active comparison. If the file is already open, its editor gets focus and the comparison closes. Double-click the comparison tab to keep it open.
 - The left column shows the old lines in red and the right shows the new lines in green. The columns scroll together. Use the arrows or **Alt+F3** and **Shift+Alt+F3** to move between changes.
 - Hover over a file and click **+** to stage it or **−** to unstage it. The group buttons act on the entire repository. For modified text files, the same controls between the columns act on one block. To discard a change on disk, select its colored row, click the revert icon and confirm. Discarding on disk cannot be undone in the editor.
 - Enter a message and click **Commit** to commit staged changes. With nothing staged, confirm **Commit All** to include unstaged and untracked files. The dropdown also offers **Commit All** when some files are staged. Commits stay local to the project machine.

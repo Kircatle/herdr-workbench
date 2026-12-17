@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { realpathSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { functionsFrom } from "./mod-view.mjs";
+import { events, functionsFrom } from "./mod-view.mjs";
 
 const folder = new URL("../packages/editor/mods/files-code/", import.meta.url);
 const { parsePatch, wrapRows } = functionsFrom(new URL("split-diff.js", folder), {}, ["parsePatch", "wrapRows"]);
@@ -258,4 +258,96 @@ test("opening a comparison again focuses it, and Open File still targets the edi
   assert.equal(calls[0][1].pane, "p1");
   assert.equal(filePane(space, "/project/file.js", null).pane, "p2");
   assert.equal(reusable(space, space.tabs[0]), false);
+});
+
+function treeWithComparison() {
+  const { cx, settle } = events();
+  cx.timer = { after() {} };
+  const root = "/project", space = { active: true, id: "s", folder: root, tabs: [{ id: "old", active: true }] };
+  const panes = [{ pane: "old", tab: "old", mod: "files-code" }];
+  const state = {
+    "files-code.tabs": { old: { space: space.id, kind: "preview" } },
+    "files-code.documents": { old: { root, file: "old.js", on: null } },
+  };
+  const host = {
+    View: class {}, spaces: () => [space], panes: () => panes,
+    focused: () => ({ space: space.id, pane: space.tabs.find(t => t.active).id }),
+    shared: key => state[key], setShared: (key, value) => { state[key] = value; },
+    pathKey: p => p, absolute: (base, file) => base + "/" + file, revision: () => "Working Tree",
+    readDraft: () => null, readTextFile: async () => "contents",
+    run(cmd, args) {
+      const tabs = space.tabs;
+      if (cmd === "tab.new") {
+        const id = args.props.diff ? "diff" : "file";
+        if (args.focus) tabs.forEach(t => { t.active = false; });
+        tabs.push({ id, name: args.name, active: args.focus });
+        panes.push({ pane: id, tab: id, mod: args.mod });
+        state["files-code.documents"][id] = args.props;
+      } else if (cmd === "tab.move" || cmd === "tab.close") {
+        const [tab] = tabs.splice(tabs.findIndex(t => t.id === args.id), 1);
+        if (cmd === "tab.move") tabs.splice(args.index - 1, 0, tab);
+      } else if (cmd === "pane.focus") {
+        tabs.forEach(t => { t.active = t.id === args.pane; });
+      } else assert.equal(cmd, "files-code.reopen");
+    },
+  };
+  const { Files, openDiff, previewTab, location, editors, enableDiffPreviews } = functionsFrom(new URL("main.js", folder), host,
+    ["Files", "openDiff", "previewTab", "location", "editors", "enableDiffPreviews"]);
+  openDiff({ root, on: null, file: "changed.js", diff: { kind: "working" } }, cx);
+  space.tabs.push({ id: "terminal" });
+  const tree = new Files();
+  tree.context = location();
+  tree.context.key = JSON.stringify(tree.context);
+  return { tree, cx, settle, space, panes, state, editors, enableDiffPreviews, preview: () => previewTab(space) };
+}
+
+test("a tree click replaces the active comparison in place and leaves an older preview open", async () => {
+  for (const file of ["other.js", "changed.js"]) {
+    const { tree, cx, settle, space, state } = treeWithComparison();
+    tree.openFile(file, cx);
+    await settle();
+    assert.deepEqual(space.tabs.map(t => t.id), ["old", "file", "terminal"]);
+    assert.equal(space.tabs[1].active, true);
+    assert.equal(space.tabs[1].name, "/project/" + file);
+    assert.equal(state["files-code.documents"].file.diff, undefined);
+    assert.equal(state["files-code.tabs"].file.kind, "preview");
+  }
+});
+
+test("a background, pinned or split comparison stays open when choosing a tree preview", () => {
+  const { space, panes, state, preview } = treeWithComparison();
+  const [, diff, terminal] = space.tabs;
+  diff.active = false;
+  terminal.active = true;
+  assert.notEqual(preview()?.id, diff.id);
+  diff.active = true;
+  terminal.active = false;
+  panes.push({ tab: diff.id, pane: "split" });
+  assert.notEqual(preview()?.id, diff.id);
+  panes.pop();
+  state["files-code.tabs"].diff = { space: space.id, kind: "pinned" };
+  assert.notEqual(preview()?.id, diff.id);
+});
+
+test("selecting an open file from the tree focuses its editor and closes only the active comparison", async () => {
+  for (const mounted of [true, false]) {
+    const { tree, cx, settle, space, editors } = treeWithComparison();
+    if (mounted) editors.add({ paneId: "old", edit: { dirty: true } });
+    tree.openFile("old.js", cx);
+    await settle();
+    assert.deepEqual(space.tabs.map(t => t.id), ["old", "terminal"]);
+    assert.equal(space.tabs[0].active, true);
+  }
+});
+
+test("migrating automatic comparison pins preserves file pins and later manual comparison pins", () => {
+  const { state, space, enableDiffPreviews } = treeWithComparison();
+  const pin = { space: space.id, kind: "pinned" };
+  state["files-code.tabs"] = { old: pin, diff: pin };
+  enableDiffPreviews();
+  assert.equal(state["files-code.tabs"].old.kind, "pinned");
+  assert.equal(state["files-code.tabs"].diff, undefined);
+  state["files-code.tabs"].diff = pin;
+  enableDiffPreviews();
+  assert.equal(state["files-code.tabs"].diff.kind, "pinned");
 });
