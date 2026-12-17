@@ -2,9 +2,10 @@
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, home, shared, setShared, window as app } from "herdr";
 import { QUOTA_AGENTS, ONLINE_QUOTAS, agentOn } from "./usage-agents.js";
-import { settingsSources, ONLINE_CHECKS, copilotTarget, hostName, HIDDEN_QUOTAS, QUOTA_LINKS, quotaPrefs, quotaId, subscriptionName, linkTargets, cliId, isCli, isCodexCli, pollReadings } from "./subscriptions.js";
+import { settingsSources, ONLINE_CHECKS, copilotTarget, hostName, HIDDEN_QUOTAS, GIGACODE_CHARTS, QUOTA_LINKS, quotaPrefs, quotaId, subscriptionName, linkTargets, cliId, isCli, isCodexCli, pollReadings } from "./subscriptions.js";
 import { simpleMode } from "./usage-mode.js";
 import { button, caption, pathRow, row, section, toggle } from "./settings-ui.js";
+import GigaSettings from "./settings-gigacode.js";
 
 function change(key, id, value) {
   const next = { ...shared(key) };
@@ -114,6 +115,7 @@ function linkPage(view, t, source, targets, cache, prefs, name) {
 }
 
 export function subscriptionSettings(view, t, cx) {
+  if (view.setup === "gigacode") return (view.giga ??= new GigaSettings()).render(view, t);
   if (view.guide || view.setup === "claude" || view.setup === "pi") return localSetup(view, t);
   const prefs = quotaPrefs(shared);
   const name = id => subscriptionName(id, prefs.masked);
@@ -154,7 +156,7 @@ export function subscriptionSettings(view, t, cx) {
   }
   const content = v_flex().w_full().gap(22);
   const simple = view.helpers?.simple !== false && simpleMode(shared);
-  const views = simple ? "limits dialog and sidebar" : "dashboard and sidebar";
+  const views = simple ? "Agent usage dialog and sidebar" : "dashboard and sidebar";
   const visibility = id => labeledSwitch(t, "visible-" + id, "Show", "Show " + name(id) + " on the " + views,
     prefs.hidden[id] !== true, () => change(HIDDEN_QUOTAS, id, !prefs.hidden[id]));
   const setupLink = (id, label) => button(t, "setup-" + id, label, cx => {
@@ -162,10 +164,10 @@ export function subscriptionSettings(view, t, cx) {
     view.handle?.focus();
     cx.notify();
   });
-  const subs = section(t, simple ? "Limits dialog and sidebar" : "Dashboard and sidebar", simple
+  const subs = section(t, simple ? "Agent usage dialog and sidebar" : "Dashboard and sidebar", simple
     ? "Hidden limits still update. Simple mode checks only this computer. Returning to the dashboard also allows online checks on connected machines."
     : "Hidden limits still update. Online checks run here and on connected machines. They’re off by default.",
-    controls([setupLink("claude", "Set up Claude"), setupLink("pi", "Set up Pi")]));
+    controls([setupLink("claude", "Set up Claude"), setupLink("pi", "Set up Pi"), setupLink("gigacode", "Set up GigaCode")]));
   for (const a of QUOTA_AGENTS) {
     const reading = readings.find(r => r.id === a.id);
     const resets = [reading?.week, reading?.fiveHour, ...(reading?.shorts ?? []), reading, ...Object.values(reading?.free ?? {})]
@@ -194,6 +196,15 @@ export function subscriptionSettings(view, t, cx) {
     actions.push(visibility(a.id));
     subs.child(row(t, online?.name ?? a.name, detail, controls(actions), a.id));
   }
+  const gigaDetail = agentOn(shared, "gigacode")
+    ? "Dashboard charts follow the selected period and project. Use Set up GigaCode for model prices and the sidebar period."
+    : "To read this agent, turn it on in Collection.";
+  subs.child(row(t, "GigaCode", gigaDetail, controls([
+    labeledSwitch(t, "gigacode-charts", "Charts", "Show GigaCode charts on the dashboard",
+      shared(GIGACODE_CHARTS) !== false, () => setShared(GIGACODE_CHARTS, shared(GIGACODE_CHARTS) === false)),
+    labeledSwitch(t, "visible-gigacode", "Show in sidebar", "Show GigaCode in the Agent usage sidebar and Simple mode",
+      prefs.hidden.gigacode !== true, () => change(HIDDEN_QUOTAS, "gigacode", !prefs.hidden.gigacode)),
+  ]), "gigacode"));
   const accounts = section(t, "Additional sources",
     simple ? "To refresh local limits, open Agent Usage and press R. Link only apps that use the same account."
       : "To refresh, press R in Agent Usage. Link only sources for the same account.");

@@ -4,15 +4,23 @@
 import { agentOn, CODEX_QUOTA_NETWORK, AGY_QUOTA_NETWORK, COPILOT_QUOTA_NETWORK, agentOf, QUOTA_AGENTS } from "./usage-agents.js";
 import { project, machine } from "./alias.js";
 import { cursorPrefs } from "./cursor.js";
+import { simpleMode } from "./usage-mode.js";
+import { GIGA_PERIOD, GIGA_RATES, gigaRates } from "./gigacode-prices.js";
 
 export const HIDDEN_QUOTAS = "agent-usage.hiddenQuotas";
+export const GIGACODE_CHARTS = "agent-usage.gigacodeCharts";
 export const QUOTA_LINKS = "agent-usage.quotaLinks";
 export const CODEX_SOURCES = "agent-usage.codexSources";
 const codexEnabled = shared => shared(CODEX_QUOTA_NETWORK) === true && agentOn(shared, "codex");
 export function quotaPrefs(shared) {
   const codexOnline = codexEnabled(shared);
+  const gigacode = agentOn(shared, "gigacode");
   return {
     ...cursorPrefs(shared),
+    gigacode,
+    gigaPeriod: shared(GIGA_PERIOD) ?? "week",
+    gigaRates: gigacode ? gigaRates(shared(GIGA_RATES)) : undefined,
+    localOnly: simpleMode(shared),
     codexOnline,
     // Storage is ordered by recency. Keep the display order stable across polls.
     codexSources: codexOnline ? [...(shared(CODEX_SOURCES) ?? [])].sort((a, b) =>
@@ -280,7 +288,7 @@ export function linkedViewAt(view, now) {
 // Online permission is independent of visibility. If a collector was started with
 // different permissions or links, its answer must not replace the current one.
 export function collectionKey(agents, prefs) {
-  return JSON.stringify([agents, prefs.online, prefs.copilotOnline, prefs.codexOnline, prefs.links, prefs.cursorBudget?.history?.revision ?? null]);
+  return JSON.stringify([agents, prefs.online, prefs.copilotOnline, prefs.codexOnline, prefs.links, prefs.cursorBudget?.history?.revision ?? null, prefs.gigaRates]);
 }
 
 export function quotaFlags(agents, prefs) {
@@ -353,6 +361,7 @@ export function settingsSources(shared) {
     limits.quotas = poll.quotas;
   }
   const scanAt = limits.scanAt ?? limits.at ?? 0;
+  if (poll.gigacodeAt > scanAt) limits.gigacode = poll.gigacode;
   // An empty scan can supersede a removed user cache. A session-only
   // observation (no cache key) survives the client closing.
   if (!limits.copilot && poll.copilot && !poll.copilot.cacheKey) limits.copilot = poll.copilot;

@@ -481,13 +481,14 @@ test("a sidebar with zero agents renders independent forecast text next to the b
     div, v_flex: div, h_flex: div, svg: div, levelColor, layout: () => ({id: "sidebar", size: {px: 248}}) });
   mod.render(cx);
   assert.equal(words.filter(x => x.startsWith("heading for ")).length, 3);
+  assert.ok(words.includes("Agent usage"));
   assert.ok(words.includes("$150 left"));
   assert.ok(words.includes("Codex week"));
   assert.ok(words.includes("Cursor plan"));
   assert.ok(words.includes("Cursor $200"));
 });
 
-test("the Limits header folds independently, releases space and restores the height after restart", () => {
+test("the Agent usage header folds independently, releases space and restores the height after restart", () => {
   const block = {id: "usage-side",size:{px:136}};
   const tree = {id:"sidebar",size:{px:248},children:[block]};
   const store = new Map([["usage-side.autoHeight","136"]]);

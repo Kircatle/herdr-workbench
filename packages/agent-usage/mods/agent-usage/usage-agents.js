@@ -10,7 +10,7 @@
 //   limit    how its limit is read; window: "week" or "month". Usage-only agents omit both.
 //   otherRules  whether Other models rules and prices apply to this agent
 //   cost     what its side figure is: "usd" (its own cost), "estimate" (≈ dollars from a price
-//            table) or "requests" (≈ what its plan counts: AI Credits, or premium requests) or "none"
+//            table), "rub" (reported rubles), "requests" (AI Credits or premium requests) or "none"
 //
 // Each has a switch in Collection, shared `agent-usage.<id>`, on unless false: off,
 // the collector doesn't read its files and the widget stops reading its limit.
@@ -34,6 +34,8 @@ export const AGENTS = [
     limit: "Weekly and five-hour limits", window: "week", cost: "none" },
   { id: "cursor", name: "Cursor", long: "Cursor CLI", icon: "icons/cursor.svg", tint: true, files: "~/.cursor/chats (metadata only)",
     limit: "Included plan usage and individual team spending limit, each with its own reset. Paid activity includes models and tokens for the current billing cycle.", window: "month", cost: "usd", quotaOnly: true },
+  { id: "gigacode", name: "GigaCode", long: "GigaCode", icon: "mods/agent-usage/gigacode.svg",
+    files: "~/.gigacode/usage_record.jsonl and chat telemetry", cost: "rub" },
 ];
 
 export const AGENT_IDS = AGENTS.map((a) => a.id);

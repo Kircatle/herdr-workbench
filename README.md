@@ -112,6 +112,8 @@ The heading and some menu items are in Russian. Usage tooltips are in English. [
 
 Click a quota above Spaces or press <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>U</kbd> to open [Agent Usage](docs/agents.md#agent-usage). The dashboard separates Cursor plan usage from paid requests and shows when each allowance may run out.
 
+[GigaCode activity](docs/agents.md#gigacode-activity-and-estimates) appears in the **Agent usage** widget for a period you choose. Set the period and model prices in **Settings → Subscriptions → Set up GigaCode**. The dashboard breaks down tokens, requests, tool performance and estimated ruble costs by period and project.
+
 ### Status Bar
 
 **The focused file at a glance.** The machine, the branch, how many agents need you, the language server and the Python environment.

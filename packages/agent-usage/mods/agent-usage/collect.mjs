@@ -1,5 +1,5 @@
 // Modified for Herdr Workbench. See NOTICE.txt.
-// collect.mjs: Claude Code, Codex, Copilot, OpenCode, Antigravity CLI and local subscription
+// collect.mjs: Claude Code, Codex, Copilot, OpenCode, GigaCode, Antigravity CLI and local subscription
 // readings on this machine, as one JSON document.
 //
 //   node collect.mjs [flags]
@@ -11,11 +11,11 @@
 //   --no-rg         don't use ripgrep even when it is on PATH
 //   --now <ms>      the time to count days from (tests)
 //   --no-devcontainers  skip Docker and show only host usage, without removing container history
-//   --no-claude, --no-codex, --no-copilot, --no-opencode, --no-agy  skip that agent and leave its history,
+//   --no-claude, --no-codex, --no-copilot, --no-opencode, --no-agy, --no-gigacode  skip that agent and leave its history,
 //                   limits and models out of the answer (kept on disk)
 //   --docker-timeout <ms>  how long docker may take to answer (default 3000; a copy gets 10 times that)
 //   --pretty        indent the JSON
-//   --limits        local quota files and caches, optional Codex and Copilot checks
+//   --limits        local quota files, caches and GigaCode totals, optional Codex and Copilot checks
 //   --cursor-cycle <ms>    return cycle-specific matches for Cursor CLI session metadata
 //   --no-quotas     skip local quota files (for connected machines)
 //   --codex-quota-network    allow Codex CLI to read ChatGPT account limits online
@@ -24,6 +24,7 @@
 //   --agy-limits    only Agy's limits and limits.json: the sidebar's 5-minute poll
 //
 // Environment:
+//   GIGACODE_HOME, QWEN_HOME  GigaCode's folder (default <home>/.gigacode), unless --home is given
 //   COPILOT_HOME        where Copilot CLI keeps its files (default <home>/.copilot), when --home
 //                       is not given
 //   COPILOT_CACHE_HOME  where Copilot CLI keeps its cache, with copilot-user-cache.json (default the
@@ -61,6 +62,8 @@
 //             agy: optional Antigravity five-hour and weekly windows
 //             codexOnline: optional five-hour and weekly account windows, separate from sessions
 //             copilotOnline: optional CLI snapshot, isolated from the cache and its history
+//   gigacode  anonymous activity buckets for the widget, with billable tokens by model key.
+//             Full scans add per-session model rows (giga: tool and reasoning counters).
 //   cacheAt   local Copilot cache scan time, including scans that find no entry
 //   quotas    additional readings from local files, by source, provider and optional account
 //   quotasAt  time of that directory scan, even when it found no readings
@@ -68,6 +71,8 @@
 //   top       the TOP_MOST biggest sessions by tokens of the last TOP_DAYS, both agents, no eval run,
 //             each with its models' tokens and cost (models: { model: [tok, cost or null, input,
 //             output, cache write, cache read] })
+//   quarterTop  older sessions in the current calendar quarter, ranked separately
+//               so they never displace recent entries from top
 //   recent    what each project spent in the last 60 and 15 minutes with each model (replies,
 //             tokens, cost)
 //   other     the models each agent ran that are not its own vendor's, by this machine's own
@@ -190,7 +195,7 @@ const CLAUDE_NEEDLES = ['"usage":{', '"type":"cost-state"', '"type":"ai-title"']
 const CODEX_NEEDLES = ['"type":"session_meta"', '"type":"turn_context"', '"type":"token_count"'];
 const COPILOT_NEEDLES = ['"type":"assistant.message"', '"type":"session.model_change"', '"type":"session.shutdown"', '"type":"session.start"', '"type":"session.resume"', '"type":"session.usage_record"', '"premium_interactions":{'];
 const NEEDLES = { claude: CLAUDE_NEEDLES, codex: CODEX_NEEDLES, copilot: COPILOT_NEEDLES };
-const AGENTS = [...Object.keys(NEEDLES), 'opencode', 'agy'];
+const AGENTS = [...Object.keys(NEEDLES), 'opencode', 'agy', 'gigacode'];
 
 // ---------------------------------------------------------------- arguments
 
@@ -1104,6 +1109,199 @@ function keepAgy(file, transcripts, meta) {
     }
   }
   if (changed) writeAtomic(file, { v: STATE_V, conversations: [...conversations.values()] });
+}
+
+// ---------------------------------------------------------------- GigaCode /stats
+
+const gigaNumber = n => Number.isFinite(n) && n >= 0 ? n : 0;
+
+// Match fnv() in remote-run.js. The collector runs as one standalone file.
+// Keep names out of the light poll and its cache, but allow local repricing.
+function gigaBillable(models) {
+  const counts = {};
+  for (const m of models) {
+    const id = m.model.trim().replace(/-262k$/i, '').toLowerCase();
+    let h = 0x811c9dc5;
+    for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 0x01000193) >>> 0;
+    const key = h.toString(16).padStart(8, '0');
+    counts[key] = (counts[key] ?? 0) + m.in + m.out;
+  }
+  return counts;
+}
+
+// A transcript that hasn't made it into usage_record.jsonl yet. Reconstruct
+// only the counters from system telemetry, never assistant messages as well.
+function gigaTranscript(file) {
+  let first, last, lastEvent;
+  const models = Object.create(null);
+  const tools = { totalCalls: 0, totalSuccess: 0, byName: Object.create(null) };
+  const files = { linesAdded: 0, linesRemoved: 0 };
+  const num = gigaNumber;
+  scanFile(file, [Buffer.from('"timestamp"')], line => {
+    last = line;
+    if (first && !line.includes('"ui_telemetry"')) return;
+    let r;
+    try { r = JSON.parse(line); } catch { return; }
+    if (!r?.sessionId) return;
+    first ??= { sessionId: r.sessionId, timestamp: r.timestamp, cwd: r.cwd };
+    if (r.type !== 'system' || r.subtype !== 'ui_telemetry') return;
+    lastEvent = r.timestamp;
+    const e = r.systemPayload?.uiEvent;
+    const kind = String(e?.['event.name']).split('.').pop();
+    if (kind === 'tool_call' && typeof e.function_name === 'string') {
+      const t = tools.byName[e.function_name] ??= { count: 0, success: 0, totalDurationMs: 0 };
+      t.count++; tools.totalCalls++;
+      if (e.success) { t.success++; tools.totalSuccess++; }
+      t.totalDurationMs += num(e.duration_ms);
+      files.linesAdded += num(e.metadata?.model_added_lines);
+      files.linesRemoved += num(e.metadata?.model_removed_lines);
+    } else if ((kind === 'api_response' || kind === 'api_error') && typeof e.model === 'string') {
+      const m = models[e.model] ??= { requests: 0, inputTokens: 0, outputTokens: 0,
+        cachedTokens: 0, thoughtsTokens: 0, totalTokens: 0, totalLatencyMs: 0 };
+      m.requests++;
+      m.totalLatencyMs += num(e.duration_ms);
+      if (kind === 'api_error') return;
+      m.inputTokens += num(e.input_token_count);
+      m.outputTokens += num(e.output_token_count);
+      m.cachedTokens += num(e.cached_content_token_count);
+      m.thoughtsTokens += num(e.thoughts_token_count);
+      m.totalTokens += num(e.total_token_count) || num(e.input_token_count) + num(e.output_token_count);
+    }
+  });
+  if (!first || !Object.keys(models).length) return null;
+  const startTime = Date.parse(first.timestamp);
+  let timestamp = Date.parse(lastEvent);
+  try { timestamp = Date.parse(JSON.parse(last).timestamp) || timestamp; } catch {}
+  return { version: 1, sessionId: first.sessionId, project: first.cwd, startTime,
+    timestamp: timestamp || startTime, durationMs: timestamp - startTime, models, tools, files };
+}
+
+function gigaRecord(r, now) {
+  if (r?.version !== 1 || typeof r.sessionId !== 'string' || !r.sessionId ||
+      !Number.isSafeInteger(r.timestamp) || r.timestamp <= 0 || r.timestamp > now ||
+      !r.models || typeof r.models !== 'object' || Array.isArray(r.models)) return null;
+  const num = gigaNumber;
+  const models = [];
+  let T = 0, n = 0;
+  for (const [model, m] of Object.entries(r.models)) {
+    if (!model || !m || typeof m !== 'object') continue;
+    const input = num(m.inputTokens), cr = Math.min(input, num(m.cachedTokens));
+    const count = num(m.requests), total = num(m.totalTokens) || input + num(m.outputTokens);
+    if (!total && !count) continue;
+    // Both cache reads and reasoning are included in the reported total.
+    const row = { model, n: count, in: input - cr, cr, cw: 0, out: Math.max(0, total - input),
+      thoughts: num(m.thoughtsTokens), latencyMs: num(m.totalLatencyMs) };
+    models.push(row);
+    T += tokSum(row);
+    n += count;
+  }
+  if (!models.length) return null;
+  const tools = Object.entries(r.tools?.byName ?? {}).map(([name, t]) => ({
+    name, calls: num(t?.count), success: num(t?.success), ms: num(t?.totalDurationMs),
+  })).filter(t => t.calls);
+  const session = { durationMs: num(r.durationMs), calls: num(r.tools?.totalCalls),
+    success: num(r.tools?.totalSuccess), tools, added: num(r.files?.linesAdded), removed: num(r.files?.linesRemoved) };
+  return { ts: r.timestamp, project: typeof r.project === 'string' && r.project || '/', models, session, n, T, billable: gigaBillable(models) };
+}
+
+function readGigaCode(root, now, stateDir, light) {
+  const source = { agent: 'gigacode', where: 'host', box: null, files: 0, bytes: 0 };
+  const records = new Map();
+  const key = id => createHash('sha256').update(root + '\0' + id).digest('hex');
+  const history = path.join(root, 'usage_record.jsonl');
+  const stat = file => {
+    try {
+      const st = fs.statSync(file);
+      if (st.isFile()) { source.files++; source.bytes += st.size; return st; }
+    } catch {}
+  };
+  // /stats takes the last snapshot of each session, including resumed ones.
+  if (stat(history)) scanFile(history, [Buffer.from('"models"')], line => {
+    let r;
+    try { r = JSON.parse(line); } catch { return; }
+    const s = gigaRecord(r, now);
+    if (s) records.set(key(r.sessionId), s);
+  });
+
+  // The one-minute widget never opens chats. Cache only the missing sessions'
+  // counters from the last full scan, superseded as soon as the CLI saves them.
+  const cache = stateDir && path.join(stateDir, 'gigacode.json');
+  const live = [];
+  if (light) {
+    const saved = cache && readJson(cache);
+    if (saved?.root === key('') && Array.isArray(saved.live)) {
+      for (const s of saved.live) if (s?.ts <= now && !records.has(s.key)) records.set(s.key, s);
+    }
+  } else {
+    const entries = dir => {
+      try { return fs.readdirSync(dir, { withFileTypes: true }); } catch { return []; }
+    };
+    const projects = path.join(root, 'projects');
+    const since = records.size ? now - 35 * 86400000 : 0; // /stats live history horizon
+    for (const p of entries(projects)) {
+      if (!p.isDirectory()) continue;
+      const chats = path.join(projects, p.name, 'chats');
+      for (const f of entries(chats)) {
+        if (!f.isFile() || !f.name.endsWith('.jsonl') || f.name.endsWith('.ledger.jsonl')) continue;
+        if (records.has(key(path.basename(f.name, '.jsonl')))) continue;
+        const file = path.join(chats, f.name);
+        const st = stat(file);
+        if (!st || st.mtimeMs < since) continue;
+        const r = gigaTranscript(file);
+        const s = gigaRecord(r, now);
+        if (!s || records.has(key(r.sessionId))) continue;
+        const id = key(r.sessionId);
+        records.set(id, s);
+        live.push({ key: id, ts: s.ts, n: s.n, T: s.T, billable: s.billable });
+      }
+    }
+    if (cache && (live.length || exists(cache))) {
+      try {
+        fs.mkdirSync(stateDir, { recursive: true });
+        writeAtomic(cache, { root: key(''), live });
+      } catch (e) { process.stderr.write(`collect: GigaCode summary not kept: ${e.message}\n`); }
+    }
+  }
+  // Keep recent hours for the rolling 24-hour window. Older calendar
+  // ranges only need one bucket per active day.
+  const days = new Map();
+  for (const s of records.values()) {
+    const d = localParts(s.ts).d;
+    const hour = s.ts >= now - 86400000 ? new Date(s.ts).setMinutes(0, 0, 0) : null;
+    const k = hour ?? d;
+    const day = days.get(k) ?? { d, hour, sessions: 0, n: 0, T: 0, billable: {} };
+    day.sessions++; day.n += s.n; day.T += s.T;
+    for (const [key, count] of Object.entries(s.billable ?? {})) {
+      day.billable[key] = (day.billable[key] ?? 0) + count;
+    }
+    days.set(k, day);
+  }
+  return { records, source, days: [...days.values()] };
+}
+
+// GigaCode maintains its own revisable history. Append it after the high-water
+// history merge so a resumed session can move days without leaving a second copy.
+function appendGigaCode(records, res, rows, sessions) {
+  const counts = new Map();
+  for (const s of records.values()) {
+    const { d, h } = localParts(s.ts);
+    const base = { agent: 'gigacode', where: 'host', box: null, project: res.mapProject(s.project) };
+    const sk = sessKey({ ...base, d });
+    const count = counts.get(sk) ?? { ...base, d, n: 0 };
+    count.n++; counts.set(sk, count);
+    // Attach session counters once, even for a session using multiple models.
+    const use = new Map();
+    for (const [i, m] of s.models.entries()) {
+      const { thoughts, latencyMs, ...usage } = m;
+      rows.push({ ...base, ...usage, d, h: d >= res.hourlyFrom ? h : null, sub: false, cost: null,
+        giga: { thoughts, latencyMs, ...(i === 0 && { session: s.session }) } });
+      used(use, m, null);
+    }
+    if (s.T && s.ts >= res.topFrom) res.tops.push({ ...base,
+      title: null, first: s.ts - s.session.durationMs, last: s.ts, n: s.n, tok: s.T, cost: null,
+      model: dominantModel(use), models: useOut(use), sub: 0 });
+  }
+  sessions.push(...counts.values());
 }
 
 // ---------------------------------------------------------------- dev containers, through docker
@@ -2726,8 +2924,10 @@ function finish(col, sources, home, now, evals = null, cpCache = [], openCode = 
 
   const outRows = [...rows.values()].map((r) => ({ ...r, cost: r.cost === null ? null : round6(r.cost) }));
   const outSess = [...sessRows.values()].map(({ ids, ...r }) => ({ ...r, n: ids.size }));
-  const topFrom = now - TOP_DAYS * 86400000;
-  const top = tops.filter((x) => x.last >= topFrom).sort((a, b) => b.tok - a.tok || (a.sessionId < b.sessionId ? -1 : 1)).slice(0, TOP_MOST);
+  const d = new Date(now);
+  const quarter = new Date(d.getFullYear(), d.getMonth() - d.getMonth() % 3, 1).getTime();
+  const topFrom = Math.min(quarter, now - TOP_DAYS * 86400000);
+  const candidates = tops.filter(x => x.last >= topFrom && x.last <= now);
   const punchOut = [...punch.values()].filter((p) => p.n > 0).sort((a, b) => a.dow - b.dow || a.h - b.h).map((p) => ({ ...p, cost: round6(p.cost) }));
   let punchDays = 0;
   if (firstDay !== null) for (let d = firstDay < punchFrom ? punchFrom : firstDay; d <= today; d = dayShift(d, 1)) punchDays++;
@@ -2737,7 +2937,7 @@ function finish(col, sources, home, now, evals = null, cpCache = [], openCode = 
   const recentOut = [...recent.values()].filter((x) => live.has(JSON.stringify([x.agent, x.where, x.box, x.project])))
     .map((x) => ({ ...x, cost15: round6(x.cost15), cost60: round6(x.cost60) }))
     .sort((a, b) => b.tok60 - a.tok60 || b.n60 - a.n60 || (a.project < b.project ? -1 : a.project > b.project ? 1 : a.model < b.model ? -1 : a.model > b.model ? 1 : 0));
-  return { rows: outRows, sessions: outSess, codexLimits, codexWindows, copilotLimits, copilotWindows, noQuotaPoints, today, hourlyFrom, top, punch: punchOut, punchDays, recent: recentOut, mapProject, unmapped, evals: ev ? ev.took : null, seen };
+  return { rows: outRows, sessions: outSess, codexLimits, codexWindows, copilotLimits, copilotWindows, noQuotaPoints, today, hourlyFrom, topFrom, tops: candidates, punch: punchOut, punchDays, recent: recentOut, mapProject, unmapped, evals: ev ? ev.took : null, seen };
 }
 
 function openCodeRoot(s, sessions) {
@@ -3349,7 +3549,7 @@ function cmp(a, b) {
   return 0;
 }
 
-const HELP = `usage: node collect.mjs [--home <dir>] [--state <dir> | --no-state] [--no-rg] [--now <ms>] [--no-devcontainers] [--no-claude] [--no-codex] [--no-copilot] [--no-opencode] [--no-agy] [--cursor-cycle <ms>] [--no-quotas] [--docker-timeout <ms>] [--pretty] [--limits | --agy-limits] [--agy-quota-network] [--copilot-quota-network] [--codex-quota-network]\n`;
+const HELP = `usage: node collect.mjs [--home <dir>] [--state <dir> | --no-state] [--no-rg] [--now <ms>] [--no-devcontainers] [--no-claude] [--no-codex] [--no-copilot] [--no-opencode] [--no-agy] [--no-gigacode] [--cursor-cycle <ms>] [--no-quotas] [--docker-timeout <ms>] [--pretty] [--limits | --agy-limits] [--agy-quota-network] [--copilot-quota-network] [--codex-quota-network]\n`;
 
 async function main(argv) {
   const t0 = Date.now();
@@ -3384,6 +3584,9 @@ async function main(argv) {
   const cacheAt = readCache ? opt.now ?? Date.now() : undefined;
   const cpCache = readCache ? readCopilotCache(copilotCacheFile(home, !customHome)) : [];
   const online = { ...codexCheck, ...(freshCopilot && { copilotOnline: freshCopilot }) };
+  const gigaRoot = !customHome && (process.env.GIGACODE_HOME || process.env.QWEN_HOME) || path.join(home, '.gigacode');
+  const giga = on('gigacode') && !opt.agyLimits ? readGigaCode(expandHome(gigaRoot, home), now, stateDir, opt.limits) : null;
+  const activity = giga?.days?.length ? { gigacode: giga.days } : {};
   if (opt.limits || opt.agyLimits) {
     const limits = on('claude') && !opt.agyLimits ? claudeLimits(home) : null;
     if (stateDir && (limits || agyLim || (quotaDir && exists(quotaDir)))) {
@@ -3405,7 +3608,7 @@ async function main(argv) {
     }
     if (limits) delete limits.obs;
     const readings = opt.agyLimits ? { agy: agyLim } : { claude: limits, copilot: copilotReading(cpCache, now, stateDir), ...online };
-    process.stdout.write(JSON.stringify({ v: V, at: now, cacheAt, limits: readings, ...localQuotas() }, null, opt.pretty ? 1 : 0) + '\n');
+    process.stdout.write(JSON.stringify({ v: V, at: now, cacheAt, limits: readings, ...activity, ...localQuotas() }, null, opt.pretty ? 1 : 0) + '\n');
     return;
   }
 
@@ -3488,6 +3691,11 @@ async function main(argv) {
     const c = codexCost(r.model, r);
     return { ...r, cost: c === null ? null : round6(c), est: true };
   });
+  if (giga?.records?.size) appendGigaCode(giga.records, res, rows, sessions);
+  const recentFrom = now - TOP_DAYS * 86400000;
+  const biggest = list => list.sort((a, b) => b.tok - a.tok || (a.sessionId < b.sessionId ? -1 : a.sessionId > b.sessionId ? 1 : 0)).slice(0, TOP_MOST);
+  const top = biggest(res.tops.filter(s => s.last >= recentFrom));
+  const quarterTop = biggest(res.tops.filter(s => s.last < recentFrom));
   rows.sort(cmp);
   sessions.sort(cmp);
 
@@ -3503,20 +3711,22 @@ async function main(argv) {
   const cursorRoot = !customHome && process.env.CURSOR_CONFIG_DIR || path.join(home, '.cursor');
   const doc = {
     v: V,
+    ...activity,
     ...(opt.cursorCycle && { cursorSessions: cursorSessionIndex(path.join(cursorRoot, 'chats'), opt.cursorCycle, home, rows) }),
     at: now,
     tz: Intl.DateTimeFormat().resolvedOptions().timeZone || null,
     took: {
       ms: Date.now() - t0,
       via: useRg ? 'rg' : 'node',
-      files: sources.reduce((a, s) => a + s.files.length, openCode?.source.files ?? 0) + (agy?.source.files ?? 0),
-      bytes: sources.reduce((a, s) => a + s.bytes, openCode?.source.bytes ?? 0) + (agy?.source.bytes ?? 0),
+      files: sources.reduce((a, s) => a + s.files.length, openCode?.source.files ?? 0) + (agy?.source.files ?? 0) + (giga?.source?.files ?? 0),
+      bytes: sources.reduce((a, s) => a + s.bytes, openCode?.source.bytes ?? 0) + (agy?.source.bytes ?? 0) + (giga?.source?.bytes ?? 0),
       lines: col.lines,
       bad: col.bad,
       sources: [
         ...sources.filter((s) => s.files.length).map((s) => ({ agent: s.agent, where: s.where, box: s.box, files: s.files.length, bytes: s.bytes, ...(s.via ? { via: s.via } : {}) })),
         ...(openCode ? [openCode.source] : []),
         ...(agy ? [agy.source] : []),
+        ...(giga?.source?.files ? [giga.source] : []),
         ...(dk?.entries ?? []),
       ],
       // "ok", "absent" (no docker on PATH), "timeout", or the first line of docker's error
@@ -3530,7 +3740,8 @@ async function main(argv) {
     rows,
     sessions,
     older,
-    top: res.top,
+    top,
+    ...(quarterTop.length && { quarterTop }),
     punch: res.punch,
     punchDays: res.punchDays,
     recent: res.recent,

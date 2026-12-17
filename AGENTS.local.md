@@ -112,7 +112,7 @@ The installer's `--usage-online` flag adds `checkOnline` for Codex and Cursor.
 Keep existing choices in Subscriptions, including explicit opt-outs. Link
 sources only after confirming the same account on the new machine.
 
-Click the Limits header to fold the sidebar block to 30 px. Herdr saves
+Click the **Agent usage** header to fold the sidebar block to 30 px. Herdr saves
 the fold state and any manual height in `agent-usage.sidebarLimitsFold`.
 The dashboard's Hide limits and Show limits button uses a separate
 preference, `agent-usage.dashboardLimitsHidden`. Both preferences persist

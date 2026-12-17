@@ -7,10 +7,10 @@ import { row, section, toggle } from "./settings-ui.js";
 export function collectionSettings(t, setup, supportsSimple = true) {
   const simple = supportsSimple && simpleMode(shared);
   const mode = supportsSimple && section(t, "Dashboard", "Choose what opens when you click the widget or use the shortcut.")
-    .child(row(t, "Simple mode", "Show limits and forecasts only. Pause usage scans here and on connected machines.",
+    .child(row(t, "Simple mode", "Show local limits, forecasts and saved GigaCode totals. Pause full scans here and on connected machines.",
       toggle(t, "simple-mode", "Simple mode", simple, () => toggleMode(shared, setShared))));
   const agents = section(t, "Agents", simple
-    ? "Only local quota checks run. OpenCode and devcontainer preferences apply when you return to the dashboard. Imported limits still work."
+    ? "Local quota checks and GigaCode summaries stay active. OpenCode and devcontainer preferences apply when you return to the dashboard. Imported limits still work."
     : "Choose which agents to read here and on connected machines. Turning an agent off pauses its online checks and keeps saved history. Imported limits still work.");
   for (const a of AGENTS) {
     const on = agentOn(shared, a.id);

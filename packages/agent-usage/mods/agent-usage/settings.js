@@ -15,7 +15,7 @@ export default class UsageSettings {
   init(p, cx, handle = null) {
     this.overlay = p.overlay;
     this.tab = tabs.some(([id]) => id === p.tab) ? p.tab : "subscriptions";
-    this.setup = ["claude", "pi", "devcontainers"].includes(p.setup) ? p.setup : null;
+    this.setup = ["claude", "pi", "gigacode", "devcontainers"].includes(p.setup) ? p.setup : null;
     this.guide = this.tab === "subscriptions" && p.setup === "statusline";
     this.handle = handle ?? cx.focus_handle();
     if (!handle) this.handle.focus();
@@ -38,6 +38,7 @@ export default class UsageSettings {
   back(cx) {
     if (this.guide) this.guide = false;
     else if (this.linking) this.linking = null;
+    else if (this.setup === "gigacode" && this.giga?.editor) this.giga.done(cx);
     else if (this.setup) this.setup = null;
     else return false;
     this.handle.focus();

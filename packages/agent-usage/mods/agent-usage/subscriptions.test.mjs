@@ -162,6 +162,16 @@ test("the standalone controls use the settings keys and require a second click t
   click("visible-claude");
   assert.equal(state[HIDDEN_QUOTAS].claude, true);
   assert.equal(state["agent-usage.claude"], undefined);
+  click("gigacode-charts");
+  assert.equal(state[subscriptions.GIGACODE_CHARTS], false);
+  assert.equal(state[HIDDEN_QUOTAS].gigacode, undefined);
+  click("visible-gigacode");
+  click("gigacode-charts");
+  assert.equal(state[subscriptions.GIGACODE_CHARTS], true);
+  assert.deepEqual({ ...state[HIDDEN_QUOTAS] }, { claude: true, gigacode: true });
+  assert.equal(quotaPrefs(k => state[k]).gigacode, true);
+  click("visible-gigacode");
+  assert.deepEqual({ ...state[HIDDEN_QUOTAS] }, { claude: true });
   click("online-codex");
   const live = { source: "CLI", provider: "codex", machine: null, key: "login", at: now, week: { pct: 21, resets } };
   state[subscriptions.CODEX_SOURCES] = [live];

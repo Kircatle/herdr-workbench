@@ -11,7 +11,7 @@ Use Herdr’s theme and fonts. In the dark theme, charcoal panes sit on a darker
 - **Top, 44 px.** A 256 px Herdr brand area, a flexible row of 29 px tabs with icons and 12.8 px labels, then a 118 px Skillshare button. The tab row ends with **+**, **Files** and **Changes**. The bar replaces the system title bar.
 - **Left, 295 px, adjustable from 160 to 600.** Files shows the project, branch and a 13 px tree with file icons and Git marks. Search groups matches by file in the same panel. Changes shows Source Control with a commit field and file groups for each repository above a collapsible history graph.
 - **Center, remaining width.** The active tab holds real terminal and editor panes. The editor uses the configured monospace font, line numbers, a change gutter and a toolbar. Skillshare opens alongside it in a separate 400 px column, adjustable from 380 to 720.
-- **Right, 391 px, adjustable from 44 to 480.** The Limits widget starts at 62 px and adapts to its rows. Spaces and Agents divide the remaining list area about 59/41 above a 69 px footer. Give each list at least 90 px.
+- **Right, 391 px, adjustable from 44 to 480.** The **Agent usage** widget starts at 62 px and adapts to its rows. Spaces and Agents divide the remaining list area about 59/41 above a 69 px footer. Give each list at least 90 px.
 - **Bottom, 28 px.** Show the machine, branch, agent and attention counts, language server, Python environment when relevant and the command palette shortcut.
 
 ## How it behaves
@@ -24,7 +24,7 @@ Use Herdr’s theme and fonts. In the dark theme, charcoal panes sit on a darker
 - Scroll over tabs to switch, drag to reorder, middle-click to close and right-click for bulk actions. Confirm before ending programs in bulk. Remember Files, Search, Changes or a closed panel per space. Cmd+T opens a terminal from the editor in the space’s last terminal directory. **+** offers terminals, installed agents by number, spaces and worktrees.
 - Group spaces by machine and nest worktrees under their checkout. Skip common branch names like main and master. Show ahead/behind counts in green and red. Drag to reorder within a machine. Cmd+N opens the folder chooser. Cmd+Shift+N lets terminals run here or on a remote machine while Files shows the remote project.
 - Pin agents above groups sorted by urgency or space. Blocked agents show **Needs you** or a compact **!**. Working agents have a spinner that turns every 900 ms. Done shows a solid dot until viewed, then idle shows a hollow ring. Click to focus or peek at a helper, hover for Codex or Cursor limits and right-click for close actions. Below 160 px the lists become a numbered rail.
-- Click **Limits** to fold the widget to 30 px. Click a reading or press Cmd+Shift+U for forecasts and usage by machine, project and model. Keep Cursor plan usage separate from paid spending. Click the status bar pickers to change language tools per project and machine. Toggle Skillshare independently of Files to inspect and sync skills.
+- Click **Agent usage** to fold the widget to 30 px. Click a reading or press Cmd+Shift+U for forecasts and usage by machine, project and model. Keep Cursor plan usage separate from paid spending. Click the status bar pickers to change language tools per project and machine. Toggle Skillshare independently of Files to inspect and sync skills.
 
 ## Built from
 
@@ -88,5 +88,5 @@ root
 - All eleven mods pass Herdr’s checks. Switch to Workbench and back with `layout.switch` without losing terminals.
 - Preview two files, keep the second, edit and save it. Review its change, split a terminal below it and run a test. An external edit blocks a stale save.
 - Open Search from Files and with the panel hidden. Step through two matches in the editor. Check that **×** restores Files even with an empty query.
-- Switching spaces restores each left panel. Folding Limits keeps Spaces usable. The Skillshare button toggles only its own column.
+- Switching spaces restores each left panel. Folding **Agent usage** keeps Spaces usable. The Skillshare button toggles only its own column.
 - A working agent spins, a blocked one draws attention and selecting a finished one clears its done dot.

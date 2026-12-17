@@ -8,6 +8,12 @@ import { button } from "./settings-ui.js";
 import { agentIcon } from "./usage-icon.js";
 
 function limit(t, poll, row, now) {
+  if (row.activity) {
+    return v_flex().id("gigacode-activity").flex_none().w_full().gap(8).p(13).rounded(9).bg(t.surface).tooltip(row.tip)
+      .child(h_flex().items_center().gap(8).font_semibold().child(agentIcon(row.agent, 16))
+        .child(div().flex_1().child(row.label + " · " + row.period)).child(row.value + " tokens"))
+      .child(h_flex().justify_between().text_size(12).text_color(t.muted).child(row.words).child(row.amount));
+  }
   const title = row.summary ? "Cursor budget" : row.weekly ? row.label + " week" : row.month ? row.label + " month" : row.label;
   const color = row.old ? t.muted : levelColor(row.level, t);
   const card = v_flex().flex_none().w_full().gap(8).p(13).rounded(9).bg(t.surface);
@@ -41,7 +47,7 @@ export function compactView(view, poll) {
   const refresh = cx => view.refreshLimits(cx);
   // Reserve the header and bottom inset, then one card and gap per
   // window. Long names and smaller viewports can scroll inside the list.
-  const size = rows.length ? rows.reduce((h, row) => h + (row.reset ? 55 : row.summary ? 119 : 94), 65) : 180;
+  const size = rows.length ? rows.reduce((h, row) => h + (row.activity ? 78 : row.reset ? 55 : row.summary ? 119 : 94), 65) : 180;
   return v_flex().id("usage-limits").w_full().h(Math.min(size, Math.max(1, height * 0.85 - 2))).min_h(0)
     .bg(t.popover).text_color(t.foreground).text_size(13).track_focus(view.handle).tab_index(0).tab_stop(false)
     .on_key_down((e, cx) => {
@@ -50,7 +56,7 @@ export function compactView(view, poll) {
       if (e.key === "h") { cx.stop_propagation(); view.flipNames(); }
     })
     .child(h_flex().flex_none().px(16).py(14).gap(6).items_center().flex_wrap()
-      .child(div().flex_1().min_w(100).font_semibold().text_size(17).child("Agent limits"))
+      .child(div().flex_1().min_w(100).font_semibold().text_size(17).child("Agent usage"))
       .child(button(t, "limits-settings", "Settings", () => view.openSettings()))
       .child(button(t, "limits-refresh", poll.refreshing ? "Refreshing…" : "Refresh", refresh))
       .child(button(t, "limits-close", "Close Agent Usage", close, "x")))

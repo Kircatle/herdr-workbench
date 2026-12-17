@@ -223,6 +223,81 @@ test('all: a bar a week past 90 days, and the counts from before the transcripts
   assert.deepEqual([all.older.msgs, all.older.sessions], [15, 3]);
 });
 
+test('Today starts at midnight, includes the partial hour and compares only completed hours', () => {
+  const project = '/fixtures/u/today';
+  const rows = [[-1, 0, 10], [-1, 18, 40], [-1, 23, 80], [0, 0, 15], [0, 17, 5], [0, 18, 100], [0, 19, 200]]
+    .map(([offset, h, tk]) => row({ d: day(offset), h, tk, project }));
+  const sessions = [{ d: day(-1), n: 3, project }, { d: day(0), n: 2, project }];
+  const start = +new Date(2026, 10, 24);
+  const top = [start - 1, start, now].map(last => ({ project, last, tok: 5 }));
+  const data = prepare([{ machine: null, doc: { rows, sessions, top } }], now);
+  const rv = rangeView(data, 'today', null, now, []);
+  assert.deepEqual([rv.from, rv.unit, rv.bars.length, rv.T, rv.sessions], [start, 'hour', 19, 120, 2]);
+  assert.deepEqual([rv.bars[0].v, rv.bars[17].v, rv.bars[18].v], [15, 5, 100]);
+  assert.deepEqual(rv.prev, { value: 10, change: 1 });
+  assert.deepEqual(rv.biggest.map(s => s.last), [start, now]);
+  const midnight = rangeView(data, 'today', null, start, []);
+  assert.deepEqual([midnight.T, midnight.bars.length, midnight.prev], [15, 1, null]);
+  const rolling = rangeView(data, 'day', null, now, []);
+  assert.equal(rolling.bars.length, 24);
+  assert.ok(rolling.T > rv.T);
+  const daily = prepare([{ machine: null, doc: { rows: [...rows, row({ d: day(0), tk: 20, project })] } }], now);
+  const whole = rangeView(daily, 'today', null, now, []);
+  assert.deepEqual([whole.T, whole.unit, whole.bars[0].v, whole.prev], [140, 'day', 140, null]);
+});
+
+test('calendar periods start at local midnight and respect project selection', () => {
+  const a = '/fixtures/u/a', b = '/fixtures/u/b';
+  const rows = ['2026-09-30', '2026-10-01', '2026-11-01', '2026-11-22', '2026-11-23', '2026-11-24', '2026-11-25']
+    .map((d, i) => row({ d, project: i === 5 ? b : a, tk: 2 ** i }));
+  const sessions = rows.map(({ d, project }) => ({ d, project, n: 1 }));
+  const data = prepare([{ machine: null, doc: { rows, sessions } }], now);
+  for (const [id, start, days, T, count] of [
+    ['calendar-week', '2026-11-23', 2, 48, 2],
+    ['calendar-month', '2026-11-01', 24, 60, 4],
+    ['calendar-quarter', '2026-10-01', 55, 62, 5],
+  ]) {
+    const rv = rangeView(data, id, null, now, []);
+    assert.deepEqual([dayString(rv.from), rv.bars[0].at, rv.bars.length], [start, rv.from, days]);
+    assert.equal(dayString(rv.bars.at(-1).at), '2026-11-24');
+    assert.equal(rv.bars.reduce((s, b) => s + b.v, 0), T);
+    assert.deepEqual([rv.T, rv.sessions, rv.machines[0].T, rv.cgroup.T], [T, count, T, T]);
+    const only = rangeView(data, id, '\n' + a, now, []);
+    assert.deepEqual([only.T, only.sessions, only.projects.length], [T - 32, count - 1, 2]);
+  }
+});
+
+test('calendar rollovers, Sunday, leap day and the full final day of a quarter', () => {
+  const check = (at, id, first, days) => {
+    const d = +new Date(at + 'T12:00:00');
+    const rv = rangeView(prepare([], d), 'calendar-' + id, null, d, []);
+    assert.deepEqual([dayString(rv.from), rv.bars.length, dayString(rv.bars.at(-1).at)], [first, days, at]);
+    assert.equal(rv.empty, true);
+    assert.equal(rv.prev, null);
+  };
+  check('2027-01-03', 'week', '2026-12-28', 7);
+  check('2027-01-04', 'week', '2027-01-04', 1);
+  check('2028-02-29', 'month', '2028-02-01', 29);
+  check('2028-03-31', 'quarter', '2028-01-01', 91);
+  check('2028-04-01', 'quarter', '2028-04-01', 1);
+  check('2026-07-01', 'quarter', '2026-07-01', 1);
+  check('2026-12-31', 'quarter', '2026-10-01', 92);
+  check('2027-01-01', 'quarter', '2027-01-01', 1);
+});
+
+test('calendar changes compare equal numbers of full days from the previous period start', () => {
+  for (const [id, prev, from] of [
+    ['calendar-week', '2026-11-16', '2026-11-23'],
+    ['calendar-month', '2026-10-01', '2026-11-01'],
+    ['calendar-quarter', '2026-07-01', '2026-10-01'],
+  ]) {
+    const rows = [[prev, 10], [day(-2), 1000], [from, 30], [day(0), 100]]
+      .map(([d, tk]) => row({ d, tk, project: '/fixtures/u/a' }));
+    const data = prepare([{ machine: null, doc: { rows } }], now);
+    assert.deepEqual(rangeView(data, id, null, now, []).prev, { value: 10, change: id === 'calendar-week' ? 2 : 102 });
+  }
+});
+
 test('the change is per full day, against as many full days before, only when on record', () => {
   const rows = [row({ d: day(-20), project: '/fixtures/u/a', cost: 1 }), row({ d: day(0), h: 10, project: '/fixtures/u/a', cost: 100 })];
   for (let k = 1; k <= 12; k++) rows.push(row({ d: day(-k), project: '/fixtures/u/a', cost: k <= 6 ? 2 : 1 }));

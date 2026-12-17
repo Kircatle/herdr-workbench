@@ -24,6 +24,7 @@ import { exec } from "./exec.js";
 import { checkCursor } from "./cursor.js";
 import { fromCache, codexLast, codexPick, sampledCodexWeek, limitRows, levelColor, dur } from "./limits.js";
 import { agentIcon } from "./usage-icon.js";
+import { gigaRow } from "./gigacode.js";
 import { QUOTA_AGENTS, quotaAgentsOn } from "./usage-agents.js";
 import { quotaPrefs, beginCheck, beginCodexCheck, POLL_SOURCES, settingsSources, mergeAgy, codexFiveHour } from "./subscriptions.js";
 import { WEEK_MS } from "./pace.js";
@@ -105,7 +106,9 @@ function compactQuotas(files) {
 function snapshotLimits(s) {
   const quotas = compactQuotas(s.quotas);
   return { at: s.at, agents: s.agents, scanAt: s.scanAt, cacheAt: s.cacheAt, claude: snapshotWeek(s.weeks.claude), codex: snapshotCodex(s),
-    copilot: snapshotCopilot(s), agy: snapshotWeek(s.weeks.agy), quotas, quotasAt: s.quotasAt, online: s.online ?? [] };
+    copilot: snapshotCopilot(s), agy: snapshotWeek(s.weeks.agy), quotas, quotasAt: s.quotasAt, online: s.online ?? [],
+    gigacode: s.gigacode, gigaRemote: s.gigaRemote,
+    gigaModels: s.ranges?.all?.byAgent?.gigacode?.models?.map(m => m.id) };
 }
 
 export function publishLimits(s) {
@@ -194,6 +197,10 @@ export default class Glance {
       next.quotas = compactQuotas(doc.quotas);
     }
     const cacheAt = doc?.cacheAt ?? now;
+    if (doc && this.prefs.gigacode && now >= (next.gigacodeAt ?? 0)) {
+      next.gigacodeAt = now;
+      next.gigacode = doc.gigacode ?? [];
+    }
     if (doc?.limits?.copilot !== undefined && cacheAt >= (next.cacheAt ?? 0) && this.enabled.includes("copilot")) {
       next.cacheAt = cacheAt;
       if (doc.limits.copilot || next.copilot?.cacheKey || !next.copilot) next.copilot = doc.limits.copilot;
@@ -213,6 +220,8 @@ export default class Glance {
   }
 
   syncSources(update) {
+    this.gigacode = update.gigacode ?? [];
+    this.gigaRemote = update.gigaRemote ?? [];
     this.quotas = update.quotas ?? [];
     this.copilot = update.copilot ?? null;
     this.online = this.prefs.copilotOnline ? update.online ?? [] : [];
@@ -330,6 +339,10 @@ export default class Glance {
       rows.push({ agent: "cursor", label: "Cursor", pct: null, level: "none", reset: true, words: prefs.cursorNotice,
         pending: prefs.cursorOnline ? "Check Cursor CLI sign-in, then refresh." : "Start Cursor CLI or enable Check online in Agent Usage Settings." });
     }
+    if (prefs.gigacode && !prefs.hidden.gigacode && (this.gigacode.length || this.gigaRemote.length)) {
+      const row = gigaRow(this.gigacode, prefs.localOnly ? [] : this.gigaRemote, now, prefs.gigaPeriod, prefs.gigaRates);
+      if (row) rows.push(row);
+    }
     return rows;
   }
 
@@ -348,6 +361,7 @@ export default class Glance {
     let finish, finishCodex, doc;
     try {
       const flags = ["claude", "copilot"].filter((a) => !on(a)).map((a) => `--no-${a}`);
+      if (!this.prefs.gigacode) flags.push("--no-gigacode");
       if (onlineCopilot && on("copilot") && quotaPrefs(shared).copilotOnline) {
         flags.push("--copilot-quota-network");
         finish = beginCheck(shared, setShared, "copilot");
@@ -485,7 +499,7 @@ export default class Glance {
     this.syncDashboard(now);
     const enabled = quotaAgentsOn(shared);
     const prefs = quotaPrefs(shared);
-    const repoll = this.enabled.join() !== enabled.join() || this.prefs.online !== prefs.online || this.prefs.copilotOnline !== prefs.copilotOnline ||
+    const repoll = this.enabled.join() !== enabled.join() || this.prefs.gigacode !== prefs.gigacode || this.prefs.online !== prefs.online || this.prefs.copilotOnline !== prefs.copilotOnline ||
       this.prefs.codexOnline !== prefs.codexOnline || this.prefs.cursorOnline !== prefs.cursorOnline;
     if (repoll || JSON.stringify(this.prefs) !== JSON.stringify(prefs)) {
       this.enabled = enabled;
@@ -532,7 +546,7 @@ export default class Glance {
 
   foldButton(t, narrow = false) {
     const folded = sideFolded();
-    const label = folded ? "Show limits" : "Hide limits";
+    const label = folded ? "Expand Agent usage" : "Collapse Agent usage";
     const button = h_flex().id("usage-side-fold").tab_index(0).role("button").accessibility_label(label)
       .h(18).gap(5).items_center().rounded(4).text_color(t.muted).cursor_pointer().tooltip(label)
       .hover(st => st.bg(t.hover).text_color(t.foreground))
@@ -540,7 +554,7 @@ export default class Glance {
       .on_click((_e, cx) => { cx.stop_propagation(); this.toggleFold(cx); })
       .child(svg("mods/workspace-chrome/chevron-" + (folded ? "right" : "down") + ".svg").size(11).flex_none());
     return narrow ? button.w(26).flex_none().justify_center()
-      : button.flex_1().min_w(0).child(div().text_size(11.5).font_semibold().child("Limits"));
+      : button.flex_1().min_w(0).child(div().min_w(0).truncate().text_size(11.5).font_semibold().child("Agent usage"));
   }
 
   open() { run("mod.open", { name: "agent-usage" }); }
@@ -564,6 +578,7 @@ export default class Glance {
   }
 
   tip(x) {
+    if (x.activity) return x.tip;
     if (x.pending) return x.pending;
     if (x.reset) return `${x.label} · Awaiting reading since the reset`;
     if (x.summary) return `${x.summary} · ${x.words} · resets in ${dur(x.resets - Date.now())}`;
@@ -584,7 +599,7 @@ export default class Glance {
     if (sideFolded()) return el.child(head);
     el.cursor_pointer().hover(st => st.bg(t.hover)).on_click(() => this.open());
     const working = agents().filter(a => a.status === "working").length;
-    if (working && width >= 192) head.child(div().size(5).rounded(2.5).flex_none().bg(t.working))
+    if (working && width >= 216) head.child(div().size(5).rounded(2.5).flex_none().bg(t.working))
       .child(div().text_size(11).text_color(t.dim).child(working + " working"));
     el.child(head.child(this.refreshButton(t)));
     if (!rows.length) return el.child(div().text_size(11.5).text_color(t.dim)
@@ -601,6 +616,15 @@ export default class Glance {
         .child(h_flex().w(nameW).flex_none().gap(5).items_center()
           .child(agentIcon(x.agent, 12))
           .child(div().min_w(0).truncate().text_size(11.5).text_color(x.old ? t.dim : t.foreground).child(names[i])));
+      if (x.activity) {
+        line.child(div().flex_1().min_w(0).truncate().text_right().font_family(mono).text_size(11.5).font_semibold()
+          .text_color(t.foreground).child(x.value + (width >= 215 ? " tokens" : "")));
+        const detail = h_flex().pl(17).h(14).gap(5).items_center().text_size(11).text_color(t.muted)
+          .child(div().flex_1().min_w(0).truncate().child(x.shortPeriod + " · " + x.words));
+        if (x.amount && width >= 240) detail.child(div().flex_none().child(x.amount));
+        list.child(row.child(line).child(detail));
+        return;
+      }
       if (!x.reset) line.child(div().flex_1().min_w(0).child(this.track(t, x, 4, 8)))
         .child(div().w(32).flex_none().text_right().font_family(mono).text_size(12).font_semibold()
           .text_color(x.old ? t.dim : t.foreground).child(x.pct + "%"));
@@ -626,6 +650,11 @@ export default class Glance {
     else el.justify_center();
     if (!rows.length) return el.tooltip(this.allHidden ? "Limits hidden" : "No reading yet").child(div().text_size(11.5).text_color(t.dim).child("—"));
     for (const [i, x] of rows.entries()) {
+      if (x.activity) {
+        el.child(v_flex().id("usage-rail-gigacode").flex_none().items_center().tooltip(x.tip)
+          .child(agentIcon(x.agent, 11)).child(div().text_size(10).text_color(t.muted).child(x.value)));
+        continue;
+      }
       el.child(v_flex().id(`usage-rail-${x.agent}-${i}`).flex_none().items_center().tooltip(this.tip(x))
         .child(h_flex().gap(2).items_center().h(14)
           .child(agentIcon(x.agent, 10))

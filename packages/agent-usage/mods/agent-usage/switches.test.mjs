@@ -7,13 +7,48 @@ import { events, functionsFrom, view } from "../../../../tests/mod-view.mjs";
 import { AGENTS, AGENT_IDS, COLLECT_DEVCONTAINERS, QUOTA_AGENTS, QUOTA_AGENT_IDS, agentKey, agentOf, agentsOn, quotaAgentsOn } from "./usage-agents.js";
 import * as reduce from "./reduce.js";
 import { HOUR_MS, WEEK_MS } from "./pace.js";
-import { byDanger, limitBlock, verdict, limitRows } from "./limits.js";
+import { byDanger, clock, limitBlock, verdict, limitRows } from "./limits.js";
 import * as rules from "./model-rules.js";
 import { mergeAgy, codexFiveHour, settingsSources, POLL_SOURCES, restoreLimits, quotaPrefs, collectionKey, quotaFlags, subscriptionName, linkedViewAt } from "./subscriptions.js";
 
 const source = name => new URL(name, import.meta.url);
 const dashboard = "agent-usage.limits";
 const panel = { ...mode, restoreLimits, layoutOptions: () => ({}), codexFiveHour, quotaPrefs, collectionKey, quotaFlags, subscriptionName, linkedViewAt, shared: () => undefined, AGENT_LIST: AGENTS, AGENT_IDS, COLLECT_DEVCONTAINERS, QUOTA_AGENT_IDS, agentOf, agentsOn, HOUR_MS, WEEK_MS };
+
+test("calendar tabs and keys preserve the active project and the original four shortcuts", () => {
+  const clicks = new Map(), labels = [];
+  const element = () => {
+    let id;
+    const el = new Proxy({}, { get: (_, method) => (a, b) => {
+      if (method === "when" && a) b(el);
+      if (method === "id") id = a;
+      if (method === "child" && typeof a === "string") labels.push(a);
+      if (method === "on_click") clicks.set(id, a);
+      return el;
+    } });
+    return el;
+  };
+  const mod = view(source("main.js"), { ...panel, ...reduce, clock, div: element, h_flex: element });
+  const cx = { notify() {}, stop_propagation() {} };
+  mod.snap = { at: +new Date(2026, 11, 17, 18) };
+  mod.filter = "project";
+  const rv = reduce.rangeView(reduce.prepare([], mod.snap.at), "calendar-quarter", null, mod.snap.at, []);
+  mod.tabs({}, rv, { W: 1280 });
+  assert.ok(labels.includes("Q4 · 1 Oct – 17 Dec 2026"));
+  mod.tabs({}, reduce.rangeView(reduce.prepare([], mod.snap.at), "today", null, mod.snap.at, []), { W: 1280 });
+  assert.ok(labels.includes("17 Dec 2026 · 00:00 – 18:00"));
+  const ids = ["day", "week", "month", "all", "calendar-week", "calendar-month", "calendar-quarter", "today"];
+  for (const [i, id] of ids.entries()) {
+    mod.hoverBar = 4;
+    mod.key({ key: String(i + 1) }, cx);
+    assert.equal(mod.range, id);
+    assert.equal(mod.hoverBar, null);
+    mod.range = null;
+    clicks.get("usage-range-" + id)({}, cx);
+    assert.equal(mod.range, id);
+    assert.equal(mod.filter, "project");
+  }
+});
 
 test("the widget applies switches on redraw and ignores a poll for the old selection", async () => {
   const { cx, settle } = events();

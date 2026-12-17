@@ -38,6 +38,7 @@
 
 import { pace, verdict, burn, evenAt, bends, usableMsBetween, WEEK_MS, HOUR_MS, MONTH_MAX_DAYS } from "./pace.js";
 import { isOther, priceFor, priceOf } from "./model-rules.js";
+import { gigaCost, gigaPrices } from "./gigacode-prices.js";
 import { subscriptionReadings, copilotReadings, mergeAgy, codexFiveHour } from "./subscriptions.js";
 import { AGENT_IDS, QUOTA_AGENT_IDS, usesOtherRules } from "./usage-agents.js";
 
@@ -64,10 +65,14 @@ export const SCRATCH_KEY = "scratch";
 export const EVAL_BOX = "\u0000evals";
 
 export const RANGES = [
-  { id: "day", label: "24 hours", title: "Last 24 hours", before: "the day before", empty: "Nothing ran in the last 24 hours." },
-  { id: "week", label: "7 days", title: "Last 7 days", before: "the 7 days before", empty: "Nothing ran in the last 7 days." },
-  { id: "month", label: "30 days", title: "Last 30 days", before: "the 30 days before", empty: "Nothing ran in the last 30 days." },
-  { id: "all", label: "All", title: "Everything on record", before: null, empty: "Nothing on record yet." },
+  { key: "1", id: "day", label: "24 hours", title: "Last 24 hours", before: "the day before", empty: "Nothing ran in the last 24 hours." },
+  { key: "2", id: "week", label: "7 days", title: "Last 7 days", before: "the 7 days before", empty: "Nothing ran in the last 7 days." },
+  { key: "3", id: "month", label: "30 days", title: "Last 30 days", before: "the 30 days before", empty: "Nothing ran in the last 30 days." },
+  { key: "4", id: "all", label: "All", title: "Everything on record", before: null, empty: "Nothing on record yet." },
+  { key: "8", id: "today", label: "Today", title: "Since local midnight", before: "the same hours yesterday", empty: "Nothing ran today." },
+  { key: "5", id: "calendar-week", label: "This week", title: "From Monday to today", before: "the same days last week", empty: "Nothing ran this week." },
+  { key: "6", id: "calendar-month", label: "This month", title: "From the first of this month to today", before: "the same days last month", empty: "Nothing ran this month." },
+  { key: "7", id: "calendar-quarter", label: "This quarter", title: "From the start of this calendar quarter to today", before: "the same number of days last quarter", empty: "Nothing ran this quarter." },
 ];
 
 export const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -204,7 +209,8 @@ function cursorPlaces(docs, chats, project) {
 
 // docs: [{ machine: null | name, doc }], every one that answered. rules, prices: the person's say
 // on which models are other, and what they cost (model-rules.js).
-export function prepare(docs, now, rules = {}, prices = {}, cursorBudget = null) {
+export function prepare(docs, now, rules = {}, prices = {}, cursorBudget = null, gigaRates) {
+  const tariffs = gigaPrices(gigaRates);
   const days = new Map();
   const day = (d) => { let v = days.get(d); if (v === undefined) { v = dayMs(d); days.set(d, v); } return v; };
   const hours = new Map();
@@ -303,22 +309,29 @@ export function prepare(docs, now, rules = {}, prices = {}, cursorBudget = null)
         // Tokens: input (uncached, for both agents: the collector takes Codex's cached input out of
         // its input), output, cache write, cache read; T is their total.
         tok, T: tok[0] + tok[1] + tok[2] + tok[3],
+        ...(r.agent === "gigacode" && { giga: r.giga, rub: gigaCost(tariffs, model, tok[0] + tok[1]) }),
         ...(cop && !oth ? { pr: charged(r, "pr", "aiu") } : {}),
       });
     }
     for (const s of doc.sessions ?? []) {
       sessions.push({ day: day(s.d), p: project(machine, s.project ?? ""), n: s.n ?? 0 });
     }
-    for (const s of Array.isArray(doc.top) ? doc.top : []) {
+    const candidates = Array.isArray(doc.top) ? doc.top : [];
+    for (const s of Array.isArray(doc.quarterTop) ? candidates.concat(doc.quarterTop) : candidates) {
       if (!s || !Number.isFinite(s.last)) continue;
       const from = typeof s.agent === "string" && s.agent ? s.agent : "claude";
-      let cost = typeof s.cost === "number" ? s.cost : null;
+      let cost = typeof s.cost === "number" ? s.cost : null, rub;
       const tok = typeof s.tok === "number" ? s.tok : 0;
       // Its other models' printed cost is taken out, and what the person's prices make of their
       // tokens (use[2..5], by kind) is put in; a session mostly on them is other.
       // A Copilot session's calls on the person's own key (byokTok) are an other model's.
       let otherTok = s.agent === "copilot" && typeof s.byokTok === "number" ? s.byokTok : 0, added = 0, hasPrice = false;
       for (const [model, use] of Object.entries(s.models && typeof s.models === "object" ? s.models : {})) {
+        if (from === "gigacode" && Array.isArray(use)) {
+          const amount = gigaCost(tariffs, model, use[2] + use[3]);
+          if (amount != null) rub = (rub ?? 0) + amount;
+          continue;
+        }
         const oth = Array.isArray(use) && other(from, model);
         if (!oth) continue;
         otherTok += typeof use[0] === "number" ? use[0] : 0;
@@ -332,6 +345,7 @@ export function prepare(docs, now, rules = {}, prices = {}, cursorBudget = null)
         p: project(machine, s.project ?? ""), agent, from,
         title: typeof s.title === "string" && s.title.trim() ? s.title.trim() : null, last: s.last,
         tok, cost, est: cost === null ? 0 : s.est === true ? cost : Math.min(cost, added), sub: typeof s.sub === "number" ? s.sub : 0,
+        ...(rub != null && { rub }),
         ...(from === "copilot" ? { pr: charged(s, "pr", "aiu") } : {}),
       });
     }
@@ -678,38 +692,104 @@ export function weekView(data, now, agent = "claude") {
   };
 }
 
-// The [from, to) of a range, and of the one before it.
+// Range start, plus two equally long spans of complete hours or local days
+// for the change indicator. Calendar periods compare from their own starts.
 function periods(id, now, data) {
   const today = shiftDay(now, 0);
-  if (id === "day") return { hourly: true, from: now - DAY_MS, to: now + 1, prevFrom: now - 2 * DAY_MS, prevTo: now - DAY_MS };
-  const len = id === "week" ? 7 : id === "month" ? 30 : null;
-  if (len === null) return { hourly: false, from: data.firstDay ?? today, to: shiftDay(today, 1), prevFrom: null, prevTo: null };
-  const from = shiftDay(today, 1 - len);
-  return { hourly: false, from, to: shiftDay(today, 1), prevFrom: shiftDay(from, -len), prevTo: from };
+  if (id === "day") {
+    const to = new Date(now).setMinutes(0, 0, 0);
+    return { hourly: true, from: now - DAY_MS, fair: { from: to - DAY_MS, to, prevFrom: to - 2 * DAY_MS, prevTo: to - DAY_MS } };
+  }
+  if (id === "today") {
+    const to = new Date(now).setMinutes(0, 0, 0);
+    const prevFrom = shiftDay(today, -1);
+    const prevTo = new Date(prevFrom).setHours(new Date(to).getHours());
+    const fair = to > today && to - today === prevTo - prevFrom ? { from: today, to, prevFrom, prevTo } : null;
+    return { hourly: true, from: today, fair };
+  }
+  if (id === "all") return { from: data.firstDay ?? today };
+  let from, prevFrom;
+  if (id === "calendar-week") {
+    from = monday(today);
+    prevFrom = shiftDay(from, -7);
+  } else if (id === "calendar-month" || id === "calendar-quarter") {
+    const d = new Date(today), months = id === "calendar-month" ? 1 : 3;
+    const month = Math.floor(d.getMonth() / months) * months;
+    from = new Date(d.getFullYear(), month, 1).getTime();
+    prevFrom = new Date(d.getFullYear(), month - months, 1).getTime();
+  } else {
+    const days = id === "week" ? 6 : 29;
+    from = shiftDay(today, -days);
+    prevFrom = shiftDay(from, -days);
+  }
+  const elapsed = Math.round((today - from) / DAY_MS);
+  const prevTo = shiftDay(prevFrom, elapsed);
+  // No full day yet, or the previous month/quarter was shorter.
+  const fair = elapsed > 0 && prevTo <= from ? { from, to: today, prevFrom, prevTo } : null;
+  return { from, fair };
 }
 
-// The periods a range's change is measured on: [from, to) and [prevFrom, from), the same length.
-function fairPeriods(id, now) {
-  if (id === "day") {
-    const h = new Date(now); h.setMinutes(0, 0, 0);
-    const to = h.getTime();
-    return { hourly: true, from: to - DAY_MS, to, prevFrom: to - 2 * DAY_MS };
-  }
-  const len = id === "week" ? 7 : id === "month" ? 30 : null;
-  if (len === null) return null;
-  const to = shiftDay(now, 0), from = shiftDay(to, 1 - len);
-  return { hourly: false, from, to, prevFrom: shiftDay(from, 1 - len) };
+// Limits and the dashboard use the same local calendar and hourly buckets.
+export function gigaStart(id, now) {
+  if (id === "day") return new Date(now).setMinutes(0, 0, 0) - 23 * HOUR_MS;
+  return id === "all" ? null : periods(id, now, {}).from;
 }
+
+// GigaCode reports an entire session at its last timestamp. Ratios use the
+// combined counters so that short sessions don't outweigh long ones.
+const gigaCounts = () => ({ requests: 0, input: 0, output: 0, cached: 0, thoughts: 0, latencyMs: 0 });
+const gigaPeriod = () => ({ ...gigaCounts(), sessions: 0, durationMs: 0, calls: 0, success: 0, added: 0, removed: 0 });
+
+// An unused period still has a chart. Keep its display zeros out of the
+// model list, project totals and saved activity records.
+const inactiveGiga = { stats: gigaPeriod() };
+export const gigaSummary = rv => rv.byAgent?.gigacode ?? inactiveGiga;
+
+function addGiga(group, model, bucket, r) {
+  addRub(group, r);
+  addRub(model, r);
+  const stats = group.stats ??= { ...gigaPeriod(), tools: new Map() };
+  const periods = [stats];
+  if (bucket) periods.push(bucket.giga ??= gigaPeriod());
+  model.giga ??= gigaCounts();
+  for (const s of [model.giga, ...periods]) {
+    s.requests += r.n;
+    s.input += r.tok[0] + r.tok[3];
+    s.output += r.tok[1];
+    s.cached += r.tok[3];
+    s.thoughts += r.giga?.thoughts ?? 0;
+    s.latencyMs += r.giga?.latencyMs ?? 0;
+  }
+  model.calls = model.giga.requests;
+  const session = r.giga?.session;
+  if (!session) return;
+  for (const period of periods) {
+    period.sessions++;
+    for (const k of ["durationMs", "calls", "success", "added", "removed"]) period[k] += session[k];
+  }
+  for (const t of session.tools) {
+    const tool = stats.tools.get(t.name) ?? { name: t.name, calls: 0, success: 0, ms: 0 };
+    tool.calls += t.calls; tool.success += t.success; tool.ms += t.ms;
+    stats.tools.set(t.name, tool);
+  }
+}
+
+// RUB is an independent estimate. Preserve missing prices and round only
+// when displaying the final amount, including for project and time filters.
+function addRub(group, r) {
+  if (r.rub != null) group.rub = (group.rub ?? 0) + r.rub;
+}
+const rubles = group => group.rub == null ? {} : { rub: group.rub };
 
 // One range's figures. `filter`: a project key, or null. `claims`: the colored keys the limits
 // claim, the limit most in danger first: the range's own biggest follow, up to COLORS.
 export function rangeView(data, id, filter, now, claims) {
   const today = shiftDay(now, 0);
   const w = periods(id, now, data);
-  const firstHour = new Date(now).setMinutes(0, 0, 0) - 23 * HOUR_MS;
-  const inRange = w.hourly
-    ? (r) => r.t !== null && (r.a === "cursor" ? r.t >= firstHour : r.t + HOUR_MS > w.from) && r.t <= now
-    : (r) => r.day >= w.from;
+  const firstHour = id === "today" ? today : gigaStart("day", now);
+  const inRange = id === "day"
+    ? (r) => r.t !== null && (r.a === "cursor" || r.a === "gigacode" ? r.t >= firstHour : r.t + HOUR_MS > w.from) && r.t <= now
+    : (r) => r.day >= w.from && r.day <= today && (r.t == null || r.t <= now);
   const rows = [];
   for (const r of data.rows) if (inRange(r)) rows.push(r);
   // The colored projects: the limits' claims, then the range's own biggest that are not among
@@ -730,7 +810,7 @@ export function rangeView(data, id, filter, now, claims) {
   let sess = 0;
   const sessBy = new Map();
   for (const s of data.sessions) {
-    if (s.day < sFrom) continue;
+    if (s.day < sFrom || s.day > today) continue;
     if (s.p !== null) sessBy.set(s.p, (sessBy.get(s.p) ?? 0) + s.n);
     if (!filter || s.p === filter) sess += s.n;
   }
@@ -739,7 +819,10 @@ export function rangeView(data, id, filter, now, claims) {
   // many full days before them; for 24 hours, the last 24 full hours against the 24 before. Said
   // only when records cover the earlier period, counting from Claude's transcripts if present.
   let prev = null;
-  const fair = fairPeriods(id, now);
+  // Some imported records have only a day. Keep their full total without
+  // assigning it to midnight or comparing an incomplete set of hours.
+  const dailyOnly = id === "today" && mine.some(r => r.t == null);
+  const fair = dailyOnly ? null : w.fair;
   const since = data.firstClaude ?? data.firstRecord;
   // Do not compare a full range to a period missing the beginning of
   // the Cursor billing cycle. Ordinary project filters remain independent.
@@ -749,9 +832,9 @@ export function rangeView(data, id, filter, now, claims) {
     let pv = 0, cv = 0;
     for (const r of data.rows) {
       if (filter && r.p !== filter) continue;
-      const at = fair.hourly ? r.t : r.day;
+      const at = w.hourly ? r.t : r.day;
       if (at === null) continue;
-      if (at >= fair.prevFrom && at < fair.from) pv += r.T;
+      if (at >= fair.prevFrom && at < fair.prevTo) pv += r.T;
       else if (at >= fair.from && at < fair.to) cv += r.T;
     }
     if (pv > 0) prev = { value: pv, change: (cv - pv) / pv };
@@ -763,11 +846,11 @@ export function rangeView(data, id, filter, now, claims) {
   let unit = "day";
   const slotOf = new Map();
   let slotFn;
-  if (id === "day") {
+  if (w.hourly && !dailyOnly) {
     unit = "hour";
-    const first = firstHour;
-    for (let i = 0; i < 24; i++) bars.push(bar(first + i * HOUR_MS));
-    slotFn = (r) => { const i = Math.floor((r.t - first) / HOUR_MS); return i >= 0 && i < 24 ? i : -1; };
+    const count = id === "today" ? Math.floor((now - today) / HOUR_MS) + 1 : 24;
+    for (let i = 0; i < count; i++) bars.push(bar(firstHour + i * HOUR_MS));
+    slotFn = (r) => { const i = Math.floor((r.t - firstHour) / HOUR_MS); return i >= 0 && i < count ? i : -1; };
   } else {
     const span = Math.round((today - w.from) / DAY_MS) + 1;
     const weekly = id === "all" && span > WEEKLY_AFTER;
@@ -783,13 +866,14 @@ export function rangeView(data, id, filter, now, claims) {
     const segment = color.get(r.p) ?? segKeys.length;
     b.segs[segment] += r.T; b.cost += r.cost; b.n += r.n; addTok(b.tok, r.tok);
     b.est += r.est;
+    addRub(b, r);
     if (r.paid) b.paid = (b.paid ?? 0) + r.paid;
   }
   let most = 0;
   bars = bars.map((b) => {
     const v = b.segs.reduce((a, x) => a + x, 0);
     if (v > most) most = v;
-    return { at: b.at, segs: b.segs, v, ...(b.paid && { paid: round2(b.paid) }), cost: round2(b.cost), est: round2(b.est), n: b.n, tok: b.tok };
+    return { at: b.at, segs: b.segs, v, ...rubles(b), ...(b.paid && { paid: round2(b.paid) }), cost: round2(b.cost), est: round2(b.est), n: b.n, tok: b.tok };
   });
 
   // Projects: the whole range, whatever the filter, so another one can be chosen.
@@ -801,11 +885,12 @@ export function rangeView(data, id, filter, now, claims) {
     if (!p) { p = { key: r.p, T: 0, cost: 0, est: 0, n: 0, tok: [0, 0, 0, 0] }; pm.set(r.p, p); }
     p.T += r.T; p.cost += r.cost; p.n += r.n; all += r.T; addTok(p.tok, r.tok);
     p.est += r.est;
+    addRub(p, r);
     if (r.paid) p.paid = (p.paid ?? 0) + r.paid;
   }
   const projects = [...pm.values()]
     .sort((a, b) => b.T - a.T || b.n - a.n)
-    .map((p) => ({ key: p.key, T: p.T, ...(p.paid && { paid: round2(p.paid) }), cost: round2(p.cost), est: round2(p.est), n: p.n, tok: p.tok, sessions: sessBy.get(p.key) ?? 0, share: all > 0 && p.T > 0 ? p.T / all : null }));
+    .map((p) => ({ key: p.key, T: p.T, ...rubles(p), ...(p.paid && { paid: round2(p.paid) }), cost: round2(p.cost), est: round2(p.est), n: p.n, tok: p.tok, sessions: sessBy.get(p.key) ?? 0, share: all > 0 && p.T > 0 ? p.T / all : null }));
   // The first projects' own buckets, for their sparklines, unfiltered.
   const sparks = {};
   const sparkKeys = new Set(projects.slice(0, SPARK_MOST).map((p) => p.key));
@@ -819,10 +904,11 @@ export function rangeView(data, id, filter, now, claims) {
 
   // The biggest sessions whose last reply is inside the range: those at or over the average of
   // the range's, at least SESSIONS_LEAST (when there are as many) and at most SESSIONS_MOST.
-  const cands = data.top.filter((s) => s.last >= w.from && s.last <= now && (!filter || s.p === filter));
+  const topFrom = id === "all" ? Math.max(w.from, now - 31 * DAY_MS) : w.from;
+  const cands = data.top.filter((s) => s.last >= topFrom && s.last <= now && (!filter || s.p === filter));
   const avg = cands.length ? cands.reduce((a, s) => a + s.tok, 0) / cands.length : 0;
   const biggest = cands.filter((s, i) => s.tok >= avg || i < SESSIONS_LEAST).slice(0, SESSIONS_MOST)
-    .map((s) => ({ p: s.p, agent: s.agent, from: s.from, title: s.title, last: s.last, tok: s.tok, cost: s.cost === null ? null : round2(s.cost), est: round2(s.est), sub: s.sub, ...(s.pr !== undefined ? { pr: s.pr } : {}) }));
+    .map((s) => ({ p: s.p, agent: s.agent, from: s.from, title: s.title, last: s.last, tok: s.tok, ...rubles(s), cost: s.cost === null ? null : round2(s.cost), est: round2(s.est), sub: s.sub, ...(s.pr !== undefined ? { pr: s.pr } : {}) }));
 
   // Machines: each machine's own folders, then its dev containers, one row a container project,
   // and its plugin eval runs as one row (EVAL_BOX), ordered among them.
@@ -869,19 +955,23 @@ export function rangeView(data, id, filter, now, claims) {
     const k = g === groups.other ? `${from}\n${r.model}` : r.model;
     const m = g.models.get(k) ?? { id: r.model, T: 0, cost: 0, est: 0, priced: false, from };
     m.T += r.T; m.cost += r.paid ?? r.cost; m.est += r.est;
+    if (r.a === "gigacode") addGiga(g, m, bars[slotFn(r)], r);
     if (r.paid !== undefined) m.calls = (m.calls ?? 0) + r.n;
     if (r.priced) m.priced = true;
     if (r.pr !== undefined) m.pr = (m.pr ?? 0) + r.pr;
     g.models.set(k, m);
   }
-  const list = (g) => [...g.models.values()].filter((m) => m.T > 0).sort((a, b) => b.T - a.T)
-    .map((m) => ({ id: m.id, name: g === groups.other ? m.id : modelName(m.id), ...(m.calls && { calls: m.calls }), T: m.T, cost: round2(m.cost), est: round2(m.est), priced: m.priced, share: T > 0 ? m.T / T : 0, from: m.from, ...(m.pr !== undefined ? { pr: round2(m.pr) } : {}) }));
-  const total = (g) => ({ T: g.T, cost: round2(g.cost), est: round2(g.est), ...(g.pr !== undefined ? { pr: round2(g.pr) } : {}) });
+  const list = (g) => [...g.models.values()].filter((m) => m.T > 0 || m.giga && m.calls).sort((a, b) => b.T - a.T)
+    .map((m) => ({ id: m.id, name: g === groups.other || m.giga ? m.id : modelName(m.id),
+      ...(m.giga && { giga: m.giga, ...rubles(m) }), ...(m.calls && { calls: m.calls }), T: m.T, cost: round2(m.cost), est: round2(m.est), priced: m.priced, share: T > 0 ? m.T / T : 0, from: m.from, ...(m.pr !== undefined ? { pr: round2(m.pr) } : {}) }));
+  const total = (g) => ({ T: g.T, ...rubles(g), cost: round2(g.cost), est: round2(g.est), ...(g.pr !== undefined ? { pr: round2(g.pr) } : {}) });
   const byAgent = {};
   for (const id of AGENT_IDS) {
     const g = groups[id];
     if (g.models.size || g.cost > 0) {
       byAgent[id] = { ...total(g), ...(id === "copilot" && data.credits ? { credits: true } : {}), models: list(g) };
+      if (g.stats) byAgent[id].stats = { ...g.stats,
+        tools: [...g.stats.tools.values()].sort((a, b) => b.calls - a.calls).slice(0, 8) };
     }
   }
 
@@ -899,7 +989,7 @@ export function rangeView(data, id, filter, now, claims) {
   return {
     ...(paid && { paid: round2(paid) }), ...(cursorStart && { cursorStart }),
     ...(withCursor && { projectTokens: all, machineTokens }),
-    id, filter, segKeys, T, cost: round2(cost), est: round2(est), n, tokens, sessions: sess, unit, bars, most, prev, projects, sparks, biggest,
+    id, from: w.from, filter, segKeys, T, cost: round2(cost), est: round2(est), n, tokens, sessions: sess, unit, bars, most, prev, projects, sparks, biggest,
     machines, byAgent, claude: byAgent.claude?.models ?? [], codex: byAgent.codex?.models ?? [], cgroup: total(groups.claude), xgroup: total(groups.codex),
     other: list(groups.other), ogroup: total(groups.other),
     ...(byAgent.copilot ? { copilot: byAgent.copilot.models, pgroup: { ...total(groups.copilot), ...(data.credits ? { credits: true } : {}) } } : {}),

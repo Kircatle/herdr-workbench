@@ -1,6 +1,6 @@
 // Modified for Herdr Workbench. See NOTICE.txt.
 // Usage: will the agents' limits last, and what is eating them; then where the usage went over
-// 24 hours, 7 days, 30 days or everything on record; then the year. Opened as a dialog
+// rolling and calendar periods or everything on record, then the year. Opened as a dialog
 // (`mod.open {name: "agent-usage"}`, the palette's "Usage", Cmd+Shift+U). The same mod is the sidebar
 // widget (props `{ role: "side" }`, glance.js) and its limits dialog in Simple mode (compact.js).
 // Tokens are the unit; dollars
@@ -17,8 +17,8 @@
 //   rulers(), ruler(): one budget ruler a limit, all alike
 //   fit()       the layout for the dialog's size: charts side by side or tabbed, three lower
 //               columns or two, the year in one row or two, and the heights
-//   charts()    one column per limit (Claude, Codex, then Copilot's month), or one with a switch
-//               when narrow (below WIDE_CHARTS, or WIDE_THREE with three): week() is the time
+//   charts()    one column per quota or GigaCode activity, or one with a switch
+//               when narrow. week() is the quota time
 //               chart, chartShapes() makes its shapes once per data version, agent and size;
 //               side() is that agent's Burning now and what 1% costs (Copilot's: credits or requests)
 //   toolbar()   the range tabs and the range's figures
@@ -43,16 +43,17 @@ import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { layoutOptions, notify, readTextFile, writeTextFile, home, appHome, checking, machines, spaces, panes, agents, theme, settings, shared, setShared, run, props, nextCommand, openOverlay, closeOverlay, window as app } from "herdr";
 import { exec } from "./exec.js";
 import { checkCursor } from "./cursor.js";
-import { prepare, importedViews, onlineViews, weekView, rangeView, yearView, burning, tokens, weekSpan, RANGES, WEEKDAYS, MONTHS, SCRATCH_KEY, EVAL_BOX, YEAR_WEEKS, COLORS, TOP, shiftDay } from "./reduce.js";
+import { prepare, importedViews, onlineViews, weekView, rangeView, yearView, burning, gigaSummary, tokens, weekSpan, RANGES, WEEKDAYS, MONTHS, SCRATCH_KEY, EVAL_BOX, YEAR_WEEKS, COLORS, TOP, shiftDay } from "./reduce.js";
 import { HOUR_MS, localMidnight, nextLocalMidnight, usableStart, WEEK_MS, evenAt, MONTH_MAX_DAYS } from "./pace.js";
 import { verdict, limitBlock, paceWords, levelColor, dayWord, clock, dur, dryAt, byDanger, widgetRows, shortWhen as whenShort } from "./limits.js";
 import { agentIcon } from "./usage-icon.js";
+import { GIGA_PRICE_NOTE, rubEstimate, gigaMetrics, gigaTip, gigaCharts } from "./gigacode.js";
 import Glance, { publishLimits, DASHBOARD_LIMITS } from "./glance.js";
 import * as alias from "./alias.js";
 import { runRemote } from "./remote-run.js";
 import { RULES, PRICES, SEEN, cleanRules, cleanPrices, rulesSig, seen as seenList } from "./model-rules.js";
-import { AGENTS as AGENT_LIST, AGENT_IDS, QUOTA_AGENT_IDS, agentOf, agentsOn, COLLECT_DEVCONTAINERS, CODEX_QUOTA_NETWORK, CURSOR_QUOTA_NETWORK } from "./usage-agents.js";
-import { beginCheck, beginCodexCheck, codexFiveHour, hostName, quotaPrefs, quotaFlags, subscriptionName, collectionKey, linkedViewAt, restoreLimits, HIDDEN_QUOTAS } from "./subscriptions.js";
+import { AGENTS as AGENT_LIST, AGENT_IDS, QUOTA_AGENT_IDS, agentOf, agentOn, agentsOn, COLLECT_DEVCONTAINERS, CODEX_QUOTA_NETWORK, CURSOR_QUOTA_NETWORK } from "./usage-agents.js";
+import { beginCheck, beginCodexCheck, codexFiveHour, hostName, quotaPrefs, quotaFlags, subscriptionName, collectionKey, linkedViewAt, restoreLimits, HIDDEN_QUOTAS, GIGACODE_CHARTS } from "./subscriptions.js";
 import { simpleMode, modeRevision } from "./usage-mode.js";
 import { compactView } from "./compact.js";
 import UsageSettings from "./settings.js";
@@ -124,11 +125,11 @@ const CHART_FIXED = 14 + 12 + CHART_TITLE + 6;
 const AXIS_W = 40, AXIS_B = 20, CHART_T = 6, CHART_R = 8;
 // Zone two: the toolbar, the columns' least and most height, the bars' height and the gutter for
 // their amounts.
-const TOOLBAR_H = 10 + 34, LOWER_MIN = 290, LOWER_MAX = 380, BARS_H = 100, BAR_GUTTER = 44;
+const TABS_H = 28, TOOLBAR_H = 10 + TABS_H + 34, LOWER_MIN = 290, LOWER_MAX = 380, BARS_H = 100, BAR_GUTTER = 44;
 // Widths, px at zoom 1, below which the charts take turns, the lower zone has two columns and the
 // year two rows, and the toolbar leaves out the tokens' split.
 // WIDE_THREE: the three charts side by side, when three agents have a limit.
-const WIDE_CHARTS = 900, WIDE_THREE = 1200, THREE_COLUMNS = 1000, YEAR_ONE_ROW = 1000, TOOLBAR_SPLIT = 1060;
+const WIDE_CHARTS = 900, WIDE_THREE = 1200, THREE_COLUMNS = 1000, YEAR_ONE_ROW = 1000, TOOLBAR_SPLIT = 770;
 // The row grammar.
 const ROW_H = ROW_H_, TRACK_W = 44, TOK_W = 52, USD_W = 62, API_W = 48, SHARE_W = 36, SPARK_W = 56, SPARK_H = 14;
 // The calendar: a cell's least and most pitch, the gap after a cell; the day labels; the year's
@@ -337,7 +338,7 @@ export default class Usage extends View {
     this.modelsScroll = ScrollHandle.new();
     this.range = "week";
     this.filter = null;
-    this.focus = null;      // the weekly limit the chart shows: "claude", "codex", or null (the one most in danger)
+    this.focus = null;      // selected agent in the narrow chart switcher
     this.snap = null;       // what is shown: see collect()
     this.data = null;       // the rows of the last collection, for filters; never drawn
     this.cache = new Map(); // `${range}|${filter}` → rangeView, for this.data
@@ -396,8 +397,8 @@ export default class Usage extends View {
           if (c === "refresh") this.refreshLimits(cx);
         } else if (c === "refresh") await this.collect(cx, true);
         // Not bound: a range, the names or a limit chosen from a shell, for a look at them.
-        else if (RANGES.some((r) => r.id === c)) this.range = c;
-        else if (QUOTA_AGENT_IDS.includes(c)) this.focus = c;
+        else if (RANGES.some((r) => r.id === c)) this.choose(c, cx);
+        else if (QUOTA_AGENT_IDS.includes(c) || c === "gigacode") this.focus = c;
         cx.notify();
       }
     });
@@ -484,6 +485,7 @@ export default class Usage extends View {
       // Nor one whose other models were sorted or priced by other rules (none: no rules then).
       if ((s.rules ?? "[]") !== rulesNow()) return;
       const prefs = quotaPrefs(shared);
+      if (JSON.stringify(s.gigaRates) !== JSON.stringify(prefs.gigaRates)) return;
       if (JSON.stringify(s.links ?? {}) !== JSON.stringify(prefs.links)) return;
       if ((s.cursorRevision ?? null) !== cursorRevision(prefs)) return;
       // Before cacheAt, snapshots could contain a different login’s trail.
@@ -595,7 +597,7 @@ export default class Usage extends View {
       if (failed) { this.failed = failed; return; }
       const tParse = Date.now();
       const now = Date.now();
-      const data = prepare(docs, now, rules, prices, on.includes("cursor") ? prefs.cursorBudget : null);
+      const data = prepare(docs, now, rules, prices, on.includes("cursor") ? prefs.cursorBudget : null, prefs.gigaRates);
       restoreLimits(data, on, prefs, shared);
       await cx.sleep(0);
       if (!this.active()) return;
@@ -647,6 +649,7 @@ export default class Usage extends View {
         quotas, quotasAt: docs[0].doc.quotasAt, imports, online, scanAt: t0, cacheAt: docs[0].doc.cacheAt, accounts, links: prefs.links, claudeInstalled: docs[0].doc.claudeInstalled === true,
         codex: lx ? { at: lx.at, priorReadings: lx.priorReadings, plan: lx.plan ?? null, primary: lx.primary ?? null, secondary: lx.secondary ?? null } : null,
         ranges, year, projects, machines: status, cursorRevision: cursorRevision(prefs),
+        gigaRates: prefs.gigaRates, gigacode: docs[0].doc.gigacode, gigaRemote: docs.slice(1).flatMap(({ doc }) => doc.gigacode ?? []),
         blocked: data.blocked, docker: data.docker, hasTop: data.top.length > 0, recent: burn, took, folds: this.folds,
       };
       if (!current()) return;
@@ -912,8 +915,8 @@ export default class Usage extends View {
       return;
     }
     if (e.modifiers?.control || e.modifiers?.alt || e.modifiers?.platform || e.modifiers?.shift) return;
-    const i = ["1", "2", "3", "4"].indexOf(e.key);
-    if (i >= 0) { this.choose(RANGES[i].id, cx); cx.stop_propagation(); return; }
+    const range = RANGES.find(r => e.key === r.key);
+    if (range) { this.choose(range.id, cx); cx.stop_propagation(); return; }
     if (e.key === "r") { cx.stop_propagation(); cx.spawn(async (cx) => this.collect(cx, true)); }
     if (e.key === "h") { cx.stop_propagation(); this.flipNames(); }
   }
@@ -1014,11 +1017,10 @@ export default class Usage extends View {
     return this.memo;
   }
 
-  // The weekly limit the chart shows.
-  focused() {
-    const w = this.reading().weeks;
-    if (this.focus && w[this.focus] && this.weekly().includes(this.focus)) return this.focus;
-    return this.reading().worst;
+  focused(list) {
+    if (list.includes(this.focus)) return this.focus;
+    const worst = this.reading().worst;
+    return list.includes(worst) ? worst : list[0];
   }
 
   // How old Claude's reading is (or another agent's), in ms (null without one).
@@ -1044,6 +1046,7 @@ export default class Usage extends View {
   toggleLimits() {
     // Hover state on a removed ruler must not dim the project breakdown.
     this.hoverAt = this.hoverAgent = this.hoverRuler = this.hoverProject = null;
+    this.gigaPlot = null;
     setShared(DASHBOARD_FOLD, !limitsHidden());
   }
 
@@ -1128,7 +1131,7 @@ export default class Usage extends View {
 
   // ---------------------------------------------------------------- the rulers
 
-  rulers(t) {
+  rulers(t, lay) {
     const el = v_flex().id("usage-rulers").flex_none().px(PAD)
       .on_size_change((size, cx) => {
         const w = size.width / this.zoom() - 2 * PAD;
@@ -1136,7 +1139,7 @@ export default class Usage extends View {
       });
     if (!this.snap) return this.failed ? el : el.pb(12).child(div().text_color(t.muted).child("Reading transcripts…"));
     const { rulers, waiting, allHidden } = this.reading();
-    if (!rulers.length && !waiting.length) {
+    if (!rulers.length && !waiting.length && !lay?.giga) {
       return el.child(h_flex().h(NAME_H + 12).items_center().gap(10).text_size(BODY).text_color(t.muted)
         .child(allHidden ? "Limits hidden" : "No limit reading yet")
         .child(div().id("manage-subscriptions").text_color(t.accent).cursor_pointer().hover(st => st.underline())
@@ -1159,7 +1162,48 @@ export default class Usage extends View {
       el.child(line.when(i > 0, (d) => d.mt(RULER_GAP)));
     });
     for (const agent of waiting) el.child(this.quotaRow(t, agent, "Awaiting reading"));
+    if (lay?.giga) el.child(this.gigaRuler(t, lay).mt(rulers.length || waiting.length ? RULER_GAP : 0));
     return el;
+  }
+
+  // Share the quota rulers' geometry. Each segment is a share of tokens,
+  // so the legend names the three parts instead of implying a reset or cap.
+  gigaRuler(t, lay) {
+    const rv = lay.giga, { stats: s, rub } = gigaSummary(rv);
+    const total = s.input + s.output;
+    const range = RANGES.find(r => r.id === rv.id);
+    const on = lay.chartAgents.includes("gigacode");
+    const select = on && !lay.wide && this.focused(lay.chartAgents) !== "gigacode";
+    const info = [s.sessions + (s.sessions === 1 ? " session" : " sessions"), requests(s.requests), ...gigaMetrics(s)];
+    const label = "GigaCode " + (rv.id === "all" ? "all time" : range.label.toLowerCase());
+    const row = v_flex().id("usage-ruler-gigacode").flex_none().cursor_pointer().tab_index(0).role("button")
+      .accessibility_label((select ? "Select" : on ? "Hide" : "Show") + " GigaCode chart")
+      .focus(st => st.border_1().border_color(t.accent)).tooltip(gigaTip(label, s, rub))
+      .on_click((_e, cx) => {
+        if (select || !on) this.focus = "gigacode";
+        if (!select) setShared(GIGACODE_CHARTS, !on);
+        this.gigaPlot = null;
+        cx.notify();
+      });
+    const heading = h_flex().h(NAME_H).gap(9).items_center().text_size(BODY)
+      .child(agentIcon("gigacode", 15)).child(div().text_size(SECTION).font_semibold().whitespace_nowrap().child(label))
+      .child(svg(on && !select ? CHEVRON.open : CHEVRON.shut).size(10).text_color(t.dim))
+      .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(info.join(" · ")));
+    if (rub != null) heading.child(div().font_family(MONO).text_color(t.muted).child(rubEstimate(rub)));
+    row.child(heading.child(div().font_family(MONO).text_size(FIGURE).font_semibold().child(tokens(total)))
+      .child(div().text_color(t.muted).child("tokens")));
+    const bar = div().relative().mt(3).h(BAR_H).rounded(4).bg(t.hover);
+    const legend = h_flex().mt(3).h(TICKS_H).gap(16).items_center().text_size(LABEL).text_color(t.muted);
+    const width = this.rulerW ?? lay.W - PAD * 2;
+    let left = 0;
+    for (const [name, n, color] of [["Uncached input", s.input - s.cached, t.muted], ["Cached", s.cached, "#768ac2"], ["Output", s.output, "#4eac99"]]) {
+      const w = total ? width * n / total : 0;
+      if (w > 0) bar.child(div().absolute().left(left).top(0).w(w).h(BAR_H).bg(color)
+        .when(left === 0, d => d.rounded_l(4)).when(width - left - w < 0.5, d => d.rounded_r(4)));
+      left += w;
+      legend.child(h_flex().gap(5).items_center().child(div().size(7).rounded(2).bg(color)).child(`${name} ${tokens(n)}`));
+    }
+    return row.child(bar).child(legend);
   }
 
   // The rulers in rows: each agent's together, in the order of its first (a week, then its shorter
@@ -1434,12 +1478,11 @@ export default class Usage extends View {
     return this.reading().rulers.filter((r) => r.week).map((r) => r.agent);
   }
 
-  // The switch of the weekly limits, when the charts take turns (narrow).
-  switcher(t) {
+  // Activity can share the chart switcher without participating in quota forecasts.
+  switcher(t, list = this.weekly()) {
     const el = h_flex().gap(16).items_center().text_size(BODY);
-    const list = this.weekly();
-    const f = list.includes(this.focused()) ? this.focused() : list[0];
-    const label = id => windowName(id, this.reading().weeks[id]);
+    const f = this.focused(list);
+    const label = id => id === "gigacode" ? "GigaCode" : windowName(id, this.reading().weeks[id]);
     const required = list.reduce((width, id) => width + textW(label(id), BODY) + 40, 260);
     if (required > (this.dims?.width ?? 1280)) {
       const i = list.indexOf(f);
@@ -1462,46 +1505,168 @@ export default class Usage extends View {
         .when(!on, (d) => d.hover((st) => st.text_color(t.foreground)))
         .on_click((_e, cx) => { this.focus = agent; cx.notify(); })
         .child(agentIcon(agent, 14))
-        .child(div().child(windowName(agent, this.reading().weeks[agent]))));
+        .child(div().child(label(agent))));
     }
     return el;
   }
 
-  // A line of words where a chart would be.
-  // The chart row: one column per weekly limit, side by side, of equal widths; when narrow, the
-  // limit in focus alone, with the switch.
+  // Equal widths for each agent. In a narrow dialog show one at a time.
   charts(t, lay) {
-    const row = h_flex().flex_none().mt(14).mb(12).px(PAD).gap(CHART_GAP).items_start();
-    const list = this.weekly();
-    const shown = lay.wide ? list : [list.includes(this.focused()) ? this.focused() : list[0]];
+    const list = lay.chartAgents;
+    const shown = lay.wide ? list : [this.focused(list)];
+    const row = h_flex().flex_none().mt(14).mb(12).px(PAD).gap(shown.length > 3 ? 22 : CHART_GAP).items_start();
     const tabs = !lay.wide && list.length > 1;
-    shown.forEach((agent, i) => row.child(this.column(t, agent, lay, tabs, i === shown.length - 1)));
+    const lastQuota = shown.filter(id => id !== "gigacode").pop();
+    for (const agent of shown) row.child(this.column(t, agent, lay, tabs, agent === lastQuota));
     return row;
   }
 
   // One weekly limit: its title (or the switch), its chart, its Burning now. `last`: the column
   // at the right, which carries the note on the nights.
   column(t, agent, lay, tabs, last) {
+    const giga = agent === "gigacode";
     const title = h_flex().flex_none().h(CHART_TITLE).mb(6).gap(8).items_center()
-      .child(tabs ? this.switcher(t) : h_flex().min_w(0).gap(7).items_center().text_size(BODY).font_semibold()
-        .child(agentIcon(agent, 14)).child(div().min_w(0).truncate().child(windowName(agent, this.reading().weeks[agent]))))
+      .child(tabs ? this.switcher(t, lay.chartAgents) : h_flex().min_w(0).gap(7).items_center().text_size(BODY).font_semibold()
+        .child(agentIcon(agent, 14)).child(div().min_w(0).truncate().child(giga ? "GigaCode" : windowName(agent, this.reading().weeks[agent]))))
       .child(div().flex_1());
-    if (last) title.child(div().text_size(LABEL).text_color(t.dim).whitespace_nowrap().child("shaded 00–08 · excluded from pace"));
+    if (giga) return this.gigaColumn(t, title, lay);
+    if (last) title.child(div().id("usage-chart-shading").min_w(0).truncate().text_size(LABEL).text_color(t.dim)
+      .tooltip("Shaded hours from 00–08 are excluded from pace.")
+      .child(lay.wide && lay.chartAgents.length > 3 ? "00–08 excluded" : "shaded 00–08 · excluded from pace"));
     return v_flex().flex_1().min_w(0)
       .child(title)
       .child(this.week(t, agent, lay.chart))
-      .child(this.side(t, agent, lay.burn));
+      .child(this.side(t, agent, lay.burn, lay.wide && lay.chartAgents.length > 3));
   }
 
-  // An agent's weekly chart, `height` px tall and as wide as its column.
-  week(t, agent, height) {
-    const box = div().id(`usage-chart-${agent}`).w_full().h(height).flex_none().relative()
+  // A single column in the shared chart row. Keep the metric selection when
+  // the range changes and fall back to tokens if that metric is unavailable.
+  gigaColumn(t, title, lay) {
+    const rv = lay.giga;
+    if (this.gigaPlot?.rv !== rv) this.gigaPlot = { rv, charts: gigaCharts(rv), hover: null };
+    const plot = this.gigaPlot, list = plot.charts;
+    const i = Math.max(0, list.findIndex(c => c.id === this.gigaMetric));
+    const chart = list[i];
+    const step = (n, arrow) => {
+      const next = list[(i + n + list.length) % list.length];
+      return div().id(`giga-metric-${n}`).cursor_pointer().px(4).text_size(18).text_color(t.muted)
+        .tab_index(0).role("button").accessibility_label("Show " + next.title).tooltip(next.title)
+        .focus(st => st.border_1().border_color(t.accent)).hover(st => st.text_color(t.foreground))
+        .on_click((_e, cx) => { this.gigaMetric = next.id; plot.hover = null; cx.notify(); }).child(arrow);
+    };
+    title.child(h_flex().flex_none().items_center().gap(4).child(step(-1, "‹"))
+      .child(div().text_size(BODY).child(chart.title)).child(step(1, "›")));
+    const b = rv.bars[plot.hover];
+    const { stats, rub } = gigaSummary(rv);
+    const current = b ? b.giga : stats;
+    const when = b ? this.barTitle(rv, b) : RANGES.find(r => r.id === rv.id).label;
+    const value = b ? chart.values[plot.hover] : chart.total;
+    const detail = [];
+    if (current) {
+      if (chart.id !== "requests") detail.push(requests(current.requests));
+      if (chart.id !== "tokens") detail.push(tokens(current.input + current.output) + " tokens");
+      if (chart.id !== "cost" && (b ? b.rub : rub) != null) detail.push(rubEstimate(b ? b.rub : rub));
+      else if (chart.id !== "tools") detail.push(current.calls + (current.calls === 1 ? " tool call" : " tool calls"));
+    } else detail.push("No activity");
+    const side = v_flex().flex_none().h(burnH(lay.burn)).pt(10).text_size(BODY).text_color(t.muted)
+      .id("usage-detail-gigacode").tooltip(current ? gigaTip(when, current, b ? b.rub : rub) : when)
+      .child(div().h(ROW_H_).truncate().child(`${when} · ${chart.title} ${value == null ? "—" : chart.format(value)}`))
+      .child(div().h(ROW_H_).truncate().child(detail.join(" · ") + " ⓘ"));
+    return v_flex().flex_1().min_w(0).child(title).child(this.gigaChart(t, lay, chart, plot)).child(side);
+  }
+
+  gigaChart(t, lay, chart, plot) {
+    const box = this.chartBox("gigacode", lay.chart);
+    const size = this.sizes.gigacode;
+    if (!size) return box;
+    const { rv, hover } = plot;
+    const { id, series, peak, percent, cumulative, format } = chart;
+    const n = series.length;
+    const { x0, x1, y0, y1, x } = this.scales({ start: 0, end: n }, size);
+    const top = peak || 1;
+    const y = v => y1 - v / top * (y1 - y0);
+    const axis = v => percent ? `${v}%` : id === "latency" ? format(v)
+      : id === "cost" ? "₽" + (v < 10 ? v.toFixed(2) : tokens(v)) : tokens(v);
+    for (const f of [0, 0.25, 0.5, 0.75, 1]) {
+      const v = f * top;
+      box.child(div().absolute().left(x0).top(y(v)).w(x1 - x0).h(1).bg(fade(t.border, f && f < 1 ? 0.6 : 1)));
+      const halfTick = f === 0.5 && (percent || id === "latency" || id === "cost" || Number.isInteger(v));
+      if (peak ? f !== 1 && !halfTick : f !== 0) continue;
+      box.child(div().absolute().left(0).top(y(v) - 8).w(x0 - 6).text_right().whitespace_nowrap()
+        .text_size(LABEL).font_family(MONO).text_color(t.dim).child(axis(v)));
+    }
+    const weekdays = rv.id === "week" || rv.id === "calendar-week";
+    const step = weekdays && x1 - x0 >= 196 ? 1 : Math.max(1, Math.ceil(n / 4));
+    for (let i = 0; i < n; i += step) {
+      const at = rv.bars[i].at;
+      const label = rv.unit === "hour" ? clock(at) : weekdays ? short(at) : date(at);
+      const left = x(i);
+      box.child(div().absolute().left(left).top(y1).w(1).h(5).bg(t.border));
+      if (x1 - left >= textW(label, LABEL) + 3) box.child(div().absolute().left(left + 3).top(y1 + 4)
+        .text_size(LABEL).text_color(t.dim).whitespace_nowrap().child(label));
+    }
+    // A step per recorded interval for cumulative counts. Never interpolate
+    // across missing efficiency samples, even when their neighbours are zero.
+    const key = `giga|${this.version}|${rv.id}|${this.filter}|${id}|${size.width}|${size.height}`;
+    const paths = this.shape(key, () => {
+      const line = PathBuilder.stroke(1.5);
+      const area = [[x0, y1]];
+      let connected = false;
+      if (cumulative) line.move_to(x0, y1);
+      for (let i = 0; i < n; i++) {
+        if (series[i] == null) continue;
+        const px = x(i + 0.5), py = y(series[i]);
+        if (cumulative) {
+          const prev = i ? y(series[i - 1]) : y1;
+          line.line_to(px, prev).line_to(px, py);
+          area.push([px, prev], [px, py]);
+        } else if (series[i - 1] != null) {
+          line.move_to(x(i - 0.5), y(series[i - 1])).line_to(px, py);
+          connected = true;
+        }
+      }
+      if (cumulative) {
+        line.line_to(x1, y(series[n - 1]));
+        area.push([x1, y(series[n - 1])], [x1, y1]);
+      }
+      return { line: cumulative || connected ? line.build() : null,
+        fill: cumulative && peak > 0 ? PathBuilder.fill().add_polygon(area, true).build() : null };
+    });
+    const paint = (path, color) => box.child(window.paint_path(path, color).absolute().top(0).left(0).size_full());
+    if (paths?.fill) paint(paths.fill, fade("#768ac2", 0.2));
+    if (paths?.line) paint(paths.line, t.foreground);
+    const dot = (px, py, r) => box.child(div().absolute().left(px - r).top(py - r).size(2 * r).rounded(r).bg(t.foreground));
+    if (cumulative) dot(x1, y(series[n - 1]), 3.5);
+    else series.forEach((v, i) => { if (v != null) dot(x(i + 0.5), y(v), 2.5); });
+    if (hover != null) {
+      const px = x(hover + 0.5), v = series[hover];
+      box.child(div().absolute().left(px).top(y0).w(1).h(y1 - y0).bg(t.muted));
+      if (v != null) dot(px, y(v), 3.5);
+      const words = v == null ? "No reading" : (cumulative ? "Total " : "") + format(v);
+      box.child(div().absolute().top(y0 + 4).px(5).py(2).rounded(4).bg(t.popover).border_1().border_color(t.border)
+        .when(hover < n / 2, d => d.left(px + 6)).when(hover >= n / 2, d => d.right(size.width - px + 6))
+        .text_size(LABEL).whitespace_nowrap().child(words));
+    }
+    return box.on_mouse_move((e, cx) => {
+      const px = (e.local_position?.x ?? 0) / this.zoom();
+      const i = px < x0 || px > x1 ? null : Math.min(n - 1, Math.floor((px - x0) / (x1 - x0) * n));
+      if (plot.hover !== i) { plot.hover = i; cx.notify(); }
+    }).on_hover((on, cx) => { if (!on && plot.hover != null) { plot.hover = null; cx.notify(); } });
+  }
+
+  chartBox(agent, height) {
+    return div().id(`usage-chart-${agent}`).w_full().h(height).flex_none().relative()
       .on_size_change((size, cx) => {
         const z = this.zoom();
         const was = this.sizes[agent];
         const next = { width: size.width / z, height: size.height / z };
         if (!was || Math.abs(was.width - next.width) > 0.5 || Math.abs(was.height - next.height) > 0.5) { this.sizes[agent] = next; cx.notify(); }
       });
+  }
+
+  // An agent's weekly chart, `height` px tall and as wide as its column.
+  week(t, agent, height) {
+    const box = this.chartBox(agent, height);
     const w = this.reading().weeks[agent];
     const size = this.sizes[agent];
     if (!w || w.none || !size) return box;
@@ -1669,7 +1834,7 @@ export default class Usage extends View {
 
   // An agent's Burning now, under its chart: the heading, with what 1% of its week costs at the
   // right, then its projects of the last hour. Every agent's takes the same height.
-  side(t, agent, lines) {
+  side(t, agent, lines, compact = false) {
     const el = v_flex().flex_none().h(burnH(lines)).pt(10);
     const head = h_flex().flex_none().h(20).gap(8).items_center()
       .child(div().text_size(BODY).font_semibold().child("Burning now"))
@@ -1684,10 +1849,10 @@ export default class Usage extends View {
       if (!w.history) return el.child(info("paid", "Spending history unavailable", w.summary));
       const items = w.daily.slice().reverse();
       const days = items.map(d => `${spendLabel(d.day, Date.now())} ${cash(d.spent)}`);
-      const summary = `This cycle · ${requests(w.history.count)} · ${tokens(w.history.tokens)} tokens · Models ⓘ`;
+      const summary = (compact ? "" : "This cycle · ") + `${requests(w.history.count)} · ${tokens(w.history.tokens)} tokens · Models ⓘ`;
       const models = (w.history.models ?? []).map(([name, n, tok, cents]) =>
         `${name} · ${requests(n)} · ${tokens(tok)} tokens · ${cash(cents)}`);
-      return el.child(info("daily", days.slice(0, 4).join(" · "), [w.summary, ...days].join("\n")))
+      return el.child(info("daily", days.slice(0, compact ? 3 : 4).join(" · "), [w.summary, ...days].join("\n")))
         .child(info("models", summary, ["Paid requests this cycle", ...models].join("\n")));
     }
     if (agent === "codex" && w?.source && w.daily?.length) {
@@ -1783,14 +1948,14 @@ export default class Usage extends View {
   toolbar(t, rv, range, lay) {
     const hb = this.hoverBar !== null && rv?.bars?.[this.hoverBar] ? rv.bars[this.hoverBar] : null;
     const hp = !hb && this.hoverProject && rv ? rv.projects.find((p) => p.key === this.hoverProject) : null;
-    const line = h_flex().flex_none().h(34).px(PAD).gap(16).items_center().text_size(BODY).child(this.tabs(t));
+    const line = h_flex().flex_none().h(34).px(PAD).gap(16).items_center().text_size(BODY);
     let fig = null;
     if (hb) {
       line.child(div().text_size(SECTION).font_semibold().whitespace_nowrap().child(this.barTitle(rv, hb)));
-      fig = { T: hb.v, tok: hb.tok, cost: hb.cost, paid: hb.paid, est: hb.est };
+      fig = { T: hb.v, tok: hb.tok, cost: hb.cost, paid: hb.paid, est: hb.est, rub: hb.rub };
     } else if (hp) {
       line.child(div().text_size(SECTION).font_semibold().max_w(220).truncate().child(this.name(hp.key)));
-      fig = { T: hp.T, tok: hp.tok, cost: hp.cost, paid: hp.paid, est: hp.est };
+      fig = { T: hp.T, tok: hp.tok, cost: hp.cost, paid: hp.paid, est: hp.est, rub: hp.rub };
     } else {
       if (this.filter && (this.snap?.projects?.[this.filter] || this.filter === SCRATCH_KEY)) {
         line.child(h_flex().gap(4).items_center().px(8).h(24).rounded(5).bg(t.selected)
@@ -1801,7 +1966,7 @@ export default class Usage extends View {
             .on_click((_e, cx) => this.toggle(null, cx))
             .child("×")));
       }
-      if (rv && !rv.empty) fig = { T: rv.T, tok: rv.tokens, cost: rv.cost, paid: rv.paid, est: rv.est, prev: rv.prev };
+      if (rv && !rv.empty) fig = { T: rv.T, tok: rv.tokens, cost: rv.cost, paid: rv.paid, est: rv.est, prev: rv.prev, rub: rv.byAgent?.gigacode?.rub };
     }
     if (fig) {
       const big = h_flex().items_end().gap(6)
@@ -1810,12 +1975,14 @@ export default class Usage extends View {
       // Per full day, against as many full days before; nothing when those aren't on record.
       if (fig.prev && range.before) {
         const c = fig.prev.change, n = Math.round(Math.abs(c) * 100);
-        big.child(div().ml(-5).mb(3).text_size(BODY).text_color(t.muted).child(n === 0 ? ", flat" : `, ${c > 0 ? "up" : "down"} ${n}%`));
+        big.child(div().id("usage-change").ml(-5).mb(3).text_size(BODY).text_color(t.muted)
+          .tooltip(`Complete ${rv.unit === "hour" ? "hours" : "days"} compared with ${range.before}.`)
+          .child(n === 0 ? ", flat" : `, ${c > 0 ? "up" : "down"} ${n}%`));
       }
       line.child(big);
       const [i, o, w, r] = fig.tok;
       const part = (v, words) => h_flex().gap(4).child(div().font_family(MONO).child(tokens(v))).child(div().text_color(t.muted).child(words));
-      if (lay.W >= TOOLBAR_SPLIT + (fig.paid ? 108 : 0) + (this.filter || hp || hb ? 120 : 0)) line.child(h_flex().gap(12).items_center().text_size(12).child(part(i, "input")).child(part(o, "output")).child(part(w, "cache write")).child(part(r, "cache read")));
+      if (lay.W >= TOOLBAR_SPLIT + (fig.paid ? 108 : 0) + (fig.rub != null ? 148 : 0) + (this.filter || hp || hb ? 120 : 0)) line.child(h_flex().gap(12).items_center().text_size(12).child(part(i, "input")).child(part(o, "output")).child(part(w, "cache write")).child(part(r, "cache read")));
     } else if (rv?.empty) line.child(div().text_color(t.muted).child(range.empty));
     line.child(div().flex_1());
     // Cursor bills the account directly. API prices are estimates for the local logs.
@@ -1825,25 +1992,44 @@ export default class Usage extends View {
     if (fig?.cost > 0) line.child(amount(money(fig.cost, fig.est), fig.paid ? "API" : "at API prices"));
     if (fig?.paid > 0) line.child(amount(cash(fig.paid * 100), "Cursor").id("usage-paid-total")
       .tooltip("Actual Cursor charges this cycle. Project and machine come from matching CLI sessions."));
+    if (fig?.rub != null) line.child(amount(rubEstimate(fig.rub), "GigaCode").id("usage-giga-total").tooltip(GIGA_PRICE_NOTE));
     if (!hb && !hp) {
       const away = (this.snap?.machines ?? []).filter((m) => !m.ok).map((m) => this.machineName(m.name));
       if (away.length) line.child(div().min_w(0).truncate().text_size(LABEL).text_color(t.dim).child(`without ${away.join(", ")}`));
     }
-    return line;
+    return v_flex().flex_none().child(this.tabs(t, rv, lay)).child(line);
   }
 
-  // The range tabs, each with its key.
-  tabs(t) {
-    return h_flex().gap(2).items_center().children(RANGES.map((r, i) => {
+  // Keep the original four shortcuts and visually separate the calendar ranges.
+  tabs(t, rv, lay) {
+    const compact = lay.W < 780;
+    const row = h_flex().flex_none().px(PAD).gap(2).items_center().flex_wrap();
+    RANGES.forEach(r => {
       const on = r.id === this.range;
-      return h_flex().id(`usage-range-${r.id}`).gap(5).px(9).py(3).rounded(5).text_size(BODY).cursor_pointer()
+      if (r.id === "today") row.child(div().w(1).h(14).mx(compact ? 3 : 9).bg(t.border));
+      const tab = h_flex().id(`usage-range-${r.id}`).flex_none().gap(5).px(compact ? 6 : 9).py(3).rounded(5).text_size(BODY).cursor_pointer()
+        .tab_index(0).role("button").accessibility_label(r.title).tooltip(r.title)
+        .focus(s => s.border_1().border_color(t.accent))
         .text_color(on ? t.foreground : t.muted)
         .when(on, (d) => d.bg(t.selected))
         .when(!on, (d) => d.hover((st) => st.bg(t.hover).text_color(t.foreground)))
         .on_click((_e, cx) => this.choose(r.id, cx))
-        .child(div().child(r.label))
-        .child(div().text_size(LABEL).text_color(t.dim).child(String(i + 1)));
-    }));
+        .child(div().child(r.label));
+      if (!compact) tab.child(div().text_size(LABEL).text_color(t.dim).child(r.key));
+      row.child(tab);
+    });
+    if (rv?.from != null && lay.W >= 990) {
+      const end = this.snap.at;
+      const year = new Date(end).getFullYear(), firstYear = new Date(rv.from).getFullYear();
+      const first = date(rv.from) + (firstYear === year ? "" : " " + firstYear);
+      const last = date(end) + " " + year;
+      const span = rv.id === "today" ? `${last} · ${clock(rv.from)} – ${clock(end)}`
+        : rv.unit === "hour" ? `${first} ${clock(rv.from)} – ${last} ${clock(end)}`
+        : rv.from === shiftDay(end, 0) ? last : `${first} – ${last}`;
+      const quarter = rv.id === "calendar-quarter" ? `Q${1 + Math.floor(new Date(end).getMonth() / 3)} · ` : "";
+      row.child(div().flex_1()).child(div().text_size(BODY).text_color(t.muted).child(quarter + span));
+    }
+    return row.min_h(TABS_H);
   }
 
   barTitle(rv, b) {
@@ -1855,8 +2041,13 @@ export default class Usage extends View {
   // Under its own bar: every sixth hour, every weekday, else every seventh bar from the last.
   barTick(rv, b, i, n) {
     if (i === n - 1) return rv.unit === "hour" ? "now" : rv.unit === "week" ? "this week" : "today";
+    if (rv.id === "today") {
+      const step = Math.ceil(n / 5);
+      return i % step === 0 && n - 1 - i >= step ? clock(b.at) : null;
+    }
     if (rv.unit === "hour") { const h = new Date(b.at).getHours(); return h % 6 === 0 ? clock(b.at) : null; }
-    if (rv.id === "week") return short(b.at);
+    if (rv.id === "week" || rv.id === "calendar-week") return short(b.at);
+    if (rv.id === "calendar-quarter" && n > 31) return (n - 1 - i) % Math.ceil(n / 5) === 0 ? date(b.at) : null;
     // Not so near the last that it runs into "this week", which ends with its bar.
     return (n - 1 - i) % 7 === 0 && (rv.unit !== "week" || n - 1 - i >= 10) ? date(b.at) : null;
   }
@@ -1870,9 +2061,10 @@ export default class Usage extends View {
   }
 
   // The figures at a row's end: tokens, dollars (dim), the share.
-  figures(t, row, { T, cost, est, paid, part }) {
+  figures(t, row, { T, cost, est, paid, rub, part }) {
     row.child(div().w(TOK_W).flex_none().text_right().whitespace_nowrap().font_family(MONO).child(tokens(T)));
-    row.child(div().w(paid === undefined ? USD_W : API_W).flex_none().text_right().whitespace_nowrap().font_family(MONO).text_color(t.dim).child(cost > 0 ? money(cost, est) : ""));
+    const value = cost > 0 ? money(cost, est) : paid === undefined && rub != null ? rubEstimate(rub) : "";
+    row.child(div().min_w(paid === undefined ? USD_W : API_W).flex_none().text_right().whitespace_nowrap().font_family(MONO).text_color(t.dim).child(value));
     if (paid !== undefined) row.child(div().w(USD_W).flex_none().text_right().whitespace_nowrap().font_family(MONO).text_color(t.muted).child(paid > 0 ? cash(paid * 100) : ""));
     row.child(div().w(SHARE_W).flex_none().text_right().font_family(MONO).text_color(t.muted).child(share(part)));
     return row;
@@ -1924,7 +2116,8 @@ export default class Usage extends View {
       if (mark && (count.get(pr.name) ?? 0) >= 2) name.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(mark));
       const row = h_flex().id(`usage-p-${i}`).flex_none().h(ROW_H).gap(paidColumn ? 6 : 8).px(6).items_center().rounded(4).cursor_pointer().text_size(BODY)
         .child(name).when(!paidColumn || lay.W * (lay.three ? 0.36 : 0.5) >= 450, d => d.child(this.spark(rv, p.key, t)));
-      list.child(this.figures(t, row, { T: p.T, cost: p.cost, est: p.est, paid: paidColumn ? p.paid ?? 0 : undefined, part: p.share })
+      list.child(this.figures(t, row, { T: p.T, cost: p.cost, est: p.est, rub: p.rub, paid: paidColumn ? p.paid ?? 0 : undefined, part: p.share })
+        .when(p.rub != null, d => d.tooltip("GigaCode · " + rubEstimate(p.rub) + "\n" + GIGA_PRICE_NOTE))
         .when(on, (d) => d.bg(t.selected))
         .when(!on, (d) => d.hover((st) => st.bg(t.hover)))
         .on_hover((h, cx) => { if (h) this.hoverOn(p.key, cx); })
@@ -1976,12 +2169,12 @@ export default class Usage extends View {
         const origin = s.from ?? s.agent;
         const title = s.title ? (this.hidden() ? alias.title(s.title) : s.title)
           : origin === "cursor" ? "Cursor session" : origin === "codex" ? "Codex session"
-          : origin === "agy" ? "Agy session" : "Untitled session";
+          : origin === "agy" ? "Agy session" : origin === "gigacode" ? "GigaCode session" : "Untitled session";
         el.child(v_flex().flex_none().h(SESSION_H).when(i > 0, (d) => d.mt(SESSION_GAP))
           .child(h_flex().gap(8).items_center().text_size(BODY).line_height(1.3)
             .child(div().flex_1().min_w(0).truncate().child(title))
             .child(div().flex_none().font_family(MONO).child(tokens(s.tok)))
-            .child(div().w(USD_W).flex_none().text_right().font_family(MONO).text_color(t.dim).child(s.agent === "cursor" ? cash(s.cost * 100) : s.cost > 0 ? money(s.cost, s.est) : "")))
+            .child(div().min_w(USD_W).flex_none().text_right().font_family(MONO).text_color(t.dim).child(s.agent === "gigacode" ? rubEstimate(s.rub) : s.agent === "cursor" ? cash(s.cost * 100) : s.cost > 0 ? money(s.cost, s.est) : "")))
           .child(h_flex().gap(5).items_center().text_size(LABEL).line_height(1.3).text_color(t.muted)
             .child(agentIcon(s.agent ?? "claude", 11))
             .child(div().min_w(0).truncate().child(bits.filter(Boolean).join(", ")))));
@@ -2009,7 +2202,7 @@ export default class Usage extends View {
     const rising = this.rise === "start" || this.rise === "go";
     const flat = this.rise === "start";
     const n = rv.bars.length;
-    const gap = n <= 10 ? 6 : n <= 31 ? 3 : 2;
+    const gap = n <= 10 ? 6 : n <= 31 ? 3 : n <= 60 ? 2 : 1;
     const bars = h_flex().absolute().left(BAR_GUTTER).right(0).top(0).h(height).items_end();
     const labels = h_flex().h(16).ml(BAR_GUTTER);
     rv.bars.forEach((b, i) => {
@@ -2124,21 +2317,24 @@ export default class Usage extends View {
         // Copilot's: what its calls were charged in its unit, in place of dollars. A model
         // whose records carry no credits, in a collection counted in credits, says nothing, and
         // so does the group when no model shown has any (a project filter).
-        div().flex_none().text_right().font_family(MONO).text_color(t.dim).whitespace_nowrap().child(usesRequests ? (g.pr === undefined ? "" : `≈ ${charge(g.pr, g.credits)}`) : agent === "cursor" ? cash(g.cost * 100) : g.cost > 0 ? money(g.cost, g.est) : "").when(!usesRequests, (d) => d.w(USD_W)),
+        div().flex_none().text_right().font_family(MONO).text_color(t.dim).whitespace_nowrap().child(usesRequests ? (g.pr === undefined ? "" : `≈ ${charge(g.pr, g.credits)}`) : agent === "gigacode" ? rubEstimate(g.rub) : agent === "cursor" ? cash(g.cost * 100) : g.cost > 0 ? money(g.cost, g.est) : "").when(!usesRequests && agent !== "gigacode", (d) => d.w(USD_W)),
       ]));
       if (this.folds[agent]) return;
       // The models under 1% of the range's tokens share one last dim line, except that the
       // group's biggest model always has its own row.
       const small = ms.slice(1).filter((m) => m.share < 0.01);
-      const fold = agent !== "cursor" && small.length >= 2;
+      const fold = agent !== "cursor" && agent !== "gigacode" && small.length >= 2;
       for (const m of fold ? ms.filter((x, i) => i === 0 || x.share >= 0.01) : ms) {
         list.child(this.barRow(t, {
           name: [div().min_w(0).truncate().child(m.name)
+            .when(Boolean(m.giga), d => d.id("usage-gigacode-" + m.id)
+              .tooltip(gigaTip(m.name, m.giga, m.rub)))
             .when(agent === "cursor", d => d.id("usage-cursor-" + m.id)
               .tooltip([m.name, requests(m.calls), tokens(m.T) + " tokens", cash(m.cost * 100)].join(" · "))),
             ...(agent === "other" ? [this.modelOrigin(t, m)]
             : usesRequests ? (m.pr === undefined ? [] : [div().flex_none().text_size(LABEL).text_color(t.dim).child(`≈ ${charge(m.pr, g.credits)}`)])
             : agent === "cursor" ? [div().flex_none().text_size(LABEL).text_color(t.muted).child(cash(m.cost * 100))]
+            : agent === "gigacode" ? [div().flex_none().text_size(LABEL).text_color(t.muted).child(rubEstimate(m.rub) || requests(m.calls ?? 0))]
             : m.priced ? [] : [div().flex_none().text_size(LABEL).text_color(t.dim).child("no price")])],
           indent: CHILD, bar: m.share / top, part: m.share,
         }));
@@ -2423,13 +2619,16 @@ export default class Usage extends View {
   // columns. When everything fits, the charts get what the lower columns leave over their least;
   // when it doesn't, the charts fill the first screen with the zone "will it last" and the rest
   // scrolls.
-  fit() {
+  fit(rv) {
     const W = this.dims?.width ?? 1280, H = this.dims?.height ?? 1040;
     const clamp = (v, a, b) => Math.max(a, Math.min(b, Math.round(v)));
     const hide = limitsHidden();
+    const giga = !hide && rv && agentOn(shared, "gigacode") ? rv : null;
     const n = hide ? 0 : this.rulerRows(W - 2 * PAD).length;
     const waitingH = hide ? 0 : this.reading().waiting.length * NAME_H;
-    const rulersH = hide ? 0 : n ? n * RULER_H + (n - 1) * RULER_GAP + waitingH : waitingH || NAME_H + 12;
+    const quotaH = n * RULER_H + Math.max(0, n - 1) * RULER_GAP + waitingH;
+    const gigaH = giga ? (quotaH ? RULER_GAP : 0) + RULER_H : 0;
+    const rulersH = hide ? 0 : quotaH + gigaH || NAME_H + 12;
     const earlier = this.earlierGroups().length + this.earlierMonths().length > 0;
     const yearOne = W >= YEAR_ONE_ROW;
     const inner = W - 2 * PAD;
@@ -2440,11 +2639,12 @@ export default class Usage extends View {
     const yearH = 1 + 10 + 15 + 7 * pitch + 5 + 14 + 10 + (yearOne ? 0 : 14 + 28 + 3 * ROW_H);
     const three = W >= THREE_COLUMNS;
     const burn = hide ? 0 : this.burnLines();
-    // Three limits sit side by side from WIDE_THREE; two from WIDE_CHARTS.
-    const count = hide ? 0 : this.weekly().length;
-    const wideAt = count > 3 ? Infinity : count > 2 ? WIDE_THREE : WIDE_CHARTS;
+    const chartAgents = hide ? [] : this.weekly();
+    if (giga && shared(GIGACODE_CHARTS) !== false) chartAgents.push("gigacode");
+    const count = chartAgents.length;
+    const wideAt = count > 3 ? count * 300 : count === 3 ? WIDE_THREE : WIDE_CHARTS;
     const notes = hide ? 0 : this.reading().verdicts.length;
-    const stackNotes = W < wideAt && notes > 1;
+    const stackNotes = notes > 3 || (notes > 1 && W < (notes === 3 ? WIDE_THREE : WIDE_CHARTS));
     const headlineH = !notes ? 0 : stackNotes ? STACKED_HEADLINE_H + (notes - 2) * STACKED_NOTE_H : HEADLINE_H;
     const one = HEAD_H + headlineH + rulersH + (count ? CHART_FIXED + burnH(burn) : 0) + (this.failed ? 36 : 0);
     const spare = H - one - 1 - TOOLBAR_H - yearH;
@@ -2460,7 +2660,7 @@ export default class Usage extends View {
       lower = LOWER_MIN;
     }
     const barsH = hide ? clamp(lower - 300, BARS_H, 360) : BARS_H;
-    return { W, H, stackNotes, headlineH, wide: W >= wideAt, three, yearOne, pitch, earlierW, chart, lower, burn, barsH };
+    return { W, H, stackNotes, headlineH, wide: W >= wideAt, three, yearOne, pitch, earlierW, chart, lower, burn, barsH, giga, chartAgents };
   }
 
   // Burning now's lines, the same for every chart: as many as the fuller agent has (its rows and
@@ -2540,6 +2740,7 @@ export default class Usage extends View {
     const prefs = quotaPrefs(shared);
     const hide = limitsHidden();
     const matching = this.snap && (this.snap.cursorRevision ?? null) === cursorRevision(prefs)
+      && JSON.stringify(this.snap.gigaRates) === JSON.stringify(prefs.gigaRates)
       && JSON.stringify(this.snap.links ?? {}) === JSON.stringify(prefs.links) && (this.snap.agents ?? AGENT_IDS).join() === enabled.join();
     if (!matching && (this.snap || shared(DASHBOARD_LIMITS))) {
       const limits = shared(DASHBOARD_LIMITS) ?? {};
@@ -2556,11 +2757,11 @@ export default class Usage extends View {
     const rv = this.snap ? this.ensure(cx) : null;
     this.colors = this.palette(rv ?? this.snap?.ranges?.[this.range]);
     const range = RANGES.find((r) => r.id === this.range);
-    const lay = this.fit();
+    const lay = this.fit(rv);
     // Folding only changes presentation. Collection and provider switches stay independent.
     if (!hide) {
       if (lay.headlineH) body.child(this.headline(t, lay));
-      body.child(this.rulers(t));
+      body.child(this.rulers(t, lay));
       if (prefs.cursorNotice && !prefs.hidden.cursor && app()?.platform === "macos") {
         const hint = prefs.cursorOnline ? prefs.cursorNotice : "Start Cursor CLI or enable Check online in Subscriptions.";
         body.child(h_flex().px(PAD).items_center().gap(10)

@@ -5,6 +5,9 @@ import assert from "node:assert/strict";
 import { events, view, functionsFrom } from "../../../../tests/mod-view.mjs";
 import * as rules from "./model-rules.js";
 import * as registry from "./usage-agents.js";
+import * as giga from "./gigacode-prices.js";
+import { RANGES } from "./reduce.js";
+import { quotaPrefs, collectionKey } from "./subscriptions.js";
 
 const moduleOf = name => new URL(name + ".js", import.meta.url);
 const plain = x => JSON.parse(JSON.stringify(x));
@@ -84,6 +87,56 @@ test("model choices, pattern prices, validation and removal use the original key
   h.clicks.get("pattern-local-*-remove")(cx);
   assert.deepEqual(plain(state[rules.PRICES]), { "qwen*": { in: 1, out: 2 } });
   assert.deepEqual(plain(state[rules.RULES]), { "qwen*": "agent" });
+});
+
+test("GigaCode setup edits and resets prices, suggests unpriced models and saves the independent sidebar period", () => {
+  const state = { "agent-usage.limits": { gigaModels: ["CodeChat", "qwen3.8-flash-next-fp8"] } };
+  const h = host(state), { cx } = events();
+  const setup = view(moduleOf("settings-gigacode"), { ...h, ...giga, RANGES,
+    segmented: (_t, id, items, selected, choose) => {
+      for (const [key] of items) h.clicks.set(id + "-" + key, cx => choose(key, cx));
+      return h.div();
+    },
+  });
+  const prefs = () => quotaPrefs(h.shared);
+  const signature = () => collectionKey(["gigacode"], prefs());
+  const original = signature();
+  const draw = () => { h.clicks.clear(); h.rows.clear(); setup.render({}, {}); };
+  const click = id => { draw(); h.clicks.get(id)(cx); };
+  draw();
+  assert.deepEqual([...h.rows.keys()], [...giga.GIGA_DEFAULTS.map(([name]) => name), "CodeChat"]);
+  assert.equal(prefs().gigaPeriod, "week");
+  click("giga-period-calendar-quarter");
+  assert.equal(prefs().gigaPeriod, "calendar-quarter");
+  assert.equal(signature(), original);
+  click("giga-price-3");
+  assert.equal(setup.editor.price.value(), "50.80");
+  setup.editor.price.set_value("-1");
+  click("giga-price-3-save");
+  assert.match(setup.editor.error, /price/);
+  setup.editor.price.set_value("55,65");
+  setup.editor.price.submit({}, cx);
+  assert.equal(prefs().gigaRates["GigaChat-4"], 55.65);
+  assert.notEqual(signature(), original);
+  click("giga-price-3-remove");
+  assert.equal(signature(), original);
+  click("giga-price-5");
+  setup.editor.price.set_value("12");
+  click("giga-price-5-save");
+  assert.equal(prefs().gigaRates.CodeChat, 12);
+  click("giga-add");
+  setup.editor.model.set_value("qwen3.8-FLASH-next-fp8");
+  setup.editor.price.set_value("0");
+  click("giga-add-save");
+  assert.match(setup.editor.error, /already/);
+  setup.editor.model.set_value(" Other-Model ");
+  click("giga-add-save");
+  assert.equal(prefs().gigaRates["Other-Model"], 0);
+  click("giga-price-6-remove");
+  assert.equal(prefs().gigaRates["Other-Model"], undefined);
+  assert.equal(prefs().gigaRates.CodeChat, 12);
+  assert.equal(prefs().gigaPeriod, "calendar-quarter");
+  assert.equal(state[rules.PRICES], undefined);
 });
 
 test("dashboard links open the requested settings without starting another collector or losing a filter", () => {
