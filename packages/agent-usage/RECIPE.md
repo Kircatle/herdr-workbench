@@ -29,6 +29,7 @@ In `sidebar`, put `agent-usage` with `{"role":"side"}` in the `usage-side` block
 ## Watch out
 
 - The dashboard runs Node.js 18+ through `exec` on local and connected machines. It reads selected CLI session files and databases, Cursor metadata and, when enabled, Docker devcontainers. It caches history under `~/.local/state/herdr-usage` and copies the remote collector to `~/.cache/herdr-agent-usage`.
+- On macOS, the local dashboard and sidebar can also find Node through the nvm default, a managed `/Applications/Node.js/ARM/<version>/bin/node` installation, `/opt/homebrew/bin` or `/usr/local/bin`. Connected machines still need `node` on PATH.
 - GigaCode reads `~/.gigacode/usage_record.jsonl`. A full scan also reads chat telemetry for missing sessions. It never launches GigaCode or queries its service. See [GigaCode activity and estimates](../../docs/agents.md#gigacode-activity-and-estimates) for the price assumptions and directory overrides.
 - Leave dashboard network checks opt-in. Independently, `agents-limits` runs Python 3 to read Codex logs every 30 seconds and, for eligible local Cursor sessions, uses macOS Keychain to query Cursor’s API every two minutes.
 - Keep separate reset dates for plan and budget. Show paid history only if the cycle’s events reconcile with the reported spend. Leave unmatched charges at account level.

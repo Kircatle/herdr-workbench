@@ -57,7 +57,9 @@ the dashboard. Installed from `stefanoginella/herdr-powertools` at
 `fa24e0063a10eaad9db0af7bad263479c0edd4d4`, package `packages/agent-usage`.
 The macOS app may start without Node on its PATH. On updates, keep the local
 `mods/agent-usage/exec.js` fallback and its imports in `main.js` and
-`glance.js`. It uses the nvm default for local collection when Node is missing.
+`glance.js`. When Node is missing from PATH, local collection tries the nvm
+default, managed packages under `/Applications/Node.js/ARM`, then
+`/opt/homebrew/bin` and `/usr/local/bin`.
 
 Cursor is a local addition to Agent Usage. `mods/agents-limits/limits.js`
 shares the CLI's remaining percentage and reset time in `agents-limits.cursor`.

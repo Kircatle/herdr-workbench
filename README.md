@@ -364,7 +364,7 @@ To switch back to Herdr’s default layout, run `herdr-app do layout.switch --na
 - **Highlighting and language servers.** TextMate highlighting needs Node.js and a local VS Code or Cursor. Completions, hover, definitions and references use the [language tools](docs/editor.md#language-servers) on the machine that holds the project.
 - **Skillshare.** Install and configure the Skillshare CLI on each machine where you use the [Skillshare panel](docs/skillshare.md). **Sync** applies changes to your tools. To publish changes to Git, open the source repository at the bottom of the panel.
 - **Usage limits.** `agents-limits` runs `python3`. Codex limits come from the active session on macOS or Linux, and Cursor limits from the macOS Keychain and Cursor's API.
-- **Agent Usage.** Install Node.js 18+ on each machine you want to include in the dashboard. The local collector also tries the default version in `~/.nvm` if Herdr cannot find Node on PATH.
+- **Agent Usage.** Install Node.js 18+ on each machine you want to include in the dashboard. If the macOS app cannot find Node on PATH, the local collector checks the nvm default, managed installations under `/Applications/Node.js/ARM`, `/opt/homebrew/bin` and `/usr/local/bin`.
 - **Remote folders.** The remote folder picker expects a Unix shell on the machine.
 
 ### Mod packages
