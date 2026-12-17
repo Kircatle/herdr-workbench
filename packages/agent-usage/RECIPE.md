@@ -17,7 +17,7 @@ Below Spaces, the Agents list shows pinned sessions first. Blocked agents show *
 - Click an agent to focus it. Fold its helpers or click one to peek at its terminal. Pin a row on hover, sort by urgency or space, and right-click to close agents. Viewing a finished agent returns it to idle.
 - Hover over Codex or Cursor for the percentage **left** and the local reset time. Click a quota or press Cmd+Shift+U for the dashboard. Press R to refresh.
 - Press **1–4** for 24 hours, 7 days, 30 days or all history. Use **5** for **This week** (starting Monday), **6** for **This month**, **7** for **This quarter** and **8** for **Today**. The calendar periods start at local midnight and include today.
-- Click **Agent usage** to fold the widget to 30 px. The dashboard’s **Hide limits** is independent. **Simple mode** shows local limits, forecasts and saved GigaCode activity.
+- Click **Agent usage** to fold the widget to 30 px. The dashboard’s **Hide limits** is independent. **Simple mode** shows local limits, forecasts and live GigaCode activity.
 - In **Settings → Subscriptions → GigaCode**, toggle **Charts** and **Show in sidebar** independently. To stop reading GigaCode files, switch off **GigaCode** in **Collection**.
 
 ## Built from
@@ -30,7 +30,7 @@ In `sidebar`, put `agent-usage` with `{"role":"side"}` in the `usage-side` block
 
 - The dashboard runs Node.js 18+ through `exec` on local and connected machines. It reads selected CLI session files and databases, Cursor metadata and, when enabled, Docker devcontainers. It caches history under `~/.local/state/herdr-usage` and copies the remote collector to `~/.cache/herdr-agent-usage`.
 - On macOS, the local dashboard and sidebar can also find Node through the nvm default, a managed `/Applications/Node.js/ARM/<version>/bin/node` installation, `/opt/homebrew/bin` or `/usr/local/bin`. Connected machines still need `node` on PATH.
-- GigaCode reads `~/.gigacode/usage_record.jsonl`. A full scan also reads chat telemetry for missing sessions. It never launches GigaCode or queries its service. See [GigaCode activity and estimates](../../docs/agents.md#gigacode-activity-and-estimates) for the price assumptions and directory overrides.
+- Agent Usage watches the local GigaCode directory and reads `~/.gigacode/usage_record.jsonl` and chat telemetry. While Herdr is active it groups changes for three seconds, then runs a local Node.js collector that skips unchanged chats. It never launches GigaCode or queries its service. See [GigaCode activity and estimates](../../docs/agents.md#gigacode-activity-and-estimates) for caching, price assumptions and directory overrides.
 - Leave dashboard network checks opt-in. Independently, `agents-limits` runs Python 3 to read Codex logs every 30 seconds and, for eligible local Cursor sessions, uses macOS Keychain to query Cursor’s API every two minutes.
 - Keep separate reset dates for plan and budget. Show paid history only if the cycle’s events reconcile with the reported spend. Leave unmatched charges at account level.
 

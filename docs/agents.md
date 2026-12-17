@@ -38,7 +38,7 @@ Each quota window has a separate forecast. The dashboard breaks down activity by
 
 ### On a new machine
 
-1. Install Node.js 18+ locally and on connected machines you want to include. Open **Agent Usage → Settings → Collection** to choose agents and devcontainers. **Simple mode** shows local quota checks, forecasts and saved GigaCode activity.
+1. Install Node.js 18+ locally and on connected machines you want to include. Open **Agent Usage → Settings → Collection** to choose agents and devcontainers. **Simple mode** shows local quota checks, forecasts and live GigaCode activity.
 2. In **Subscriptions**, use **Show** to choose the visible quotas. The Workbench sidebar initially hides Claude, Copilot and Antigravity. Hiding a quota leaves collection enabled.
 3. **Check online** is optional. The [full macOS install](../README.md#set-up-another-mac) enables it for Codex and Cursor, preserving any choice already saved for each provider. Press **R** in the dashboard to refresh. The Agents panel can still supply Cursor readings while its CLI is running.
 4. If **Additional sources** lists a second Codex reading, link it to Codex only after confirming both readings use the same account. Links depend on the host and login.
@@ -55,7 +55,9 @@ Use **‹** and **›** beside the metric name to switch charts. Tokens, API req
 
 In narrow windows, select GigaCode from the shared chart switcher or click its row. Click the row while the chart is visible to collapse it. **Settings → Subscriptions → GigaCode → Charts** controls the same saved preference. **Show in sidebar** independently controls the sidebar row and Simple mode. Both switches leave collection and the dashboard totals in place.
 
-The collector uses `GIGACODE_HOME`, then `QWEN_HOME`, then `~/.gigacode`. Like `/stats`, it keeps the last record per session in `usage_record.jsonl` and assigns the session to its final timestamp. A dashboard refresh checks `projects/*/chats/*.jsonl` for missing sessions using system telemetry. With saved history, it checks chats modified in the last 35 days. Local sidebar polls read the saved records and cached counters. Remote totals update with the dashboard. Prompts, replies and tool arguments stay out of the report and cache.
+While Herdr is active, the sidebar and dashboard update about three seconds after GigaCode writes usage for a response. The watcher groups nearby writes into one local read. It starts no background Node process between changes. The sidebar also checks once a minute for missed changes. Connected machines update on a full dashboard refresh. The chart intervals stay the same.
+
+The collector uses `GIGACODE_HOME`, then `QWEN_HOME`, then `~/.gigacode`. Like `/stats`, it keeps the last record per session in `usage_record.jsonl` and assigns the session to its latest timestamp. It also reads system telemetry from `projects/*/chats/*.jsonl` for new sessions and for events after the last saved record. With saved history, it checks chats modified in the last 35 days. It caches counters and file positions under `~/.local/state/herdr-usage` so it can skip unchanged chats and read appended lines. Prompts, replies and tool arguments stay out of the report and cache.
 
 Under **Set up GigaCode → Model prices**, use **Edit** to change a rate or **Reset** to restore its default. **Set price** assigns a rate to an unpriced model seen in the last dashboard scan. **Add model** accepts a model ID and a price in rubles per million tokens. Names match regardless of case or the picker’s `-262k` suffix. **Remove** clears a custom rate.
 

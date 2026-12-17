@@ -32,7 +32,7 @@ test("online polls require each opt-in, respect the five-minute cadence and refr
       return { code: 0, stdout: JSON.stringify({ limits: args.includes("--agy-limits") ? { agy } : {} }) };
     },
   });
-  const local = "--limits --no-claude", online = local + " --copilot-quota-network", agy = "--agy-limits --agy-quota-network";
+  const local = "--limits --no-claude --gigacode-live", online = local + " --copilot-quota-network", agy = "--agy-limits --agy-quota-network";
   await mod.look(cx, true);
   assert.deepEqual(calls.splice(0), [local]);
   state[AGY_QUOTA_NETWORK] = true;
@@ -56,7 +56,7 @@ test("online polls require each opt-in, respect the five-minute cadence and refr
   state["agent-usage.copilot"] = false;
   assert.deepEqual(mod.render(cx), []);
   await settle();
-  assert.deepEqual(calls, [local + " --no-copilot"]);
+  assert.deepEqual(calls, ["--limits --no-claude --no-copilot --gigacode-live"]);
 });
 
 test("revoking Agy permission hides its snapshot and ignores an in-flight reply", async () => {
@@ -375,7 +375,7 @@ test("Codex online is opt-in, local, active-only and independent of the session 
     },
   });
   mod.readCodex = async () => null;
-  const local = "--limits --no-claude --no-copilot", online = local + " --codex-quota-network";
+  const local = "--limits --no-claude --no-copilot --gigacode-live", online = local + " --codex-quota-network";
   await mod.look(cx, true);
   state[CODEX_QUOTA_NETWORK] = true;
   mod.render(cx);

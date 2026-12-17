@@ -26,6 +26,20 @@
 
 The menu remembers each machine's agents and shows them at once while it checks again.
 
+## Default shell
+
+On macOS and Linux, new terminals use the [default shell of the machine running them](https://github.com/herdrdev/herdr-core/blob/v0.1.23/README.md#default-shell). If herdr-core already sees fish in `$SHELL`, no setup is needed. In [Work on a machine](remote.md#remote-machines), choose the machine's name under **Run on** to use its shell. **This computer** keeps the terminal local.
+
+To choose fish just for Herdr, create or edit `~/.config/herdr-core/config.toml` on that machine. If `XDG_CONFIG_HOME` is set, use `$XDG_CONFIG_HOME/herdr-core/config.toml`. Set `shell` once at the top of the file, before any section headers.
+
+```toml
+shell = ["fish"]
+```
+
+If Herdr can't find fish, replace `fish` with the full path from `command -v fish`. For another shell, use its name or path and list each argument separately, for example `shell = ["/bin/bash", "-l"]`.
+
+Open **+ → Terminal** and run [`status fish-path`](https://fishshell.com/docs/current/cmds/status.html) to verify fish is running. Existing tabs keep their shells. No restart is needed. Remove the `shell` line to follow the machine's default again.
+
 ## Keys and commands
 
 The keys are in `keys.json` under `layout:code-files`: **Cmd+T** opens a terminal, **Cmd+Alt+T** closes the other tabs, and **Cmd+K Cmd+W** closes every tab in the space. Put them under your own layout's section to use them there. The command palette lists Tabs: Close Others, Close to the Right, Close to the Left, Close All Files and Close All.

@@ -72,7 +72,9 @@ The `code-files` layout puts them together: the Files panel on the left, the tab
 - **The + menu:** a terminal, any installed agent by its number key, a new space or a Git worktree.
 - **Per space.** Herdr remembers which panel you left open in each space, including Files, Search and Changes. A closed panel stays closed.
 
-<kbd>Cmd</kbd>+<kbd>T</kbd> opens a terminal in the space's last terminal folder. [Everything about the tab bar](docs/tab-bar.md)
+<kbd>Cmd</kbd>+<kbd>T</kbd> opens a terminal in the space's last terminal folder. You can [choose a shell for each machine](docs/tab-bar.md#default-shell), such as fish on one and zsh on another.
+
+[Everything about the tab bar](docs/tab-bar.md)
 
 ### Spaces
 
@@ -264,8 +266,10 @@ For a first install without Python, use the file-copy tools that come with your 
 
 **macOS or Linux** · Terminal
 
+`sh -c` runs the installation commands in a POSIX shell even when your terminal uses fish.
+
 ```sh
-(
+sh -c '
   set -e
   appDir="${HERDR_APP_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}/herdr-app}"
   if [ ! -f "$appDir/keys.json" ]; then
@@ -283,7 +287,7 @@ For a first install without Python, use the file-copy tools that come with your 
   cp -R packages/*/mods/* "$appDir/mods/"
   cp layouts/code-files.json "$appDir/layouts/"
   echo "Merge the Workbench shortcuts into $appDir/keys.json"
-)
+'
 ```
 
 **Windows** · PowerShell
@@ -321,13 +325,13 @@ The default profile is `~/.config/herdr-app` on macOS and Linux, and `%USERPROFI
 **3. Check all eleven installed mods.** Run `herdr-app check` on each folder you copied. For example, on macOS or Linux from the checkout, run
 
 ```sh
-(
+sh -c '
   set -e
   appDir="${HERDR_APP_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}/herdr-app}"
   for mod in packages/*/mods/*; do
     herdr-app check "$appDir/mods/${mod##*/}"
   done
-)
+'
 ```
 
 **4. Activate Workbench.** With Herdr running, use these commands on any platform. The file tree should appear on the left and **Spaces** on the right. Click **Skillshare** to collapse its panel.
@@ -381,11 +385,14 @@ Choose a package to add its features to another layout. Each recipe describes th
 Copy the package’s individual mod folders into the profile’s `mods/` directory. Merge its `keys.json` if present, then check each new mod. Clone a shipped layout before editing it. For example, to install the two space dialogs when both names are free, run
 
 ```sh
-appDir="${HERDR_APP_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}/herdr-app}"
-cp -R packages/spaces/mods/space-new packages/spaces/mods/remote "$appDir/mods/"
-herdr-app check "$appDir/mods/space-new"
-herdr-app check "$appDir/mods/remote"
-herdr-app do layout.clone --name main --as my-layout
+sh -c '
+  set -e
+  appDir="${HERDR_APP_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}/herdr-app}"
+  cp -R packages/spaces/mods/space-new packages/spaces/mods/remote "$appDir/mods/"
+  herdr-app check "$appDir/mods/space-new"
+  herdr-app check "$appDir/mods/remote"
+  herdr-app do layout.clone --name main --as my-layout
+'
 ```
 
 | Mod | Copy with it | Place it | Keys |

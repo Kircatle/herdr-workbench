@@ -314,7 +314,8 @@ export function prepare(docs, now, rules = {}, prices = {}, cursorBudget = null,
       });
     }
     for (const s of doc.sessions ?? []) {
-      sessions.push({ day: day(s.d), p: project(machine, s.project ?? ""), n: s.n ?? 0 });
+      sessions.push({ day: day(s.d), p: project(machine, s.project ?? ""), n: s.n ?? 0,
+        ...(s.agent === "gigacode" && machine == null && { localGiga: true }) });
     }
     const candidates = Array.isArray(doc.top) ? doc.top : [];
     for (const s of Array.isArray(doc.quarterTop) ? candidates.concat(doc.quarterTop) : candidates) {
@@ -343,6 +344,7 @@ export function prepare(docs, now, rules = {}, prices = {}, cursorBudget = null,
       if (agent === "other" && !hasPrice && cost !== null && cost < 0.005) cost = null;
       top.push({
         p: project(machine, s.project ?? ""), agent, from,
+        ...(from === "gigacode" && machine == null && { localGiga: true }),
         title: typeof s.title === "string" && s.title.trim() ? s.title.trim() : null, last: s.last,
         tok, cost, est: cost === null ? 0 : s.est === true ? cost : Math.min(cost, added), sub: typeof s.sub === "number" ? s.sub : 0,
         ...(rub != null && { rub }),
@@ -440,6 +442,21 @@ export function prepare(docs, now, rules = {}, prices = {}, cursorBudget = null,
     recent: [...recent.values()].sort((a, b) => b.tok60 - a.tok60 || b.n60 - a.n60 || (a.p < b.p ? -1 : a.p > b.p ? 1 : 0))
       .map((x) => ({ ...x, cost60: round2(x.cost60) })),
   };
+}
+
+// Replace the entire local GigaCode slice. A resumed session can move to
+// another hour, day or project. Remote GigaCode rows must stay independent.
+export function withLiveGiga(data, doc, rates) {
+  const local = prepare([{ machine: null, doc }], doc.at, {}, {}, null, rates);
+  const rows = data.rows.filter(r => r.from !== "gigacode" || r.m != null).concat(local.rows);
+  const sessions = data.sessions.filter(s => !s.localGiga).concat(local.sessions);
+  const top = data.top.filter(s => !s.localGiga).concat(local.top).sort((a, b) => b.tok - a.tok);
+  let firstDay = null, firstRecord = null;
+  for (const r of rows) {
+    if (firstDay == null || r.day < firstDay) firstDay = r.day;
+    if (!r.ev && (firstRecord == null || r.day < firstRecord)) firstRecord = r.day;
+  }
+  return { ...data, now: doc.at, rows, sessions, top, firstDay, firstRecord, projects: { ...local.projects, ...data.projects } };
 }
 
 // One entry a project and agent ("other" for other models): { p, agent, tok60, cost60, est, n15,

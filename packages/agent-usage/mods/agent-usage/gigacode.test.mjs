@@ -1,12 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { events, view } from "../../../../tests/mod-view.mjs";
-import { dayString, gigaSummary, prepare, rangeView, shiftDay, tokens, MONTHS, WEEKDAYS, YEAR_WEEKS, RANGES } from "./reduce.js";
+import { events, functionsFrom, view } from "../../../../tests/mod-view.mjs";
+import { dayString, gigaSummary, prepare, rangeView, shiftDay, tokens, MONTHS, WEEKDAYS, YEAR_WEEKS, RANGES, withLiveGiga, yearView } from "./reduce.js";
 import { gigaCharts, gigaMetrics, gigaRow, gigaTip, rubEstimate } from "./gigacode.js";
 import { GIGA_RATES, GIGA_PERIOD, gigaRates } from "./gigacode-prices.js";
 import { fnv } from "./remote-run.js";
@@ -321,7 +321,7 @@ test("GigaCode joins the shared chart row and narrow switcher without a quota or
   assert.equal(panel.fit(null).chart, 0);
 });
 
-test("unsaved telemetry fills gaps only on a full scan and yields to the CLI record", t => {
+test("unsaved telemetry fills gaps on a full scan and yields to the CLI record", t => {
   const { history, run, chats, home } = fixture(t);
   const event = (name, e) => ({ type: "system", subtype: "ui_telemetry", sessionId: "session-private",
     timestamp: new Date(now).toISOString(), cwd: "/home/demo/one", systemPayload: { uiEvent: { "event.name": "qwen-code." + name, ...e } } });
@@ -349,6 +349,172 @@ test("unsaved telemetry fills gaps only on a full scan and yields to the CLI rec
   history([record("session-private", "/home/demo/one", { [qwen]: usage })]);
   assert.equal(run("--limits").gigacode[0].T, 1600000);
   assert.equal(run().rows.length, 1);
+});
+
+const response = (at, input, output = 0) => JSON.stringify({
+  type: "system", subtype: "ui_telemetry", sessionId: "hidden-session", timestamp: new Date(at).toISOString(), cwd: "/home/demo/app",
+  systemPayload: { uiEvent: { "event.name": "qwen-code.api_response", model: qwen,
+    input_token_count: input, output_token_count: output, response_text: "secret answer" } },
+}) + "\n";
+
+test("live reads handle partial writes, rewrites, resumed snapshots and settlement exactly once", t => {
+  const { run, chats, history, home } = fixture(t);
+  const file = join(chats, "hidden-session.jsonl");
+  const read = () => run("--gigacode-live");
+  const total = d => d.gigacode?.reduce((n, row) => n + row.T, 0) ?? 0;
+  writeFileSync(file, response(now - 9000, 100, 10));
+  const first = read();
+  assert.equal(total(first), 110);
+  assert.equal(first.gigaWatch, true);
+  assert.equal(first.limits, undefined);
+  const next = response(now - 7000, 300, 20);
+  appendFileSync(file, next.slice(0, 85));
+  assert.equal(read().gigaRevision, first.gigaRevision);
+  const cache = () => readFileSync(join(home, ".local/state/herdr-usage/gigacode-chats.json"), "utf8");
+  assert.equal(Object.values(JSON.parse(cache()).chats)[0].offset, Buffer.byteLength(response(now - 9000, 100, 10)));
+  appendFileSync(file, next.slice(85));
+  const poll = run("--limits", "--gigacode-live");
+  assert.equal(total(poll), 430);
+  assert.equal(poll.gigaDetail.rows[0].n, 2);
+  assert.equal(total(read()), 430);
+  assert.equal(total(run()), 430);
+  assert.doesNotMatch(cache() + JSON.stringify(poll), /hidden-session|secret answer/);
+  const saved = (at, n, tok) => record("hidden-session", "/home/demo/app", { [qwen]: model(n, tok, 0, 0, 0) }, at);
+  history([saved(now - 6000, 2, 450)]);
+  assert.equal(total(read()), 450);
+  appendFileSync(file, response(now - 4000, 50));
+  const resumed = read();
+  assert.equal(total(resumed), 500);
+  assert.equal(resumed.top[0].tok, 500);
+  assert.equal(resumed.sessions[0].n, 1);
+  assert.equal(resumed.rows[0].n, 3);
+  assert.equal(total(run("--limits")), 500);
+  history([saved(now - 6000, 2, 465)]);
+  assert.equal(total(read()), 515);
+  history([saved(now - 2000, 3, 500)]);
+  assert.equal(total(read()), 500);
+  writeFileSync(file, response(now - 1000, 12));
+  assert.equal(total(read()), 512);
+  assert.equal(total(run("--no-state", "--gigacode-live")), 512);
+  assert.equal(total(run("--no-gigacode", "--gigacode-live")), 0);
+  appendFileSync(file, response(now + 1000, 23));
+  assert.equal(total(read()), 512);
+  assert.equal(total(run("--gigacode-live", "--now", String(now + 2000))), 535);
+});
+
+test("the live dashboard replaces local sessions, keeps remote rows and recomputes project filters", async t => {
+  const { run, chats, history } = fixture(t);
+  const file = join(chats, "hidden-session.jsonl");
+  writeFileSync(file, response(now - 3000, 100));
+  history([record("other", "/home/demo/second", { [qwen]: usage })]);
+  const doc = run();
+  const data = prepare([{ doc, machine: null }, { doc, machine: "box" }], now - 1);
+  appendFileSync(file, response(now - 1000, 25));
+  const liveDoc = run("--gigacode-live");
+  const { cx, settle } = events();
+  const panel = view(new URL("main.js", import.meta.url), {
+    AGENT_LIST, HOUR_MS, MONTHS, WEEKDAYS, YEAR_WEEKS, RANGES, tokens, withLiveGiga, rangeView, yearView, agentOn, shared: () => undefined,
+  });
+  const project = data.rows.find(r => r.m == null && r.T === 100).p;
+  Object.assign(panel, { data, liveDoc, range: "today", filter: project, gigaAt: now - 1,
+    snap: { claims: [], ranges: {} }, active: () => true, pending: new Set(), shapes: new Map(), version: 1 });
+  panel.followGiga(cx, true);
+  await settle();
+  const scoped = panel.ensure(cx);
+  assert.equal(scoped.T, 125);
+  assert.equal(scoped.sessions, 1);
+  assert.equal(scoped.byAgent.gigacode.stats.requests, 2);
+  panel.filter = null;
+  panel.range = "week";
+  panel.ensure(cx);
+  await settle();
+  const w = panel.ensure(cx);
+  assert.equal(w.T, 3200225);
+  assert.equal(w.byAgent.gigacode.stats.sessions, 4);
+  assert.deepEqual(w.machines.map(m => m.T), [1600125, 1600100]);
+  assert.equal(panel.snap.year.records.busiest.T, w.T);
+  panel.followGiga(cx, true);
+  await settle();
+  assert.equal(panel.version, 2);
+});
+
+test("chat bursts wake only the local collector and cancelling drops queued events", async () => {
+  const runs = [], delivered = [], tasks = [], delays = [];
+  let fire, resume, active = true;
+  const host = {
+    home: () => "/test", appHome: () => "/app", app: () => ({ active }),
+    watchFolder(root) {
+      assert.equal(root, "/test/.gigacode");
+      const p = new Promise(resolve => { fire = resolve; });
+      p.cancel = () => fire([]);
+      return p;
+    },
+    exec: async (cmd, args) => { runs.push([cmd, ...args]); return { code: 0, stdout: '{"at":42}' }; },
+  };
+  const cx = {
+    spawn(fn) { tasks.push(fn(cx)); },
+    sleep(ms) { delays.push(ms); return new Promise(resolve => { resume = resolve; }); },
+  };
+  const { watchGiga } = functionsFrom(new URL("gigacode-live.js", import.meta.url), host, ["watchGiga"]);
+  const watch = watchGiga(cx, true, "/bin/node", () => true, doc => delivered.push(doc.at));
+  const signal = async file => { fire(["/test/.gigacode/" + file]); await new Promise(resolve => setImmediate(resolve)); };
+  await signal("audit.log");
+  await signal("projects/a/chats/read.ledger.jsonl");
+  assert.deepEqual(delays, []);
+  await signal("projects/a/chats/read.jsonl");
+  await signal("projects/a/chats/read.jsonl");
+  await signal("usage_record.jsonl");
+  assert.deepEqual(delays, [3000]);
+  resume();
+  await tasks.at(-1);
+  assert.deepEqual(runs, [["/bin/node", "/app/mods/agent-usage/collect.mjs", "--gigacode-live"]]);
+  assert.deepEqual(delivered, [42]);
+  active = false;
+  await signal("usage_record.jsonl");
+  resume();
+  await tasks.at(-1);
+  active = true;
+  await signal("projects/a/chats/read.jsonl");
+  watch.cancel();
+  resume();
+  await Promise.all(tasks);
+  assert.equal(runs.length, 1);
+});
+
+test("the widget shares only totals, ignores an older poll and releases the watch when collection stops", async () => {
+  const state = {}, { cx, settle } = events();
+  const counts = T => [{ d: dayString(now), sessions: 1, n: 1, T }];
+  let send, running, stops = 0;
+  const panel = view(new URL("glance.js", import.meta.url), {
+    limitRows, gigaRow, quotaPrefs, settingsSources, agentOn, quotaAgentsOn, POLL_SOURCES,
+    shared: k => state[k], setShared: (k, value) => { state[k] = value; },
+    layoutOptions: () => ({}), checking: () => true, app: () => ({}),
+    Date: class extends Date { static now() { return now; } },
+    watchGiga(_, folder, node, enabled, receive) {
+      send = receive;
+      running = enabled;
+      return { folder, node, cancel() { stops++; } };
+    },
+  });
+  panel.init(cx, "side");
+  panel.timer = {};
+  panel.look = async () => {};
+  const doc = { at: now - 5000, gigaWatch: true, gigaNode: "/bin/node", gigacode: counts(3000),
+    gigaRevision: "old", gigaDetail: { rows: [] } };
+  panel.observeGiga(cx, doc);
+  assert.ok(running());
+  send({ at: now, gigaRevision: "new", gigacode: counts(5000), rows: [{ project: "private" }] }, cx);
+  panel.observeGiga(cx, doc);
+  panel.publishSources(doc, doc.at);
+  assert.equal(panel.liveDoc.rows[0].project, "private");
+  assert.equal(panel.compactRows(now)[0].value, "5k");
+  assert.doesNotMatch(JSON.stringify(state), /private|gigaNode|gigaDetail/);
+  state["agent-usage.gigacode"] = false;
+  assert.equal(running(), false);
+  panel.follow(cx);
+  await settle();
+  assert.equal(stops, 1);
+  assert.equal(panel.liveDoc, null);
 });
 
 test("the widget shows activity without a quota, replaces local totals, expires dates and honors Collection", async () => {
