@@ -31,6 +31,6 @@ To install by hand, copy [herdr-status.py](../integrations/cursor/herdr-status.p
 
 Cursor CLI sessions started afterwards use the hooks. The script needs `python3`. Its way of finding a detached session's terminal looks for macOS terminal names (`ttys…`).
 
----
+---ыавыавыа
 
 [Back to the README](../README.md)
