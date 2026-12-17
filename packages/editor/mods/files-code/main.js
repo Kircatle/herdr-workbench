@@ -7,10 +7,11 @@ import { spaces, panes, focused, exec, home, pickFolder, readTextFile, watchFold
 import { absolute, canResolve, cursorPosition, definition, LanguageService, pythonProject, sourceTokens } from "./navigation.js";
 
 import { languageOptions, pinnedServer, ServerPicker } from "./server-picker.js";
-import { FileEdit, diskText, readDraft } from "./edit.js";
+import { FileEdit, diskText, editorText, readDraft } from "./edit.js";
 import { FileFind } from "./find.js";
 import { CompletionMenu } from "./completion.js";
 import { SourcePreview } from "./preview.js";
+import { ReferencePeek } from "./references.js";
 import { DocumentGit } from "./git-lines.js";
 import { GitTree, byName, pathKey } from "./git-tree.js";
 import { TreeActions } from "./tree-actions.js";
@@ -367,6 +368,7 @@ export default class Files extends View {
         if (command === "save" && this.selected()) this.edit?.save(cx);
         if (command === "find" && this.selected()) this.openFind(cx);
         if (command === "definition" && this.selected()) this.jump(cx);
+        if (command === "references" && this.selected()) this.jump(cx, "references");
         if (command === "complete" && this.selected()) this.completion?.trigger(cx);
         if (command === "back" && this.selected()) this.back(cx);
         if ((command === "next_change" || command === "previous_change") && this.selected() && this.rich && !this.plain)
@@ -375,7 +377,7 @@ export default class Files extends View {
           this.edit?.state.focus();
           cx.notify();
         }
-        if (command === "focus") (this.edit?.state ?? this.handle).focus();
+        if (command === "focus") (this.rich?.references ? this.handle : this.edit?.state ?? this.handle).focus();
       }
     });
     if (this.document) {
@@ -802,6 +804,7 @@ export default class Files extends View {
 
   openFind(cx) {
     if (!this.rich) return;
+    this.cancelReferences();
     this.find ??= new FileFind(this);
     this.find.open(cx);
   }
@@ -896,6 +899,7 @@ export default class Files extends View {
       if (rich.configKey === key) { rich.service?.keepWarm(); return; }
       if (this.languageReady) {
         this.completion.dismiss(cx); this.lookup = null; this.message = null;
+        this.cancelReferences();
         rich.dismiss(cx); rich.cache.clear(); rich.semantic = []; rich.runCache = [];
       }
       rich.configKey = key; rich.semanticSupported = undefined;
@@ -906,6 +910,7 @@ export default class Files extends View {
       this.completion.enabled = rich.canNavigate || Boolean(error);
       this.completion.retryAfter = 0;
       this.completion.run(cx);
+      if (this.lookup?.waiting) this.runLookup(cx);
       this.enrich(cx);
       cx.notify();
     });
@@ -920,6 +925,7 @@ export default class Files extends View {
     this.lookup = null; this.message = null;
     if (!this.rich) return;
     const rich = this.rich;
+    this.cancelReferences();
     rich.update(value, cx);
     this.find?.refresh(cx, false);
     this.completion?.changed(previous, cx);
@@ -982,6 +988,7 @@ export default class Files extends View {
   }
 
   reveal(target, cx) {
+    this.cancelReferences();
     this.completion?.dismiss(cx);
     this.rich.dismiss(cx);
     this.rich.reveal(target);
@@ -1034,41 +1041,93 @@ export default class Files extends View {
     });
   }
 
-  jump(cx) {
-    if (!this.rich?.canNavigate || this.lookup || !this.languageReady) return;
-    if (this.languageError) { this.message = this.languageError; cx.notify(); return; }
-    const { start, end } = this.edit.state.selected_range();
-    if (start >= this.source.length) return;
-    const pos = cursorPosition(this.source, start);
-    const line = this.source.split("\n")[pos.line];
-    const token = (/[\p{L}\p{N}_$]+$/u.exec(line.slice(0, pos.character))?.[0] ?? "")
-      + (/^[\p{L}\p{N}_$]+/u.exec(line.slice(pos.character))?.[0] ?? "");
-    if (!token) { this.message = "Place the cursor on a symbol"; cx.notify(); return; }
+  cancelReferences() {
+    if (this.lookup && this.lookup.mode !== "definition") { this.lookup = null; this.message = null; }
+    if (this.rich?.references) {
+      this.rich.clearPeek();
+      if (this.selected()) this.edit.state.focus();
+    }
+  }
+
+  async referenceLines(path) {
+    // A tab can contain unsaved code already known to the project server.
+    if (pathKey(this.edit.path) === pathKey(path)) return this.rich.lines;
+    const space = activeSpace(), pane = space && filePane(space, path, this.on);
+    const open = pane && [...editors].find(view => view.paneId === pane.pane);
+    if (open?.rich && pathKey(open.edit.path) === pathKey(path)) return open.rich.lines;
+    const raw = await readTextFile(path, { on: this.on });
+    if (raw == null || raw.includes("\0")) throw new Error("Preview unavailable");
+    return editorText(raw).split("\n");
+  }
+
+  openLocation(origin, dest, cx) {
     const space = activeSpace();
     if (!space || !this.selected()) return;
+    const { doc } = origin, prefix = pathKey(doc.root).replace(/\/$/, "") + "/";
+    const path = pathKey(dest.path);
+    const next = { root: doc.root, on: doc.on, file: path.startsWith(prefix) ? path.slice(prefix.length) : dest.path };
+    if (this.rich.pythonRoot && /\.py[wi]?$/i.test(path)) next.projectFile = doc.projectFile ?? doc.file;
+    const history = jumpHistories.get(space.id) ?? [];
+    history.push(origin);
+    if (history.length > 80) history.shift();
+    jumpHistories.set(space.id, history);
+    this.navigate(space, next, dest, cx);
+  }
+
+  jump(cx, mode = "definition") {
+    if (!this.rich || this.lookup?.mode === "definition") return;
+    this.cancelReferences();
+    const { start, end } = this.edit.state.selected_range();
+    this.lookup = { mode, start, end, waiting: !this.languageReady };
+    this.completion?.dismiss(cx);
+    this.rich.dismiss(cx);
+    this.message = mode === "references" ? "Finding references…" : "Finding definition…";
+    cx.notify();
+    if (this.languageReady) this.runLookup(cx);
+  }
+
+  runLookup(cx) {
+    const request = this.lookup, { mode, start, end } = request;
+    const current = () => {
+      if (this.lookup !== request || !this.selected()) return false;
+      const range = this.edit.state.selected_range();
+      return range.start === start && range.end === end;
+    };
+    if (!current()) { this.lookup = this.message = null; return; }
+    request.waiting = false;
+    if (!this.rich.canNavigate || this.languageError) {
+      this.lookup = null;
+      this.message = this.languageError || "No language service for this file";
+      return;
+    }
+    const pos = cursorPosition(this.source, start);
+    const line = this.rich.lines[pos.line];
+    const before = /[\p{ID_Continue}$]+$/u.exec(line.slice(0, pos.character))?.[0] ?? "";
+    const token = before + (/^[\p{ID_Continue}$]+/u.exec(line.slice(pos.character))?.[0] ?? "");
+    if (!token) { this.lookup = null; this.message = "Place the cursor on a symbol"; return; }
+    const space = activeSpace();
+    if (!space) { this.lookup = this.message = null; return; }
     const doc = { ...this.document, file: this.file, projectFile: fileIndex()[this.paneId]?.projectFile };
     const origin = { doc, pane: this.paneId, target: { ...pos, length: end - start } };
-    const request = this.lookup = {};
-    this.message = "Finding definition…"; cx.notify();
     cx.spawn(async cx => {
       try {
-        const dest = await definition(this.rich.service, pos, line, false,
-          this.edit.dirty ? this.source : null);
+        // Some servers treat the caret immediately after a name as whitespace.
+        const character = pos.character - before.length;
+        const dest = mode === "definition"
+          ? await definition(this.rich.service, pos, line, false, this.edit.dirty ? this.source : null)
+          : await this.rich.service.query({ mode, line: pos.line, character, sourceLine: line, text: this.source });
         if (this.lookup !== request) return;
         this.message = null;
-        if (!this.selected() || focused().space !== space.id) return;
-        if (!dest) { this.message = "No definition found for " + token; return; }
-        const prefix = pathKey(doc.root).replace(/\/$/, "") + "/";
-        const path = pathKey(dest.path);
-        const next = { root: doc.root, on: doc.on, file: path.startsWith(prefix) ? path.slice(prefix.length) : dest.path };
-        if (this.rich.pythonRoot && /\.py[wi]?$/i.test(path)) next.projectFile = doc.projectFile ?? doc.file;
-        const history = jumpHistories.get(space.id) ?? [];
-        history.push(origin);
-        if (history.length > 80) history.shift();
-        jumpHistories.set(space.id, history);
-        this.navigate(activeSpace(), next, dest, cx);
+        if (!current() || focused().space !== space.id) return;
+        if (dest?.items) {
+          if (!dest.items.length) { this.message = "No references found for " + token; return; }
+          this.find?.reset();
+          this.rich.showPeek(new ReferencePeek(this.rich, origin, character, token, dest, cx), cx);
+          this.handle.focus();
+        } else if (dest) this.openLocation(origin, dest, cx);
+        else this.message = "No definition found for " + token;
       } catch (e) {
-        if (this.lookup === request) this.message = String(e).replace(/^Error: /, "");
+        if (this.lookup === request) this.message = current() ? String(e).replace(/^Error: /, "") : null;
       } finally {
         if (this.lookup === request) this.lookup = null;
         cx.notify();
@@ -1078,6 +1137,7 @@ export default class Files extends View {
 
   toggleSource(cx) {
     if (!this.rich) return;
+    this.cancelReferences();
     this.completion?.dismiss(cx);
     this.plain = !this.plain;
     this.rich.dismiss(cx);
@@ -1090,6 +1150,7 @@ export default class Files extends View {
     if (this.control) { this.control.close(); return; }
     if (this.diff) { this.diff.close(); return; }
     if (this.serverMenu) { this.serverMenu.close(); return; }
+    this.lookup = null;
     this.find?.release();
     this.completion?.dismiss();
     editors.delete(this);
@@ -1107,6 +1168,7 @@ export default class Files extends View {
     if (!space || !this.selected()) return;
     const from = jumpHistories.get(space.id)?.pop();
     if (!from) return;
+    this.cancelReferences();
     this.lookup = null;
     this.message = null;
     this.navigate(space, from.doc, from.target, cx, from.pane);
@@ -1284,7 +1346,8 @@ export default class Files extends View {
         && (branch.cwd === this.root || branch.cwd.startsWith(this.root.replace(/\/$/, "") + "/"))));
     // Native Text view hides its selection while the query has focus. Use the
     // highlighted preview for Find, leaving the tab's view preference intact.
-    const semantic = this.rich && (!this.plain || this.find?.visible);
+    const references = this.rich?.references;
+    const semantic = this.rich && (!this.plain || this.find?.visible || references);
     const canGoBack = this.document && jumpHistories.get(focused()?.space)?.length > 0;
     if (this.completion?.request && !this.completion.current(this.completion.request)) this.completion.dismiss();
     this.completion?.observeCaret(cx);
@@ -1338,7 +1401,11 @@ export default class Files extends View {
         if (this.completion?.key(e, cx)) return;
         if (this.actions?.key(e, cx)) return;
         if (e.key.toLowerCase() === "f12" && this.rich?.canNavigate) {
-          cx.stop_propagation(); this.jump(cx);
+          cx.stop_propagation(); this.jump(cx, e.modifiers.shift ? "references" : "definition");
+        } else if (e.key === "escape" && this.lookup && this.lookup.mode !== "definition") {
+          this.cancelReferences(); cx.stop_propagation(); cx.notify();
+        } else if (references?.key(e, cx)) {
+          cx.stop_propagation();
         } else if (semantic && e.key === "escape" && this.rich.card) {
           this.rich.dismiss(cx); cx.stop_propagation();
         } else if (semantic && e.key === "escape" && this.rich.peek) {
@@ -1384,7 +1451,11 @@ export default class Files extends View {
         .when(Boolean(this.rich?.canNavigate), bar => bar
           .child(div().id("go-definition").cursor_pointer().px(5).rounded(4).text_size(12).text_color(t.accent)
             .hover(s => s.bg(t.hover)).on_click((_e, cx) => this.jump(cx)).child("Go to Definition"))
-          .child(div().text_size(11).text_color(t.dim).child("F12")))
+          .child(div().text_size(11).text_color(t.dim).child("F12"))
+          .child(div().id("find-references").cursor_pointer().px(5).rounded(4).text_size(12).text_color(t.accent)
+            .hover(s => s.bg(t.hover)).tooltip("Find All References (Shift+F12)")
+            .on_click((_e, cx) => this.jump(cx, "references")).child("References"))
+          .child(div().text_size(11).text_color(t.dim).child("Shift+F12")))
         .when(Boolean(this.completion?.enabled), bar => bar.child(div().id("complete-file").cursor_pointer()
           .px(5).rounded(4).text_size(12).text_color(t.accent).hover(s => s.bg(t.hover))
           .tooltip("Show completions (Ctrl+Space)").on_click((_e, cx) => {
@@ -1408,7 +1479,7 @@ export default class Files extends View {
           })
           .on_mouse_up("left", (e, cx) => {
             this.completion?.observeCaret(cx);
-            if (window()?.platform === "macos" ? e.modifiers.platform : e.modifiers.control) this.jump(cx);
+            if (window()?.platform === "macos" ? e.modifiers.platform : e.modifiers.control) this.jump(cx, "navigate");
           })
           .child(editor().flex_1().min_h(0))
           .when(Boolean(this.completion?.items), el => el.child(this.completion.popup()))

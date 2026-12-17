@@ -15,11 +15,11 @@
 
 ## Language server
 
-Click the **LSP** indicator at the bottom right of a source file, or use **Select Language Server** in the command palette. The choice applies at once to open files of the same language in the same project, on the same machine. It controls completions, hover, **F12** and semantic highlighting where the server supports them. The picker marks missing executables as **Not installed**. Choose **Automatic** to restore the project's default. The servers and the order of **Automatic** are described in [Editor](editor.md#language-servers).
+Click the **LSP** indicator at the bottom right of a source file, or use **Select Language Server** in the command palette. The choice applies at once to open files of the same language in the same project, on the same machine. It controls completions, hover, definitions, [references](editor.md#find-all-references) and semantic highlighting where the server supports them. The picker marks missing executables as **Not installed**. Choose **Automatic** to restore the project's default. The servers and the order of **Automatic** are described in [Editor](editor.md#language-servers).
 
 ## Python environment
 
-In a Python project, click the Python version and environment name at the bottom right, or **Select Python environment** if nothing is selected, or use **Python: Select Environment** in the command palette. Pick a virtual environment from the project folder, browse to another folder, or enter its path. For SSH projects, enter the path on the remote machine. The editor remembers your choice per project and machine, and uses its installed packages for completions, hover, highlighting and **F12**. Choose **Automatic** to return to the project's `.venv` or the configured server default.
+In a Python project, click the Python version and environment name at the bottom right, or **Select Python environment** if nothing is selected, or use **Python: Select Environment** in the command palette. Pick a virtual environment from the project folder, browse to another folder, or enter its path. For SSH projects, enter the path on the remote machine. The editor remembers your choice per project and machine, and uses its installed packages for completions, hover, highlighting, definitions and references. Choose **Automatic** to return to the project's `.venv` or the configured server default.
 
 To install the status bar on its own, see [Dependencies and layout placement](../README.md#dependencies-and-layout-placement). The language server picker belongs to `files-code`, so install that too.
 

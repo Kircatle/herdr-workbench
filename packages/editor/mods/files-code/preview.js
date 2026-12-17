@@ -26,7 +26,7 @@ const visual = (s, start) => {
   }
   return result;
 };
-const widthOf = line => {
+export const widthOf = line => {
   const expanded = line.includes("\t") ? visual(line, 0) : line;
   return expanded.length + (nonAscii.test(expanded) ? expanded.match(wideLetters)?.length ?? 0 : 0);
 };
@@ -83,7 +83,7 @@ export class SourcePreview {
     let same = 0, tail = 0;
     while (same < limit && lines[same] === old[same]) same++;
     while (tail < limit - same && lines[lines.length - 1 - tail] === old[old.length - 1 - tail]) tail++;
-    this.peek?.shift(same, old.length - tail, lines.length - old.length);
+    this.peek?.shift?.(same, old.length - tail, lines.length - old.length);
     // Lines below an edit keep their analysis until the next one arrives.
     const shift = (rows, keep = () => true) => {
       const next = rows?.slice(0, same) ?? [];
@@ -118,7 +118,9 @@ export class SourcePreview {
 
   lineStart(row) { return this.starts[row]; }
 
-  // Rows below an open change peek sit lower by its height.
+  get references() { return this.peek?.kind === "references" ? this.peek : null; }
+
+  // Rows below an inline panel sit lower by its height.
   rowTop(row) {
     const peek = this.peek;
     return row * this.rowHeight + (peek && row >= peek.end ? peek.height : 0);
@@ -141,10 +143,16 @@ export class SourcePreview {
   }
 
   openPeek(index, cx, moveCaret = false) {
+    this.owner.cancelReferences();
+    this.showPeek(new ChangePeek(this, index), cx);
+    if (moveCaret) this.placeCaret(this.peek.first);
+  }
+
+  showPeek(peek, cx) {
+    this.clearPeek();
     this.dismiss(cx);
     this.owner.completion?.dismiss(cx);
-    this.peek = new ChangePeek(this, index);
-    if (moveCaret) this.placeCaret(this.peek.first);
+    this.peek = peek;
     this.revealPeek();
     cx.notify();
   }
@@ -169,16 +177,23 @@ export class SourcePreview {
     this.openPeek(index, cx, true);
   }
 
+  clearPeek() {
+    this.peek?.release?.();
+    this.peek = null;
+  }
+
   closePeek(cx) {
     if (!this.peek) return;
-    this.peek = null;
+    this.clearPeek();
     this.owner.edit.state.focus();
     cx.notify();
   }
 
-  // Show the change with its peek, scrolling as little as possible.
+  // Show the entire panel with its source line, scrolling as little as possible.
   revealPeek() {
     this.jump = null;
+    this.sync?.cancel(); this.sync = null;
+    this.rowHeight ||= Math.ceil(settings().font_size * 1.62);
     const peek = this.peek, rowHeight = this.rowHeight;
     peek.layout(rowHeight, this.viewSize?.height);
     const height = this.scroll.viewport_size().height || this.owner.previewHeight || 500;
@@ -231,7 +246,7 @@ export class SourcePreview {
 
   focusAfterLayout(cx) {
     cx.timer.after(0, () => {
-      if (!this.closed && !this.owner.plain && !this.owner.find?.focused && this.owner.selected()) this.owner.edit.state.focus();
+      if (!this.closed && !this.references && !this.owner.plain && !this.owner.find?.focused && this.owner.selected()) this.owner.edit.state.focus();
     });
   }
 
@@ -266,9 +281,11 @@ export class SourcePreview {
     if (this.sync || this.jump || this.closed) return;
     this.sync = cx.timer.after(20, cx => {
       this.sync = null;
-      const row = this.rowFromY(this.scroll.offset().y);
+      const { x, y } = this.scroll.offset(), row = this.rowFromY(y);
       const first = Math.floor(row / 12) * 12;
-      if (first !== this.first) { this.first = first; cx.notify(); }
+      if (first !== this.first || (this.references && this.references.left !== x)) {
+        this.first = first; cx.notify();
+      }
     });
   }
 
@@ -315,7 +332,7 @@ export class SourcePreview {
       padTo(start);
       for (let i = start; i < end; i++) {
         rows.push(this.row(i, colors));
-        if (peek && i === peek.end - 1) rows.push(div().id("change-peek-space").h(peek.height).flex_none());
+        if (peek && i === peek.end - 1) rows.push(div().id("source-peek-space").h(peek.height).flex_none());
       }
       numbers.push(...this.gutterColumn(start, end, colors, gutter));
       last = end;
@@ -384,11 +401,11 @@ export class SourcePreview {
     if (this.card) { this.card = null; cx?.notify(); }
   }
 
-  release() { this.closed = true; this.peek = null; this.service?.close(); this.git?.delay?.cancel(); this.analysisDelay?.cancel(); this.sync?.cancel(); this.dismiss(); this.scroll.release(); }
+  release() { this.closed = true; this.clearPeek(); this.service?.close(); this.git?.delay?.cancel(); this.analysisDelay?.cancel(); this.sync?.cancel(); this.dismiss(); this.scroll.release(); }
 
   hover(row, token, cx, delay = 280) {
     const key = row + "/" + token[0];
-    if (this.closed || !this.owner.languageReady || this.owner.languageError || this.owner.completion?.items || this.active?.key === key) return;
+    if (this.closed || this.references || !this.owner.languageReady || this.owner.languageError || this.owner.completion?.items || this.active?.key === key) return;
     this.dismiss(cx);
     const active = this.active = { key, row, start: token[0], end: token[1] };
     this.delay = cx.timer.after(delay, cx => {
@@ -531,6 +548,7 @@ export class SourcePreview {
       this.anchor = base + from; this.end = base + to;
     }
     else { if (!e.modifiers.shift) this.anchor = base + offset; this.end = base + offset; }
+    this.owner.cancelReferences();
     this.drag = true; this.select(cx); cx.notify();
   }
 
@@ -559,7 +577,7 @@ export class SourcePreview {
     const { row, offset } = this.point(e, false), symbol = this.symbolAt(row, offset);
     if (!symbol) return;
     this.anchor = this.end = this.lineStart(row) + symbol[0];
-    this.select(cx); this.owner.jump(cx);
+    this.select(cx); this.owner.jump(cx, "navigate");
   }
 
   caret(colors) {
@@ -609,13 +627,19 @@ export class SourcePreview {
   }
 
   parts(i, colors) {
-    const runs = this.runs(i, colors), line = this.lines[i], base = this.lineStart(i), fg = colors.foreground;
+    const runs = this.runs(i, colors), line = this.lines[i], base = this.lineStart(i);
     const selection = this.range();
     const a = clamp(selection.start - base, 0, line.length), b = clamp(selection.end - base, 0, line.length);
     const caret = selection.start === selection.end && this.end >= base && this.end <= base + line.length ? this.end - base : -1;
     const lit = this.card?.row === i ? this.card : this.hot?.row === i ? this.hot : null;
     const find = this.owner.find;
-    const hits = find?.visible && find.matches.length ? find.inLine(base, line.length) : [];
+    const hits = find?.visible && find.matches.length ? find.inLine(base, line.length)
+      : this.peek?.first === i ? this.peek.highlight ?? [] : [];
+    return this.paintRuns(line, runs, colors, hits, a, b, caret, lit);
+  }
+
+  paintRuns(line, runs, colors, hits, a = 0, b = 0, caret = -1, lit = null) {
+    const fg = colors.foreground;
     if (a >= b && caret < 0 && !lit && !hits.length) return runs.map(run => run.color === fg ? run.text : div().text_color(run.color).child(run.text));
     const cuts = [a, b, caret, lit?.start ?? -1, lit?.end ?? -1, ...hits].filter(n => n > 0 && n < line.length).sort((x, y) => x - y);
     const out = [];
@@ -657,7 +681,8 @@ export class SourcePreview {
     if (this.runColors !== t.background) { this.runColors = t.background; this.runCache = []; }
     this.size = font.font_size; this.rowHeight=Math.ceil(this.size*1.62);
     this.cell ||= this.size * 0.6;
-    if (this.peek && !this.peek.sync()) this.peek = null;
+    if (this.peek?.sync?.() === false) this.clearPeek();
+    if (this.references) this.references.left = this.scroll.offset().x;
     this.peek?.layout(this.rowHeight, this.viewSize?.height);
     const gutter = this.gutter = Math.ceil((String(this.lines.length).length+2)*this.size*.66)+8;
     const rows = this.visibleContent(colors, gutter), jump = this.jump;
@@ -669,6 +694,7 @@ export class SourcePreview {
       .on_size_change((size,cx) => {
         const z = settings().zoom || 1;
         this.viewSize = { width: size.width / z, height: size.height / z };
+        if (this.references) { this.revealPeek(); cx.notify(); }
         if (!this.mounted && size.width > 0 && size.height > 0 && this.owner.selected()) {
           this.mounted = true;
           this.focusAfterLayout(cx);

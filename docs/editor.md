@@ -28,6 +28,18 @@ Each group shows the file’s icon, name and match count. Click the name to fold
 
 Search reads saved files. Expand the arrow beside the query to preview replacements, or use **…** to filter paths and include ignored files. Replace writes to disk and applies only to listed matches, up to 2,000 results and 500 matching lines per file. **Undo replace** restores the last replacement for the project on that machine if the files still match what Search wrote.
 
+## Find all references
+
+Place the cursor on a symbol and press **Shift+F12** to see where the project uses it. You can also click **References** in the editor toolbar or choose **Files: Find All References** in the command palette.
+
+**Cmd+click** on a symbol’s definition to see its references. The same gesture on a use takes you to the definition. On Linux and Windows, use **Ctrl+click**.
+
+A panel opens below the symbol. The list on the right groups references by file and counts them, including the declaration if the language tools return it. Click a reference or use **Up** and **Down** to preview the surrounding code. Click a file heading to fold or expand its group.
+
+Double-click a reference or press **Enter** to open its location. **Ctrl+Minus** or **Alt+Left** takes you back. To close the panel without jumping, press **Esc** or click **×**.
+
+Results depend on the [language tools](#language-servers) selected for **F12**. The panel shows up to 2,000 locations. A **+** after the count marks a partial result. For a text search across saved files, use [Project Search](#project-search).
+
 ## Editing
 
 - **Save** with **Save**, **Ctrl+S** or **Cmd+S**. A save is refused when the file changed on disk after you opened it, so nothing written elsewhere is lost.
@@ -62,7 +74,7 @@ Opening a file starts its language tools in the background. Python tabs in the s
 
 ## Language servers
 
-The selected server provides completions, **F12** definitions, documentation on hover, and semantic highlighting where it supports it. Install the server on the machine that holds the project. Go, Rust, Swift, C/C++ and Lua use `gopls`, `rust-analyzer`, `sourcekit-lsp`, `clangd` and `lua-language-server`.
+The editor uses the selected server for completions, definitions, references, documentation on hover and semantic highlighting. Available features depend on the server. Install the server on the machine that holds the project. Go, Rust, Swift, C/C++ and Lua use `gopls`, `rust-analyzer`, `sourcekit-lsp`, `clangd` and `lua-language-server`.
 
 With an empty profile, automatic selection uses the installed language tools. Python tries BasedPyright, Pyright, ty and Jedi in that order. Both BasedPyright (`uv tool install basedpyright`) and ty (`uv tool install ty`) provide semantic highlighting. To use ty, install it on the machine holding the project and select **ty** in the LSP menu. Workbench runs `ty server` with the Python environment selected for the project. Jedi can also come from the VS Code Python extension. JavaScript and TypeScript use `typescript-language-server` when available and otherwise the TypeScript language service. To switch servers, use the [LSP picker in the status bar](status-bar.md#language-server).
 
@@ -88,7 +100,7 @@ You can add several entries for the same language and give each one a distinct `
 
 ## Python environments
 
-Completions, hover, highlighting and **F12** use the packages of the project's Python environment. Pick it from the [status bar](status-bar.md#python-environment). Without a choice, the editor uses the project's `.venv` or the server's default.
+Completions, hover, highlighting, definitions and references use the packages of the project's Python environment. Pick it from the [status bar](status-bar.md#python-environment). Without a choice, the editor uses the project's `.venv` or the server's default.
 
 ## Other machines
 
@@ -96,7 +108,7 @@ In a space on another machine, the panel lists that machine's files and the edit
 
 ## Keys and commands
 
-The keys are in `keys.json` under `mod:files-code`. **Cmd+S** and **Ctrl+S** save, **Ctrl+Minus** goes back, and **Alt+F3** and **Shift+Alt+F3** step through changes. Keep the Find keys in `mod:files-code > Input` as well. The editor handles **F12**, **Alt+Left** and **Ctrl+Space** itself. The command palette groups Find in File, Show Completions, Go to Definition, Go Back, Show Next Change and Show Previous Change under Files.
+The keys are in `keys.json` under `mod:files-code`. **Cmd+S** and **Ctrl+S** save, **Ctrl+Minus** goes back, and **Alt+F3** and **Shift+Alt+F3** step through changes. Keep the Find keys in `mod:files-code > Input` as well. The editor handles **F12**, **Shift+F12**, **Alt+Left** and **Ctrl+Space** itself. The command palette groups Find in File, Show Completions, Go to Definition, Find All References, Go Back, Show Next Change and Show Previous Change under Files.
 
 To install the editor on its own, see [Dependencies and layout placement](../README.md#dependencies-and-layout-placement).
 

@@ -97,6 +97,8 @@ class InstallTests(unittest.TestCase):
             for entry in ("mod.json", "main.js"):
                 self.assertTrue((profile / "mods" / name / entry).is_file(), (name, entry))
         assets = profile / "mods/files-code/assets"
+        for script in ("references.js", "definition.py", "typescript.cjs"):
+            self.assertTrue((assets.parent / script).is_file())
         changes, = (b["content"] for b in blocks(layout) if b["id"] == "changes")
         self.assertEqual(changes, {"mod": "files-code", "props": {"sourceControl": True}})
         for script in ("source-control.js", "source-git.js", "split-diff.js"):

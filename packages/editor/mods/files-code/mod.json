@@ -22,6 +22,11 @@
       "words": "F12 symbol declaration"
     },
     {
+      "title": "Files: Find All References",
+      "command": "files-code.references",
+      "words": "Shift F12 symbol usages peek"
+    },
+    {
       "title": "Files: Go Back",
       "command": "files-code.back"
     },

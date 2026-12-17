@@ -65,6 +65,13 @@ def python_symbol(path, root, line, character, text, mode, options=None):
     script = python_script(path, root, text, options)
     source_line = text.split("\n")[line]
     column = len(source_line.encode("utf-16-le")[:2 * character].decode("utf-16-le"))
+    if mode == "references":
+        matches = script.get_references(line + 1, column, scope="project")
+        return {"items": [
+            {"path": str(m.module_path), "line": m.line - 1,
+             "character": utf16_size(m.get_line_code()[:m.column]), "length": utf16_size(m.name)}
+            for m in matches if m.module_path and m.line and m.column is not None
+        ]}
     if mode == "completion":
         items = []
         for match in script.complete(line + 1, column):
@@ -253,6 +260,48 @@ def rpc_response(session, request_id):
             return msg.get("result")
 
 
+def file_path(uri):
+    target = urlsplit(uri)
+    if target.scheme == "file":
+        host = "//" + target.netloc if target.netloc and target.netloc != "localhost" else ""
+        return url2pathname(host + target.path)
+
+
+def reference_items(result, path, text, documents):
+    """Resolve snippets on the project machine, once per file, preferring open buffers."""
+    buffers = {file_path(uri): source for uri, source in documents.items()}
+    buffers[str(path)] = text
+    # Servers can return the canonical path for an open file under a symlink.
+    aliases = {os.path.realpath(name): name for name in buffers}
+    by_file = {}
+    for item in result["items"]:
+        target = item["path"]
+        name = aliases.get(target, target)
+        by_file.setdefault(name, {})[item["line"], item["character"]] = item["length"]
+
+    items = []
+    budget = 768 * 1024  # Also returned via hc exec and JSON stdout in remote projects.
+    for name in sorted(by_file, key=lambda name: (name != str(path), name)):
+        source = buffers.get(name)
+        if source is None:
+            target = Path(name)
+            try:
+                if target.is_file() and target.stat().st_size <= 4 * 1024 * 1024:
+                    source = target.read_text(encoding="utf-8-sig")
+            except (OSError, UnicodeError):
+                pass  # Keep the location even when the file has moved or cannot be read.
+        lines = source.split("\n") if source else []
+        for (row, col), length in sorted(by_file[name].items()):
+            line = lines[row].rstrip("\r") if 0 <= row < len(lines) else ""
+            item = {"path": name, "line": row, "character": col, "length": length,
+                    "sourceLine": line if len(line) <= 4096 else ""}
+            budget -= len(json.dumps(item)) + 2
+            if len(items) >= 2000 or budget < 0:
+                return {"items": items, "truncated": True}
+            items.append(item)
+    return {"items": items, "truncated": result.get("truncated", False)}
+
+
 # The color names match the dark and light editor token palettes.
 SEMANTIC_ROLES = {
     "namespace": "module", "module": "module", "type": "type", "class": "type",
@@ -367,6 +416,7 @@ class LspSession:
         self.settings = settings
         capabilities = {"general": {"positionEncodings": ["utf-16"]}, "workspace": {"configuration": True},
                         "textDocument": {"definition": {"linkSupport": True}, "hover": {"contentFormat": ["markdown", "plaintext"]},
+                                         "references": {"dynamicRegistration": False},
                                          "completion": {"contextSupport": True, "completionItemKind": {"valueSet": list(range(1, 26))},
                                                         "completionItem": {"snippetSupport": False, "insertReplaceSupport": True}},
                                          "semanticTokens": {"requests": {"full": True, "range": True}, "formats": ["relative"],
@@ -432,7 +482,9 @@ class LspSession:
                 return None
         else:
             params["position"] = {"line": line, "character": character}
-            if mode == "completion":
+            if mode == "references":
+                params["context"] = {"includeDeclaration": True}
+            elif mode == "completion":
                 trigger = self.completion_context.get("character")
                 supported = (self.offered.get("completionProvider") or {}).get("triggerCharacters", [])
                 if self.completion_context.get("retrigger"):
@@ -449,8 +501,13 @@ class LspSession:
             rpc_send(self.proc, {"id": self.request_id, "method": "textDocument/" + method, "params": params})
             try:
                 result = rpc_response(self, self.request_id)
+                # Pyright can answer the first request from the open file while
+                # it is still processing the initial workspace configuration.
+                if (mode == "references" and self.request_id == 2 and
+                        Path(self.backend[1][0]).stem in ("basedpyright-langserver", "pyright-langserver")):
+                    continue
                 # rust-analyzer can return an empty lookup before loading the crate graph.
-                if (was_loading or self.rust_loading) and mode in ("definition", "hover", "completion"):
+                if (was_loading or self.rust_loading) and mode in ("definition", "references", "hover", "completion"):
                     matches = result.get("items") if mode == "completion" and isinstance(result, dict) else result
                     if not matches:
                         raise AnalysisPending("rust-analyzer is indexing the project. Try again shortly.")
@@ -469,12 +526,20 @@ class LspSession:
             # MarkupContent and MarkedString[] carry different rendering rules.
             # Keep the original order, language tags and whitespace for the editor.
             return {"contents": result["contents"]} if result and result.get("contents") else None
+        items = []
         for loc in locations if isinstance(locations, list) else [locations]:
-            target = urlsplit(loc.get("targetUri") or loc["uri"])
-            if target.scheme == "file":
-                pos = (loc.get("targetSelectionRange") or loc["range"])["start"]
-                host = "//" + target.netloc if target.netloc and target.netloc != "localhost" else ""
-                return {"path": url2pathname(host + target.path), **pos}
+            target = file_path(loc.get("targetUri") or loc["uri"])
+            if not target:
+                continue
+            span = loc.get("targetSelectionRange") or loc["range"]
+            start = span["start"]
+            if mode != "references":
+                return {"path": target, **start, "end": span["end"]}
+            end = span["end"]
+            length = end["character"] - start["character"] if start["line"] == end["line"] else 0
+            items.append({"path": target, **start, "length": max(0, length)})
+        if mode == "references":
+            return {"items": items}
 
     def abort(self):
         if self.proc:
@@ -597,6 +662,8 @@ def lookup(path, root, line, character, text, mode, override, extra, buffered, s
             timer.start()
             try:
                 packet = {"row": line, "col": character, "mode": mode, "text": text}
+                if mode == "references":
+                    packet["root"] = str(project_root(path, root, (*TS_MARKERS, ".git")))
                 session.proc.stdin.write(json.dumps(packet).encode() + b"\n")
                 session.proc.stdin.flush()
                 response = session.proc.stdout.readline()
@@ -617,6 +684,18 @@ def lookup(path, root, line, character, text, mode, override, extra, buffered, s
     return lsp_lookup(path, root, line, character, text, SERVERS[ext], mode, session=session)
 
 
+def points_to_click(target, path, row, col):
+    if not target or target["line"] != row:
+        return False
+    # The editor sends the start of the name. Some servers (e.g. ty) select
+    # the entire attribute expression, including the receiver in self.name.
+    start = target["character"]
+    end = target.get("end")
+    if start != col and not (end and end["line"] == row and start < col < end["character"]):
+        return False
+    return Path(target["path"]).resolve() == path.resolve()
+
+
 def document_request(session, request, root, path, override, extra):
     mode = request["mode"]
     path = Path(request.get("path", path))
@@ -633,6 +712,13 @@ def document_request(session, request, root, path, override, extra):
         if not 0 <= row < len(lines) or (mode != "completion" and request["sourceLine"] != lines[row]):
             raise ValueError("The file changed. Reopen it before jumping.")
     try:
+        # Resolve both steps on the project machine in the same session. A
+        # modifier click on a definition should not jump back to itself.
+        if mode == "navigate":
+            target = lookup(path, root, row, col, text, "definition", override, extra, True, session)
+            if not points_to_click(target, path, row, col):
+                return target
+            mode = "references"
         result = lookup(path, root, row, col, text, mode, override, extra, True, session)
     finally:
         dot = session.completion_context.get("predictedDot")
@@ -642,6 +728,8 @@ def document_request(session, request, root, path, override, extra):
             index = 2 * dot
             if encoded[index:index + 2] == b".\x00":
                 session.sync(path, session.language, (encoded[:index] + encoded[index + 2:]).decode("utf-16-le"))
+    if mode == "references":
+        return reference_items(result, path, text, session.documents)
     return completion_items(result, lines[row], row, col) if mode == "completion" else result
 
 

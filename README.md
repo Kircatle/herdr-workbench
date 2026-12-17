@@ -53,6 +53,7 @@ The `code-files` layout puts them together: the Files panel on the left, the tab
 - **Project Search.** Click the magnifier in **Files** to search the project shown in the tree. Click a match to select it in the editor. Expand **Replace** to preview changes before writing them. Press **Esc** in Search or click **×** in its header to clear the query and return to Files.
 - **Language tools:** completions as you type, documentation on hover and semantic colors, from the language server you choose.
 - **Go to definition:** <kbd>F12</kbd> jumps to a symbol's definition, and <kbd>Ctrl</kbd>+<kbd>-</kbd> comes back.
+- **[Find all references](docs/editor.md#find-all-references).** Press <kbd>Shift</kbd>+<kbd>F12</kbd> on a symbol or <kbd>Cmd</kbd>+click its definition (<kbd>Ctrl</kbd>+click on Linux and Windows). Click a result to preview the code inline or double-click to open it.
 - **Review a change:** click a marker beside the line numbers, or press <kbd>Alt</kbd>+<kbd>F3</kbd>, to see the committed lines in red and yours in green, step through the changes and revert one.
 - **[Source Control](docs/editor.md#source-control).** Click **Changes** to review side-by-side diffs, stage individual changes, commit and browse recent history for the project and its submodules.
 - **The Files panel:** Git marks, VS Code icons, and a right-click menu to create, rename, delete or copy the path of a file.
@@ -197,10 +198,10 @@ The [root keymap](keys.json) contains all Workbench shortcuts. The bindings use 
 | Next and previous match | <kbd>F4</kbd>, <kbd>Shift</kbd>+<kbd>F4</kbd> | `f4` and `shift-f4` in `global` |
 | Older and newer queries | <kbd>Alt</kbd>+<kbd>↑</kbd>, <kbd>Alt</kbd>+<kbd>↓</kbd> | `alt-up` and `alt-down` in `mod:project-search` |
 | Move to results or between fields | <kbd>↓</kbd>, <kbd>Tab</kbd>, <kbd>Shift</kbd>+<kbd>Tab</kbd> | `down`, `tab` and `shift-tab` in `mod:project-search > Input` |
-| Back after go to definition | <kbd>Ctrl</kbd>+<kbd>-</kbd> | `ctrl--` in `mod:files-code` |
+| Back from a definition or reference | <kbd>Ctrl</kbd>+<kbd>-</kbd> | `ctrl--` in `mod:files-code` |
 | Next and previous change | <kbd>Alt</kbd>+<kbd>F3</kbd>, <kbd>Shift</kbd>+<kbd>Alt</kbd>+<kbd>F3</kbd> | `alt-f3` and `alt-shift-f3` in `mod:files-code` |
 
-The editor handles <kbd>F12</kbd>, <kbd>Alt</kbd>+<kbd>Left</kbd> and <kbd>Ctrl</kbd>+<kbd>Space</kbd> itself. On Linux and Windows you can use, for example, `"ctrl-shift-n": "mod.open:space-new"` under `global` and `"ctrl-shift-t": "code-tabs.new_terminal"` under `layout:code-files`. These reuse Herdr's familiar new-space and new-tab keys, and the **+** menus offer both actions too. Herdr splits a pane with <kbd>Cmd</kbd>+<kbd>D</kbd> and <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd> on macOS, and with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd> and <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd> on Linux and Windows ([default keys](https://github.com/herdrdev/herdr-app/blob/v0.1.21/defaults/keys.json)).
+The editor handles <kbd>F12</kbd>, <kbd>Shift</kbd>+<kbd>F12</kbd>, <kbd>Alt</kbd>+<kbd>Left</kbd> and <kbd>Ctrl</kbd>+<kbd>Space</kbd> itself. On Linux and Windows you can use, for example, `"ctrl-shift-n": "mod.open:space-new"` under `global` and `"ctrl-shift-t": "code-tabs.new_terminal"` under `layout:code-files`. These reuse Herdr's familiar new-space and new-tab keys, and the **+** menus offer both actions too. Herdr splits a pane with <kbd>Cmd</kbd>+<kbd>D</kbd> and <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd> on macOS, and with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd> and <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd> on Linux and Windows ([default keys](https://github.com/herdrdev/herdr-app/blob/v0.1.21/defaults/keys.json)).
 
 Commands without a key are in the command palette, <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>, and listed on each feature's page.
 
@@ -358,7 +359,7 @@ To switch back to Herdr’s default layout, run `herdr-app do layout.switch --na
 - Workbench was built against Herdr Desktop 0.1.21 and herdr-core 0.1.23 and tested on macOS. Linux desktop and native Windows installations still need end-to-end testing.
 - **Git and Python.** Install Git for the change marks. Several file operations and navigation helpers run `python3` by name. On Windows, check that `python3 --version` prints a version in a new terminal, even if you used `py -3` for the installer. The native Windows file tree also uses Windows PowerShell (`powershell.exe`).
 - **Project Search.** Install ripgrep (`rg`) on each machine that holds projects you search. Search runs Git and shell commands there and reads saved files. Replace writes directly to disk. Remote searches and edits use Herdr’s connection to that machine. Search makes no calls to an online search service.
-- **Highlighting and language servers.** TextMate highlighting needs Node.js and a local VS Code or Cursor. Completions, hover and <kbd>F12</kbd> need a language server on the machine that holds the project. [Editor](docs/editor.md#language-servers) lists the servers and how to add one.
+- **Highlighting and language servers.** TextMate highlighting needs Node.js and a local VS Code or Cursor. Completions, hover, definitions and references use the [language tools](docs/editor.md#language-servers) on the machine that holds the project.
 - **Skillshare.** Install and configure the Skillshare CLI on each machine where you use the [Skillshare panel](docs/skillshare.md). **Sync** applies changes to your tools. To publish changes to Git, open the source repository at the bottom of the panel.
 - **Usage limits.** `agents-limits` runs `python3`. Codex limits come from the active session on macOS or Linux, and Cursor limits from the macOS Keychain and Cursor's API.
 - **Agent Usage.** Install Node.js 18+ on each machine you want to include in the dashboard. The local collector also tries the default version in `~/.nvm` if Herdr cannot find Node on PATH.

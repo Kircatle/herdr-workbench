@@ -17,7 +17,34 @@ if (!library) {
 }
 const ts = require(library);
 const dir = path.dirname(file);
-function projectSettings() {
+
+// Without a config the current file only pulls in its dependencies. Include
+// possible importers for references, keeping loose-folder scans bounded.
+function addProjectFiles(root, files) {
+  if (root === path.parse(root).root || root === os.homedir() || path.relative(root, dir).startsWith("..")) root = dir;
+  if (root === path.parse(root).root || root === os.homedir()) return true;
+  const folders = [root];
+  let bytes = 0, entries = 0;
+  for (const folder of folders) {
+    let children;
+    try { children = fs.readdirSync(folder, { withFileTypes: true }); } catch { continue; }
+    for (const child of children) {
+      if (++entries > 20000) return true;
+      if (child.name.startsWith(".")) continue;
+      const name = path.join(folder, child.name);
+      if (child.isDirectory() && !["node_modules", "build", "dist", "target", "vendor"].includes(child.name)) {
+        folders.push(name);
+      } else if (child.isFile() && name !== file && /\.(?:[cm]?[jt]s|[jt]sx)$/i.test(name)) {
+        try { bytes += fs.statSync(name).size; } catch { continue; }
+        if (files.length >= 1000 || bytes > 16 * 1024 * 1024) return true;
+        files.push(name);
+      }
+    }
+  }
+  return false;
+}
+
+function projectSettings(referencesRoot) {
   let config;
   for (let parent = dir; ; parent = path.dirname(parent)) {
     config = ["tsconfig.json", "jsconfig.json"].map(n => path.join(parent, n)).find(ts.sys.fileExists);
@@ -37,7 +64,8 @@ function projectSettings() {
       projectReferences = parsed.projectReferences;
     }
   }
-  return { config, options, files, projectReferences };
+  const truncated = !config && referencesRoot ? addProjectFiles(referencesRoot, files) : false;
+  return { config, options, files, projectReferences, truncated };
 }
 let project = projectSettings(), checked = Date.now();
 const service = ts.createLanguageService({
@@ -53,12 +81,21 @@ const service = ts.createLanguageService({
     return text === undefined ? undefined : ts.ScriptSnapshot.fromString(text);
   },
 });
-function query(row, col, mode, text) {
+function query(row, col, mode, text, root) {
   if (text !== buffer) { buffer = text; version++; }
-  if (Date.now() - checked > 2000) { project = projectSettings(); checked = Date.now(); }
-  const source = service.getProgram().getSourceFile(file);
+  if (mode === "references" || Date.now() - checked > 2000) { project = projectSettings(root); checked = Date.now(); }
+  const program = service.getProgram();
+  const source = program.getSourceFile(file);
   if (mode === "tokens") return null;
   const offset = source.getPositionOfLineAndCharacter(Number(row), Number(col));
+  if (mode === "references") {
+    const items = [];
+    for (const { fileName, textSpan } of service.getReferencesAtPosition(file, offset) ?? []) {
+      const target = program.getSourceFile(fileName);
+      if (target) items.push({ path: fileName, ...target.getLineAndCharacterOfPosition(textSpan.start), length: textSpan.length });
+    }
+    return { items, truncated: project.truncated };
+  }
   if (mode === "hover") {
     const info = service.getQuickInfoAtPosition(file, offset);
     return info ? { signature: ts.displayPartsToString(info.displayParts),
@@ -103,8 +140,8 @@ if (row === "--serve") {
   const lines = require("node:readline").createInterface({ input: process.stdin });
   lines.on("line", line => {
     try {
-      const { row, col, mode, text } = JSON.parse(line);
-      console.log(JSON.stringify({ result: query(row, col, mode, text) }));
+      const { row, col, mode, text, root } = JSON.parse(line);
+      console.log(JSON.stringify({ result: query(row, col, mode, text, root) }));
     } catch (error) { console.log(JSON.stringify({ error: error.message })); }
   });
 } else {

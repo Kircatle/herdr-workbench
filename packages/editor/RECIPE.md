@@ -18,6 +18,8 @@ On the left, a 295 px panel shows the branch and a tree of 28 px rows with file 
 - Search as you type in a repository, or press Enter outside one. Match case, whole words or a regex. Use the filters for include and exclude globs and ignored files. Alt+Up and Alt+Down recall older and newer queries. Tab and Shift+Tab move between fields. Down enters the results.
 - Click a match or use F4 and Shift+F4 to select the next or previous match in an editor tab. Expand Replace to preview edits. Replace one match, a file’s matches or all listed results. Confirm Replace All. Undo restores files that still contain the replacement’s exact output.
 - Hover over a symbol for documentation. Ctrl+Space suggests completions, F12 follows a definition and Alt+Left returns. Cmd+S or Ctrl+S saves. Reopening a file restores its draft.
+- Press Shift+F12 on a symbol or click **References**. Below the symbol, group references by file with counts on the right. Click a reference to preview its code on the left. Double-click or press Enter to open it. Esc or **×** closes the panel.
+- Cmd+click a use to follow its definition. Cmd+click the definition itself to show references. Use Ctrl+click on Linux and Windows.
 - Click a change marker or press Alt+F3 to compare committed lines in red with current lines in green. Revert is undoable. Esc closes the comparison.
 - Click Changes for Source Control. Group 26 px file rows by repository, then by conflicts, staged changes and working changes. Show each branch, commit input and Commit button above its files. Keep the bottom 40% for a collapsible first-parent history graph. Click a commit to reveal its files.
 - Open comparisons as separate read-only tabs with one scrolling list of paired rows. Wrap long lines and pad the shorter side. Center the first change. Use arrows to step through changes. Offer staging and unstaging per group, file and modified text block. Commit staged changes by default. Confirm Commit All and destructive restores.
@@ -33,10 +35,13 @@ Copy all five folders under `mods/` into the profile’s `mods/`. Merge free sho
 - Add a zero-height `search-commands` row outside the panel. Its `search-keys` block runs `project-search` with `{"keys":true,"show":{"panel":"panel","stack":"panel-body","child":"search"}}`. Its `search-editor` block runs `files-code` with `{"searchBridge":true}`. Keep both visible so they can receive commands while the tree or Search is hidden.
 - Pass the path, host and selection through `project-search.result` and run `files-code.search-result`. Reuse the matching file tab or open one and reveal the match. Keep the `mod:files-code > Input` and `mod:project-search > Input` bindings for native fields. Search, Files and tabs each load their own `project-icons.js` and share `mods/files-code/assets/vscode-icons/`.
 - With no props, `files-code` draws the tree. With `{root, file, on}` it edits a document. The bottom `code-status` block opens `files-code` with `serverPicker` or itself with `pythonProject`. Keep Codicons, vscode-icons and the Python helper in `mods/files-code/assets/`.
+- For references, reuse the language service for definitions on the project machine. Request `textDocument/references` with `includeDeclaration` enabled, or query Jedi or the TypeScript language service directly when selected.
 
 ## Watch out
 
 Install Workbench Spaces for **New space** and the local home icon. The tree stops at 500 entries per folder and 5,000 overall. The mods watch, read and modify project files. They run a shell or PowerShell, Git, Python 3 and configured language servers on the project machine. Remote saves use `hc`. TextMate highlighting requires Node.js and local VS Code or Cursor grammars.
+
+Limit reference results to 2,000 distinct locations or 768 KiB of JSON, whichever comes first. Keep the location even when the source line is unavailable. Without a `tsconfig.json` or `jsconfig.json`, the built-in TypeScript service scans up to 1,000 script files, 16 MiB or 20,000 directory entries. Flag incomplete results when a limit is reached.
 
 Source Control checks up to 12 direct submodules and shows the latest 40 commits. It reads saved files. Staging uses the index, discarding writes to disk and commits run repository hooks. Individual blocks use Python 3 to pipe a patch to Git through the editor’s local or remote transport. Limit comparisons to 2 million characters, 50,000 lines and 12,000 characters per line.
 
@@ -45,6 +50,8 @@ Install ripgrep (`rg`) on each project machine. Search runs Git and shell comman
 ## Done when
 
 Two single clicks reuse one preview. Editing keeps it open. An external edit blocks a stale save. Changing the language server affects the current project, and switching spaces restores each space’s panel choice.
+
+Find references to a function used in another file. Preview a call without switching tabs, open it and press Alt+Left to return to the function.
 
 Stage one of two changes to a file. Check that it appears in both groups and that each comparison shows the correct versions. Unstage it from the index comparison. Check that opening a comparison preserves the editor draft.
 
