@@ -11,7 +11,7 @@ const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 const MARK_WIDTH = 12;
 // The same pane can replace its preview without resizing the scroll target.
 let nextJumpId = 0;
-const isMac = () => window()?.platform === "macos";
+const navigationModifier = e => window()?.platform === "macos" ? e.modifiers.platform : e.modifiers.control;
 const wideLetters = /[\p{Ideographic}\p{Script=Hangul}\p{Script=Hiragana}\p{Script=Katakana}\uFF01-\uFF60]/gu;
 const wideLetter = new RegExp(wideLetters.source, "u");
 const nonAscii = /[^\x00-\x7f]/;
@@ -385,6 +385,7 @@ export class SourcePreview {
   }
 
   reveal(pos) {
+    this.navigationPress = false;
     const row = clamp(pos.line, 0, this.lines.length - 1);
     this.anchor = this.lineStart(row) + clamp(pos.character, 0, this.lines[row].length);
     this.end = Math.min(this.source.length, this.anchor + (pos.length ?? pos.name?.length ?? 0));
@@ -524,6 +525,7 @@ export class SourcePreview {
   }
 
   pointerDown(e, cx) {
+    this.navigationPress = false;
     this.owner.completion?.dismiss(cx);
     const zoom = settings().zoom || 1, x = e.local_position.x / zoom, y = e.local_position.y / zoom;
     if (this.inPeek(y)) return;
@@ -549,6 +551,7 @@ export class SourcePreview {
     }
     else { if (!e.modifiers.shift) this.anchor = base + offset; this.end = base + offset; }
     this.owner.cancelReferences();
+    this.navigationPress = navigationModifier(e);
     this.drag = true; this.select(cx); cx.notify();
   }
 
@@ -572,7 +575,11 @@ export class SourcePreview {
   }
 
   pointerUp(e, cx) {
-    if (!(isMac() ? e.modifiers.platform : e.modifiers.control)) return;
+    // A terminal link can switch tabs before release. Require a press in
+    // this editor, independent of drag (cleared by the window listener).
+    const pressed = this.navigationPress;
+    this.navigationPress = false;
+    if (!pressed || !navigationModifier(e)) return;
     if (this.inPeek(e.local_position.y / (settings().zoom || 1))) return;
     const { row, offset } = this.point(e, false), symbol = this.symbolAt(row, offset);
     if (!symbol) return;

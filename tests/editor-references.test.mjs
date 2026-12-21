@@ -170,10 +170,19 @@ test("Cmd-click on a declaration previews its references, while Cmd-click on a u
     rich.cell = 8;
     rich.gutter = 30;
     rich.tokens = [[[4, 9, "function", 1]], [[6, 11, "function", 1]]];
-    const click = (row, modifiers) => rich.pointerUp({
+    const cx = { ...e.cx, stop_propagation() {} };
+    const point = (row, modifiers) => ({
       local_position: { x: rich.gutter + 7 * rich.cell, y: row * rich.rowHeight + 4 }, modifiers,
-    }, { ...e.cx, stop_propagation() {} });
+    });
+    const click = (row, modifiers) => {
+      rich.pointerDown(point(row, modifiers), cx);
+      rich.drag = false; // The window release listener can run first.
+      rich.pointerUp(point(row, modifiers), cx);
+    };
     const command = { platform: platform === "macos", control: platform !== "macos" };
+    // The terminal consumed the press before opening this tab.
+    rich.pointerUp(point(0, command), cx);
+    assert.equal(e.range.start, source.length);
     click(0, {});
     click(0, { platform: command.control, control: command.platform });
     assert.equal(e.requests.length, 0);

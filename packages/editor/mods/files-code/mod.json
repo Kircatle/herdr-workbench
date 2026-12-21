@@ -5,6 +5,10 @@
     "version": "0.1.21"
   },
   "focusable": true,
+  "link_handlers": [
+    { "kind": "file", "pattern": ".+" },
+    { "kind": "url", "pattern": "(?i)^(?:cursor|vscode|vscode-insiders|windsurf)://file/" }
+  ],
   "palette": [
     {
       "title": "Files: Find in File",

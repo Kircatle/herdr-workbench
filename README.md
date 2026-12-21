@@ -49,6 +49,7 @@ The `code-files` layout puts them together: the Files panel on the left, the tab
 
 ![The files-code panel: a project tree with planner.py marked as modified, and the editor reviewing that change inline, with the committed line in red and the new lines in green.](docs/screenshots/mod-files-code.png)
 
+- **[Terminal links](docs/editor.md#terminal-links).** Cmd+click a path such as `src/main.py:42:7` in an agent reply to open an editor tab at line 42, column 7. Use Ctrl+click on Linux and Windows.
 - **[Find in file](docs/editor.md#find-in-file)** searches the open buffer, including unsaved edits. Use the magnifier beside **Save**, **Cmd+F** or **Ctrl+F**. Step through matches with **Enter** and **Shift+Enter**.
 - **Project Search.** Click the magnifier in **Files** to search the project shown in the tree. Click a match to select it in the editor. Expand **Replace** to preview changes before writing them. Press **Esc** in Search or click **×** in its header to clear the query and return to Files.
 - **Language tools:** completions as you type, documentation on hover and semantic colors, from the language server you choose.

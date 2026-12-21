@@ -2,6 +2,7 @@
   "id": "root",
   "title": "Herdr Workbench",
   "preview": "mods/code-tabs/workbench.svg",
+  "link_handlers": ["files-code"],
   "cloned_from": {
     "name": "main",
     "version": "0.1.18"

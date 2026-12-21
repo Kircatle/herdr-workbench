@@ -1490,8 +1490,8 @@ export default class Files extends View {
             this.completion.nativeSize = { width: size.width / zoom, height: size.height / zoom };
             if (this.completion.items) cx.notify();
           })
-          .on_mouse_up("left", (e, cx) => {
-            this.completion?.observeCaret(cx);
+          .on_mouse_up("left", (_e, cx) => this.completion?.observeCaret(cx))
+          .on_click((e, cx) => {
             if (window()?.platform === "macos" ? e.modifiers.platform : e.modifiers.control) this.jump(cx, "navigate");
           })
           .child(editor().flex_1().min_h(0))

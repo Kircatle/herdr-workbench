@@ -89,6 +89,10 @@ class InstallTests(unittest.TestCase):
         layout = read_json(profile / "layouts/code-files.json")
         self.assertEqual(layout, read_json(REPO / "layouts/code-files.json"))
         self.assertTrue((profile / layout["preview"]).is_file())
+        self.assertIn("files-code", layout["link_handlers"])
+        editor = profile / "mods/files-code"
+        self.assertTrue((editor / "link.js").is_file())
+        self.assertTrue(any(rule["kind"] == "file" for rule in read_json(editor / "mod.json")["link_handlers"]))
         used = {b["content"]["mod"] for b in blocks(layout) if "mod" in b.get("content", {})}
         # The menus open these dialogs on demand, outside the layout tree.
         required = (used - {"workspace-chrome"}) | {"new-menu-code", "space-new", "remote"}

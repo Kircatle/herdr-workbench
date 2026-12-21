@@ -15,6 +15,16 @@
 - **Move.** Drag a file onto a folder and confirm.
 - **Limits.** The tree lists up to 500 entries per folder and 5,000 in all.
 
+## Terminal links
+
+**Cmd+click** a path in a terminal or agent reply (**Ctrl+click** on Linux and Windows). Workbench opens a pinned editor tab and moves the cursor to the indicated position. If that file is already open in the space, the editor uses its existing tab and keeps unsaved edits.
+
+For example, `src/main.py:42:7` goes to line 42, column 7. Both `src/main.py:42-48` and `src/main.py#L42-L48` go to the start of line 42. Links without coordinates open at the start of the file.
+
+In Codex, GigaCode, Cursor Agent and Claude Code, click the visible path, even when it appears in parentheses after a title. When an agent sends a terminal hyperlink (OSC 8), you can also click its title if the destination is a file link. Workbench handles `file://`, `cursor://file/`, `vscode://file/`, `vscode-insiders://file/` and `windsurf://file/` destinations that Herdr recognizes. The position comes from the destination. Links handled entirely inside an agent stay there.
+
+Herdr detects the links. Use `./main.py` for a file in the terminal’s current folder because a bare filename is skipped. The editor reads UTF-8 text up to 1 MiB on the project machine. Folders, binary files and web addresses keep their usual handlers.
+
 ## Find in file
 
 Click the magnifier beside **Save** or press **Cmd+F** or **Ctrl+F** in the editor. Find searches the current tab’s text, including unsaved edits. Select text on one line before opening Find to use it as the query. Each tab remembers its last query while the document stays open.
