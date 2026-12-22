@@ -1,0 +1,10 @@
+Herdr Power Tools
+Copyright 2026 Stefano Ginella
+
+The Files menu adapts menu.js and the desktop operations from ops.js in
+https://github.com/stefanoginella/herdr-powertools/tree/1453adf04e4aeb2508a10035209891725ee2da5e/packages/file-explorer
+under the Apache License, Version 2.0 (LICENSE.txt).
+
+Workbench uses its own tree, editor, Git comparisons, confirmations and
+Python file operations. The external-apps.js and app-config.js helpers and
+assets/{clipboard,copy,file-plus,open,trash}.svg come from File Explorer.

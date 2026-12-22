@@ -12,6 +12,7 @@ On the left, a 295 px panel shows the branch and a tree of 28 px rows with file 
 
 ## How it behaves
 
+- Right-click a tree row for Git comparisons and history, file operations, path copies and available desktop apps. Right-click a folder or the space below the tree to search or add files there. Cmd-click (Ctrl-click off macOS) toggles rows and Shift-click selects a range for copying or removal. Confirm removals and check every affected draft first.
 - Click to preview a file in a reusable italic tab. Type, double-click or drag it onto the bar to keep it. Drag tabs to reorder. Right-click for bulk closing. Cmd+T opens a shell in the space’s last terminal folder when available.
 - Cmd+click a path in a terminal or agent reply to open a pinned tab at the given line and column. Use Ctrl+click on Linux and Windows. Reuse an open file’s tab and keep its edits.
 - Use the magnifier beside Save or press Cmd+F or Ctrl+F to find text in the current buffer, including unsaved edits. Highlight visible matches, count them and let Enter and Shift+Enter cycle through them. Esc returns to the editor.
@@ -37,6 +38,7 @@ Copy all five folders under `mods/` into the profile’s `mods/`. Merge free sho
 - Include `"files-code"` in the root layout’s `link_handlers` array. Its `link.js` uses the same `search-editor` block for terminal file links. Keep other handlers in their intended order.
 - Pass the path, host and selection through `project-search.result` and run `files-code.search-result`. Reuse the matching file tab or open one and reveal the match. Keep the `mod:files-code > Input` and `mod:project-search > Input` bindings for native fields. Search, Files and tabs each load their own `project-icons.js` and share `mods/files-code/assets/vscode-icons/`.
 - With no props, `files-code` draws the tree. With `{root, file, on}` it edits a document. The bottom `code-status` block opens `files-code` with `serverPicker` or itself with `pythonProject`. Keep Codicons, vscode-icons and the Python helper in `mods/files-code/assets/`.
+- Keep the Files popup in the tree. Use `tree_files.py` on the project machine for collision-safe copies. Files and Search use the same external app presets. On macOS and native Windows, use the local system file clipboard and Trash or Recycle Bin. On other hosts, label permanent deletion explicitly. A remote file's **Local copy on this Mac** actions check the matching local path before opening it.
 - For references, reuse the language service for definitions on the project machine. Request `textDocument/references` with `includeDeclaration` enabled, or query Jedi or the TypeScript language service directly when selected.
 
 ## Watch out

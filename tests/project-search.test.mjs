@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { events, functionsFrom, view } from "./mod-view.mjs";
 
 const mod = name => new URL(`../packages/editor/mods/${name}/main.js`, import.meta.url);
-const search = functionsFrom(new URL("search.js", mod("project-search")), {}, ["pieces"]);
+const search = functionsFrom(new URL("search.js", mod("project-search")), {}, ["pieces", "literal"]);
 const layout = JSON.parse(readFileSync(new URL("../layouts/code-files.json", import.meta.url)));
 const child = (parent, id) => parent.children.find(node => node.id === id);
 const stack = child(child(child(layout, "work-body"), "panel"), "panel-body");
@@ -32,6 +32,10 @@ async function openSearch() {
   }
   const host = {
     checking: () => true, focused: () => focus,
+    localStorage: { setItem(_key, text) {
+      state.kept = JSON.parse(text);
+      state.saved = state.kept.query;
+    } },
     spaces: () => [{ active: true, id: focus.space, tabs: [{ id: focus.tab, active: true }] }],
     panes: () => [{ tab: focus.tab, pane: focus.pane, terminal: "term", cwd: focus.cwd }],
     theme: () => ({}), settings: () => ({ dark: true }),
@@ -70,8 +74,10 @@ async function openSearch() {
       focus: () => state.focuses++, set_selected_range() {},
     },
     handle: { is_focused: () => false }, placing: 0, held: new Map(), turn: 0,
-    form: element, status: element, top: async cwd => cwd, options: () => ({ query: state.query }),
-    keep: () => state.saved = state.query, history: [], folded: new Set(), limit: 100,
+    form: element, status: element, top: async cwd => cwd,
+    opt: { details: false }, to: { value: () => "" }, exclude: { value: () => "" },
+    include: { value: () => state.include ?? "", set_value: value => state.include = value },
+    history: [], folded: new Set(), limit: 100,
   });
 
   files.render(cx);
@@ -82,8 +88,54 @@ async function openSearch() {
   await settle();
   assert.equal(panel.ctx.root, files.root);
   assert.equal(panel.ctx.on, files.on);
-  return { cx, settle, panel, state, clicks, timers, data, images, calls };
+  async function findInFolder(path) {
+    files.searchFolder(files.root + "/" + path);
+    panel.render(cx);
+    await settle();
+  }
+  async function shortcut() {
+    keys.toggle(listener.props.show, cx);
+    panel.render(cx);
+    await settle();
+  }
+  return { cx, settle, panel, state, clicks, timers, data, images, calls, findInFolder, shortcut };
 }
+
+for (const exit of ["escape", "×"]) {
+  test(`Find in Folder → ${exit} → Cmd+Shift+F starts without the folder restriction`, async () => {
+    const { cx, state, panel, clicks, findInFolder, shortcut, timers } = await openSearch();
+    await findInFolder("packages");
+    assert.equal(panel.options().include, "./packages");
+    if (exit === "escape") state.key({ key: "escape" }, cx);
+    else clicks["ps-clear"]({}, cx);
+    assert.equal(state.active, "files");
+    timers.splice(0).forEach(fn => fn(cx));
+    assert.equal(state.kept.include, "");
+    await shortcut();
+    assert.equal(state.active, "search");
+    assert.equal(panel.include.value(), "");
+    assert.equal(panel.options().include, "");
+    assert.equal(panel.opt.details, false);
+  });
+}
+
+test("temporary folders preserve manual filters and never replace them in storage", async () => {
+  const { cx, state, panel, findInFolder } = await openSearch();
+  panel.opt.details = true;
+  panel.include.set_value("*.ts");
+  await findInFolder("src");
+  await findInFolder("docs");
+  assert.equal(panel.options().include, "./docs");
+  assert.equal(state.kept.include, "*.ts");
+  state.key({ key: "escape" }, cx);
+  assert.equal(panel.options().include, "*.ts");
+  await findInFolder("tests");
+  panel.include.set_value("*.py");
+  panel.edited("include", cx);
+  state.key({ key: "escape" }, cx);
+  assert.equal(state.kept.include, "*.py");
+  assert.equal(panel.options().include, "*.py");
+});
 
 for (const query of ["functionsFrom", ""]) {
   test(`closing search with ${query ? "a query" : "an empty field"} restores Files without stealing focus`, async () => {

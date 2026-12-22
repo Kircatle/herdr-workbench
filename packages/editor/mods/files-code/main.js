@@ -403,7 +403,7 @@ export default class Files extends View {
     this.entries = new Map(); this.folders = new Set(); this.pending = new Set(); this.gitTree = new GitTree();
     this.handle = cx.focus_handle();
     this.document = props()?.file ? props() : null;
-    if (!this.document) this.actions = new TreeActions(this);
+    if (!this.document) this.actions = new TreeActions(this, openDiff);
     if (checking()) return;
     cx.spawn(async cx => {
       for (;;) {
@@ -553,6 +553,15 @@ export default class Files extends View {
 
   selected() { return Boolean(this.paneId && this.paneId === focused()?.pane); }
 
+  searchFolder(folder) {
+    const f = focused(), on = this.on ?? null;
+    // Files can show a remote checkout while the shell runs locally.
+    setShared("project-search.ask", { at: Date.now(), ...(folder ? { folder, on } : {}), tree: {
+      cwd: this.root, on, space: f?.space, pane: f?.pane, from: f?.cwd,
+    } });
+    run("project-search.open");
+  }
+
   openFile(file, cx, pin = false) {
     const context = this.context, space = activeSpace();
     if (!context?.cwd || !space || !this.current(context)) return;
@@ -615,7 +624,7 @@ export default class Files extends View {
   }
 
   pressEntry(path, dir, e, cx) {
-    this.press = { path, dir, at: e.position, moved: 0, clicks: e.click_count };
+    this.press = { path, dir, at: e.position, moved: 0, clicks: e.click_count, modifiers: e.modifiers };
     cx.notify(); // Attaches the window listeners that follow the drag.
   }
 
@@ -626,6 +635,7 @@ export default class Files extends View {
       if (press.drag || press.clicked) return;
       press.clicked = true;
     }
+    if (this.actions.select(path, e.modifiers, cx)) return;
     if (dir) this.toggle(path, cx);
     else this.openFile(path, cx, e.click_count >= 2);
   }
@@ -674,6 +684,7 @@ export default class Files extends View {
       cx.timer.after(30, cx => {
         if (press.clicked || !this.current(context)) return;
         press.clicked = true;
+        if (this.actions.select(press.path, press.modifiers, cx)) return;
         if (press.dir) this.toggle(press.path, cx);
         else this.openFile(press.path, cx, press.clicks >= 2);
       });
@@ -735,6 +746,7 @@ export default class Files extends View {
     const visiting = next !== this.context?.key;
     if (visiting) {
       this.actions?.reset();
+      this.actions?.clearSelection();
       if (this.press?.drag && this.press.drag === globalThis[DRAG]) globalThis[DRAG] = null;
       this.press = this.lastPress = this.target = null;
       if (this.context) {
@@ -1315,10 +1327,12 @@ export default class Files extends View {
   }
 
   rows(prefix, depth, out, t, dark, unsaved, parentIgnored = this.gitTree.ignored.has("")) {
+    if (!prefix) this.visiblePaths = [];
     if (out.length >= TOTAL || depth > 40) return out;
     for (const entry of this.gitTree.children(prefix, this.entries.get(prefix) ?? [])) {
       if (out.length >= TOTAL) break;
       const path = prefix ? `${prefix}/${entry.name}` : entry.name, open = this.folders.has(path);
+      if (!entry.ghost) this.visiblePaths.push(path);
       const full = pathKey(absolute(this.root, path)), linkedPath = entry.target && pathKey(entry.target);
       const dirty = unsaved.files.get(full) ?? unsaved.files.get(linkedPath);
       const ignored = parentIgnored || this.gitTree.ignored.has(path);
@@ -1330,6 +1344,7 @@ export default class Files extends View {
       const color = mark ? treeColor(mark, t, dark) : ignored ? t.muted : null;
       const dragging = Boolean(this.press?.drag), target = this.target;
       const row = h_flex().id(`file-${path}`).h(28).flex_none().pl(8 + depth * 18).pr(8).gap(7).items_center().rounded(7).hover(s => s.bg(t.hover))
+        .when(!entry.ghost && this.actions.selection?.has(path), el => el.bg(t.selected))
         .when(dragging, el => el.cursor_grabbing()).when(!dragging && (!entry.ghost || entry.dir), el => el.cursor_pointer())
         .when(dragging && this.press.path === path, el => el.opacity(0.5))
         // The folder a drop would move into, with what is shown inside it.
@@ -1341,7 +1356,7 @@ export default class Files extends View {
         .on_mouse_down("left", (e, cx) => this.pressEntry(path, entry.dir, e, cx))
         .on_mouse_move((e, cx) => { this.rowMove = e.position; this.dragOver(entry.dir ? path : parentOf(path), cx); })
         .on_click((e, cx) => this.clickEntry(path, entry.dir, e, cx)))
-        .when(entry.ghost, el => el.on_mouse_down("right", (_e, cx) => cx.stop_propagation())
+        .when(entry.ghost, el => el.on_mouse_down("right", (_e, cx) => this.actions.openMenu(path, entry.dir, cx, true))
           .when(entry.dir, folder => folder.on_click((_e, cx) => this.toggle(path, cx))))
         .child(entry.dir ? svg(`mods/files-code/chevron-${open ? "down" : "right"}.svg`).size(12).flex_none().text_color(t.dim) : div().w(12).flex_none())
         .child(image(projectIcon(path, dark, entry.dir, open)).size(16).flex_none())
@@ -1450,12 +1465,7 @@ export default class Files extends View {
             .accessibility_label("Search in Project").tooltip("Search in Project (⌘⇧F)")
             .on_click((_e, cx) => {
               cx.stop_propagation();
-              const f = focused();
-              // Files can show a remote checkout while the shell runs locally.
-              setShared("project-search.ask", { at: Date.now(), tree: {
-                cwd: this.root, on: this.on ?? null, space: f?.space, pane: f?.pane, from: f?.cwd,
-              } });
-              run("project-search.open");
+              this.searchFolder();
             })
             .child(svg("mods/workspace-chrome/search.svg").size(15).flex_none())))
         .when(Boolean(this.edit), el => el.child(h_flex().id("open-file-find").size(24).flex_none()

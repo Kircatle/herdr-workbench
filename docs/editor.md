@@ -12,7 +12,12 @@
 - **Folders.** A colored name and a dot on the right show changes inside a folder, even when collapsed. Red takes priority over green, then amber. The tree keeps the VS Code icons and shows the current branch above the files.
 - **Preview or keep.** A click opens the file in a preview tab, in italics, which the next click reuses. Double-click it, start editing, or drag it to the tab bar to keep its tab. A file that is already open gets its tab selected instead.
 - **Reopening files.** The editor checks the file on disk and reuses the line layout and highlighting when the text matches. It keeps up to 12 recent previews in memory, subject to a size limit. Unsaved drafts are handled separately.
-- **New, rename, delete.** Right-click for New file, New folder, Rename, Copy path and Delete. Delete asks first, and says so when a folder's contents go with it.
+- **File actions.** Right-click a file or folder to rename or duplicate it, create a file or folder, or copy an absolute or relative path. Relative paths start at the folder shown in Files. Right-click the header or empty space to work in that folder. **Find in Folder…** opens Search with the folder filter set.
+- **Git.** Choose **Open Diff** to compare saved changes, starting with unstaged edits when a file also has staged changes. **Open History** lists the last 40 first-parent commits affecting that path. Pick one to open its comparison.
+- **Desktop apps.** Open a local item or the whole project with an installed app, or reveal it in the file manager. Files and Search read the same optional [external-apps.json](https://github.com/stefanoginella/herdr-powertools/blob/1453adf04e4aeb2508a10035209891725ee2da5e/docs/external-apps.md) in the Herdr profile. For a remote file, **Local copy on this Mac** appears only when the same absolute path names a file on the Mac.
+- **Copy and paste.** On macOS and native Windows, **Copy** puts local items on the system file clipboard. **Paste** and **Add Files…** copy into the selected folder or beside the selected file. They keep existing files intact. **Duplicate** chooses a free name such as `notes copy 2.md` on the project machine.
+- **Multiple items.** Cmd-click (Ctrl-click off macOS) to toggle rows and Shift-click to select a range. Right-click the selection to copy paths in tree order, copy items or remove them. A selected folder includes its children once. Esc closes the menu, then clears the selection.
+- **Remove.** Confirm before moving local items to the Trash on macOS or Recycle Bin on native Windows. On Linux, WSL and remote machines, **Delete Permanently…** asks before removing the items and their contents. Save or discard open edits first.
 - **Move.** Drag a file onto a folder and confirm.
 - **Limits.** The tree lists up to 500 entries per folder and 5,000 in all.
 
@@ -34,7 +39,7 @@ Use **Aa** to match case and **ab** to match whole words. **Enter** and **Shift+
 
 ## Project search
 
-Click the magnifier in **Files** to search the project shown in the tree. **Cmd+Shift+F** toggles Search and Files and can start a search from one line of selected text. Install ripgrep (`rg`) on the machine that holds the files. In a Git repository, results update as you type. In other folders, press **Enter**.
+Click the magnifier in **Files** to search the project shown in the tree. **Find in Folder…** limits the search to a folder until you press **Esc** or click **×**. This restores your previous include filter unless you edited it during the search. **Cmd+Shift+F** toggles Search and Files and can start a search from one line of selected text. Install ripgrep (`rg`) on the machine that holds the files. In a Git repository, results update as you type. In other folders, press **Enter**.
 
 Each group shows the file’s icon, name and match count. Click the name to fold the group. Click a match to open its tab with the matched text selected, or use **F4** and **Shift+F4** to step through matches. Press **Esc** in a search field or the results list, or click **×** in the header, to clear the query and return to Files. To keep the query when switching panels, use **Cmd+Shift+F**.
 

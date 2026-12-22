@@ -51,6 +51,20 @@ function expectCounts(files, path, add, del) {
   if (add === null) assert.equal(file.binary, true, path);
 }
 
+test("tree history is scoped to one literal path and opens its commit patch", async t => {
+  const { repo, git, write, history, patch } = fixture(t);
+  const path = "a[1].txt";
+  write(path, "one\n");
+  git("add", "--all");
+  git("commit", "-qm", "first");
+  write("a1.txt", "two\n");
+  git("add", "--all");
+  git("commit", "-qm", "unrelated");
+  const entries = await history({ ...repo, head: "HEAD" }, path);
+  assert.deepEqual(Array.from(entries, e => e.title), ["first"]);
+  assert.match(await patch(repo, "history", { path }, entries[0].id), /\+one/);
+});
+
 test("line counts follow each comparison, including deletions and earlier commits", async t => {
   const { repo, git, write, status, commitFiles } = fixture(t);
   const path = "changes in файл.txt";

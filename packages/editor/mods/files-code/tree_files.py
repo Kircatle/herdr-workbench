@@ -1,9 +1,12 @@
 """Perform one operation on an entry in the working directory."""
 import ctypes
 import errno
+import json
 import os
+import re
 import shutil
 import sys
+import tempfile
 
 
 def entry(name):
@@ -66,8 +69,55 @@ def move(source, folder):
         shutil.move(source, target)
 
 
+def copy_names(name, folder):
+    stem, ext = (name, "") if folder else os.path.splitext(name)
+    match = re.fullmatch(r"(.+) copy(?: (\d+))?", stem, re.DOTALL)
+    first = 1
+    if match:
+        stem = match[1]
+        first = int(match[2] or 1) + 1
+    for n in range(first, first + 999):
+        yield stem + (" copy" if n == 1 else f" copy {n}") + ext
+
+
+def copy_entry(source, duplicate):
+    if not duplicate and not os.path.isabs(source):
+        raise ValueError("Choose an absolute path to add.")
+    name = entry(os.path.basename(source))
+    if not duplicate and os.path.lexists(name):
+        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), name)
+    folder = os.path.isdir(source)
+    recursive = folder and not os.path.islink(source)
+    if recursive:
+        origin, destination = os.path.realpath(source), os.getcwd()
+        if origin == destination or destination.startswith(origin.rstrip(os.sep) + os.sep):
+            raise ValueError("A folder cannot be copied into itself.")
+
+    # Stage in the destination folder. Publish only a complete copy, and
+    # never replace another process's file, even if it appeared mid-copy.
+    with tempfile.TemporaryDirectory(prefix=".herdr-copy-", dir=".") as temp:
+        staged = os.path.join(temp, "item")
+        if recursive:
+            shutil.copytree(source, staged, symlinks=True)
+        else:
+            shutil.copy2(source, staged, follow_symlinks=False)
+        for target in copy_names(name, folder) if duplicate else [name]:
+            try:
+                rename(staged, target)
+                return target
+            except FileExistsError:
+                if not duplicate:
+                    raise
+    raise ValueError("Could not find an unused copy name.")
+
+
 def main():
     action, name, *args = sys.argv[1:]
+    if action in {"duplicate", "add"}:
+        if action == "duplicate":
+            entry(name)
+        print(json.dumps(copy_entry(name, action == "duplicate")))
+        return
     if action == "move":
         move(relative(name), relative(args[0]))
         return

@@ -110,10 +110,10 @@ export async function status(repo, limit = Infinity) {
   return snapshot;
 }
 
-export async function history(repo) {
+export async function history(repo, file) {
   if (!repo.head) return [];
   const log = await git(repo, ["log", "-40", "--first-parent", "-z", "--no-show-signature",
-    "--format=%H%x00%an%x00%ar%x00%D%x00%s", repo.head, "--"]);
+    "--format=%H%x00%an%x00%ar%x00%D%x00%s", repo.head, "--", ...(file ? [file] : [])]);
   const parts = log.split("\0"), entries = [];
   for (let i = 0; i + 4 < parts.length; i += 5) {
     const [id, author, age, refs, title] = parts.slice(i, i + 5);

@@ -238,6 +238,7 @@ export default class ProjectSearch extends View {
       localStorage.setItem(STORE, JSON.stringify({
         ...this.opt, history: this.history,
         query: this.query.value(), to: this.to.value(), include: this.include.value(), exclude: this.exclude.value(),
+        ...this.folderFilter?.previous,
       }));
     } catch (e) { console.log(`${MOD}: could not keep the fields: ${e}`); }
   }
@@ -352,7 +353,12 @@ export default class ProjectSearch extends View {
       const top = ops.under(c.root, "");
       const under = a.folder === c.root ? "" : a.folder.startsWith(top) ? a.folder.slice(top.length) : null;
       if (under !== null) {
-        this.include.set_value(under ? `./${search.literal(under)}` : "");
+        // Find in Folder borrows the include field until Esc or ×. Changing
+        // folders again must still restore the original manual filter.
+        const previous = this.folderFilter?.previous ?? { include: this.include.value(), details: this.opt.details };
+        const value = under ? `./${search.literal(under)}` : "";
+        this.folderFilter = { previous, value };
+        this.include.set_value(value);
         this.opt.details = true;
         any = true;
       }
@@ -399,6 +405,7 @@ export default class ProjectSearch extends View {
 
   // A field changed, by typing or by a command.
   edited(name, cx) {
+    if (name === "include" && this.include.value() !== this.folderFilter?.value) this.folderFilter = null;
     if (name === "query" && !(this.historyAt >= 0 && this.query.value() === this.history[this.historyAt])) this.historyAt = -1;
     this.stash(cx);
     if (this.ctx?.auto) this.later(cx);
@@ -732,6 +739,12 @@ export default class ProjectSearch extends View {
   clearSearch(cx) {
     this.pending = null;
     this.query.set_value("");
+    if (this.folderFilter) {
+      const { include, details } = this.folderFilter.previous;
+      this.folderFilter = null;
+      this.include.set_value(include);
+      this.opt.details = details;
+    }
     this.keep();
     this.go(cx);
     if (!this.back) return this.query.focus();

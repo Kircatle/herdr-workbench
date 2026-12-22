@@ -113,6 +113,11 @@ class InstallTests(unittest.TestCase):
                       "codicons/discard.svg", "codicons/go-to-file.svg"):
             self.assertTrue((assets / entry).is_file(), entry)
         search = profile / "mods/project-search"
+        for entry in ("tree-menu.js", "tree-desktop.js", "tree_files.py", "LICENSE.txt", "NOTICE.txt",
+                      "assets/open.svg", "assets/copy.svg", "assets/file-plus.svg", "assets/clipboard.svg", "assets/trash.svg"):
+            self.assertTrue((editor / entry).is_file(), entry)
+        for helper in ("app-config.js", "external-apps.js"):
+            self.assertEqual((editor / helper).read_bytes(), (search / helper).read_bytes())
         for entry in ("search.js", "fieldkeys.js", "open.svg", "copy.svg", "LICENSE.txt", "NOTICE.txt"):
             self.assertTrue((search / entry).is_file(), entry)
         icons = (search / "project-icons.js").read_bytes()

@@ -57,7 +57,7 @@ The `code-files` layout puts them together: the Files panel on the left, the tab
 - **[Find all references](docs/editor.md#find-all-references).** Press <kbd>Shift</kbd>+<kbd>F12</kbd> on a symbol or <kbd>Cmd</kbd>+click its definition (<kbd>Ctrl</kbd>+click on Linux and Windows). Click a result to preview the code inline or double-click to open it.
 - **Review a change:** click a marker beside the line numbers, or press <kbd>Alt</kbd>+<kbd>F3</kbd>, to see the committed lines in red and yours in green, step through the changes and revert one.
 - **[Source Control](docs/editor.md#source-control).** Click **Changes** to review side-by-side diffs, stage individual changes, commit and browse recent history for the project and its submodules.
-- **The Files panel:** Git marks, VS Code icons, and a right-click menu to create, rename, delete or copy the path of a file.
+- **The Files panel.** Right-click a file for its Git diff, history, external apps or file operations. Search inside a folder, duplicate it, or copy the relative paths of several selected items.
 - **Nothing lost:** a save never overwrites a file changed on disk, and unsaved text comes back when you reopen a closed tab.
 
 [Everything about the editor](docs/editor.md)
@@ -429,6 +429,8 @@ Run `python3 -m unittest discover -s tests` to check the recipes, previews, shor
 For a fork, update the GitHub URL in the install prompt to point at your own default branch.
 
 ## License and credits
+
+The Files menu adapts [Stefano Ginella’s File Explorer](https://github.com/stefanoginella/herdr-powertools/tree/1453adf04e4aeb2508a10035209891725ee2da5e/packages/file-explorer). [Apache 2.0 license](packages/editor/mods/files-code/LICENSE.txt) · [Changes and credits](packages/editor/mods/files-code/NOTICE.txt)
 
 Workbench adapts [Stefano Ginella’s Project Search](https://github.com/stefanoginella/herdr-powertools/tree/304c7c7d6f9b4fb9772396ab18140cfa9ca62032/packages/project-search) for its file tree and editor. [Apache 2.0 license](packages/editor/mods/project-search/LICENSE.txt) · [Changes and credits](packages/editor/mods/project-search/NOTICE.txt)
 

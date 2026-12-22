@@ -14,10 +14,13 @@ export class GitTree {
     this.folders = new Map();
     this.ignored = new Set();
     this.deleted = new Map();
+    this.checkouts = new Map();
+    this.changes = new Map();
   }
 
   addStatus(output, prefix, mount, limit = Infinity, root = "") {
     const base = mount ? mount + "/" : "";
+    if (root) this.checkouts.set(mount, { root, prefix });
     for (const entry of output.split("\0")) {
       if (!entry) continue;
       const xy = entry.slice(0, 2), name = entry.slice(3);
@@ -39,6 +42,27 @@ export class GitTree {
       if (!path) continue;
       if (this.files.size >= limit && !this.files.has(path)) { this.limited = true; continue; }
       this.files.set(path, this.files.has(path) ? "M" : mark);
+      // Use the working comparison first, including a file recreated after git rm.
+      const kind = conflict ? "conflicts" : xy[1] !== " " ? "working" : "staged";
+      if (kind !== "staged" || this.changes.get(path)?.kind !== "working")
+        this.changes.set(path, { kind, status: conflict ? "!" : xy === "??" ? "U" : xy[kind === "working" ? 1 : 0] });
+    }
+  }
+
+  // Resolve the nearest expanded checkout, even inside an ignored parent.
+  target(path) {
+    let ignored = false, parent = path;
+    const change = this.changes.get(path);
+    for (;;) {
+      const checkout = this.checkouts.get(parent);
+      if (checkout) {
+        const file = checkout.prefix + path.slice(parent ? parent.length + 1 : 0);
+        const history = !ignored && (parent !== "" || !this.ignored.has("")) && !["A", "U"].includes(this.files.get(path));
+        return { root: checkout.root, file, change, history };
+      }
+      if (!parent) return null;
+      ignored ||= this.ignored.has(parent);
+      parent = parent.slice(0, Math.max(0, parent.lastIndexOf("/")));
     }
   }
 
