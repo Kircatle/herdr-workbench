@@ -54,6 +54,15 @@ function* overlayTokens(base, semantic) {
 }
 
 export class SourcePreview {
+  // Bind at the editor input so the preview repaints on the press, even
+  // while Command stays down. The Find field has its own native selection.
+  static bindKeys(cx) {
+    if (this.keysBound) return;
+    cx.bind_keys([{ keystroke: window()?.platform === "macos" ? "cmd-a" : "ctrl-a",
+      action: "file_select_all", context: "FileSymbols > Input" }]);
+    this.keysBound = true;
+  }
+
   constructor(owner, source, pos) {
     this.owner = owner;
     this.canNavigate = canResolve(owner.file);
@@ -233,6 +242,14 @@ export class SourcePreview {
     const row = this.rowAt(this.end);
     this.scrollRow(row);
     return true;
+  }
+
+  selectAll(cx) {
+    // Keep the visible rows in place instead of following the caret to EOF.
+    this.anchor = 0;
+    this.end = this.source.length;
+    this.owner.edit.state.set_selected_range(this.range());
+    cx.notify();
   }
 
   select(cx) {
@@ -637,6 +654,11 @@ export class SourcePreview {
     const runs = this.runs(i, colors), line = this.lines[i], base = this.lineStart(i);
     const selection = this.range();
     const a = clamp(selection.start - base, 0, line.length), b = clamp(selection.end - base, 0, line.length);
+    // A fully selected line needs no new text splits or match highlighting.
+    if (a === 0 && b > 0 && b === line.length) return runs.map(run => {
+      const el = div().bg(colors.selection);
+      return (run.color === colors.foreground ? el : el.text_color(run.color)).child(run.text);
+    });
     const caret = selection.start === selection.end && this.end >= base && this.end <= base + line.length ? this.end - base : -1;
     const lit = this.card?.row === i ? this.card : this.hot?.row === i ? this.hot : null;
     const find = this.owner.find;
@@ -721,7 +743,10 @@ export class SourcePreview {
       // Let the native editor handle text input, composition, shortcuts and undo.
       // macOS needs a laid-out text area to register its input handler. The
       // opaque semantic rows above it paint the buffer and handle pointer selection.
-      .child(div().absolute().inset_0().overflow_hidden().child(editor.size_full()))
+      .child(div().absolute().inset_0().overflow_hidden()
+        .key_context("FileSymbols")
+        .on_action("file_select_all", (_e, cx) => this.selectAll(cx))
+        .child(editor.size_full()))
       .child(h_flex().id("source-lines").absolute().inset_0().items_start().overflow_scroll()
         .bg(colors.background).font_family(font.font_family).text_size(this.size).track_scroll(this.scroll)
         .on_hover((over, cx) => { if (!over) this.unhover(cx); })

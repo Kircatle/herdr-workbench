@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { functionsFrom } from "./mod-view.mjs";
+import { functionsFrom, view } from "./mod-view.mjs";
 
 const folder = new URL("../packages/editor/mods/files-code/", import.meta.url);
 
@@ -38,7 +38,7 @@ test("only the matching tab takes the destination on its first paint", () => {
 
 // ScrollHandle exposes the old offset until the layout containing the new
 // reveal target has run. Model this separately from the mouse-up timer.
-function preview(count, top = 0, height = 42) {
+function preview(count, top = 0, height = 42, host = {}) {
   const timers = new Set(), painted = [];
   let offset = top, selected = { start: 0, end: 0 }, notified = 0;
   const scroll = {
@@ -59,6 +59,7 @@ function preview(count, top = 0, height = 42) {
     ScrollHandle: { new: () => scroll }, canResolve: () => false,
     settings: () => ({ font_size: 14 }),
     div: () => ({ h() { return this; }, flex_none() { return this; } }),
+    ...host,
   }, ["SourcePreview"]);
   const state = { selected_range: () => selected, set_selected_range: s => { selected = s; } };
   const owner = { file: "sample.md", previewHeight: height * 23, edit: { state } };
@@ -82,6 +83,54 @@ function preview(count, top = 0, height = 42) {
     },
   };
 }
+
+test("Cmd+A selects the whole buffer on press and keeps the current viewport", () => {
+  const handlers = {}, bindings = [];
+  function element() {
+    let context;
+    const node = new Proxy({}, { get: (_, key) => (arg, fn) => {
+      if (key === "on_modifiers_changed" || key === "on_key_up") handlers[key] = arg;
+      if (key === "key_context") context = arg;
+      if (key === "on_action") handlers[arg] = { context, fn };
+      if (key === "when" && arg) fn(node);
+      return node;
+    } });
+    return node;
+  }
+  const host = {
+    checking: () => true, focused: () => ({}), theme: () => ({}), settings: () => ({ font_size: 14 }),
+    window: () => ({ platform: "macos" }), div: element, h_flex: element, v_flex: element,
+    svg: element, Editor: { new: element }, Scrollbar: { new: element }, sourceColors: () => ({}),
+  };
+  const { r, cx, paint, selection } = preview(10000, 5000, 42, host);
+  cx.bind_keys = keys => bindings.push(...keys);
+  r.constructor.bindKeys(cx);
+  const files = view(new URL("main.js", folder), host);
+  Object.assign(files, r.owner, { document: {}, paneId: "file", rich: r });
+  files.edit.controls = element;
+  files.render(cx);
+
+  let paints = 0;
+  cx.notify = () => paints++;
+  handlers.on_modifiers_changed({ modifiers: { platform: true } }, cx);
+  const binding = bindings.find(b => b.keystroke === "cmd-a");
+  const action = handlers[binding.action];
+  assert.equal(binding.context, action.context + " > Input");
+  action.fn({}, cx);
+  assert.equal(selection(), r.source);
+  assert.deepEqual({ ...r.range() }, { start: 0, end: r.source.length });
+  assert.ok(paint().has(5000));
+  assert.equal(paints, 1);
+  handlers.on_modifiers_changed({ modifiers: { platform: false } }, cx);
+  handlers.on_key_up({ key: "a" }, cx);
+  assert.equal(paints, 1);
+
+  // Some native shortcuts only deliver a modifier release.
+  files.edit.state.set_selected_range({ start: 2, end: 2 });
+  handlers.on_modifiers_changed({ modifiers: { platform: false } }, cx);
+  assert.equal(r.end, 2);
+  assert.equal(paints, 2);
+});
 
 test("a mouse-up queued before a jump cannot blank the editor at line 107", () => {
   const p = preview(122);

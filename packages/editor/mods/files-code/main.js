@@ -390,6 +390,7 @@ export default class Files extends View {
       }
     });
     if (this.document) {
+      SourcePreview.bindKeys(cx);
       editors.add(this);
       const { root, file, on } = this.document;
       this.root = root; this.on = on;
@@ -1361,6 +1362,10 @@ export default class Files extends View {
     // highlighted preview for Find, leaving the tab's view preference intact.
     const references = this.rich?.references;
     const semantic = this.rich && (!this.plain || this.find?.visible || references);
+    const syncSelection = (_event, cx) => {
+      if (semantic && this.rich?.followSelection()) cx.notify();
+      this.completion?.observeCaret(cx);
+    };
     const canGoBack = this.document && jumpHistories.get(focused()?.space)?.length > 0;
     if (this.completion?.request && !this.completion.current(this.completion.request)) this.completion.dismiss();
     this.completion?.observeCaret(cx);
@@ -1434,10 +1439,9 @@ export default class Files extends View {
           });
         }
       })
-      .on_key_up((_e, cx) => {
-        if (semantic && this.rich?.followSelection()) cx.notify();
-        this.completion?.observeCaret(cx);
-      })
+      .on_key_up(syncSelection)
+      // Fallback for native shortcuts when macOS omits the key-up under Command.
+      .on_modifiers_changed(syncSelection)
       .child(this.actions ? this.actions.anchor(header, "") : header)
       .when(Boolean(this.actions && this.context?.machine), el => el.child(this.hostSelector(t)))
       .when(Boolean(showBranch), el => el.child(h_flex().h(26).flex_none().px(12).gap(6).items_center().border_b(1)

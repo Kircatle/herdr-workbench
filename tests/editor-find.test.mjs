@@ -82,6 +82,10 @@ test("selection and passive highlights preserve syntax colors across token bound
   ]);
   e.submit();
   assert.deepEqual(paint().map(part => part[2]), ["passive", "passive", "active", "active"]);
+  rich.selectAll(e.cx);
+  assert.deepEqual(paint(), [
+    ["ab", undefined, "active"], ["cdab", "blue", "active"], ["cd", undefined, "active"],
+  ]);
 });
 
 test("literal Unicode queries use UTF-16 offsets for both selection and per-line highlights", () => {
