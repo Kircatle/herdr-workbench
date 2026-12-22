@@ -71,6 +71,25 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(usage["props"]["role"], "side")
         self.assertIs(usage["props"].get("checkOnline", False), "--usage-online" in flags)
 
+    def test_codex_tasks_only_change_the_standard_herdr_launcher(self):
+        profile = self.xdg / "herdr-app"
+        profile.mkdir(parents=True)
+        (profile / "keys.json").write_text("{}")
+        path = profile / "programs.json"
+        programs = {"codex": {"name": "Codex CLI"}, "gigacode": {"run": ["herdr-gigacode"]}}
+        path.write_text(json.dumps({"programs": programs}))
+        self.assertNotEqual(self.install("--add", "--codex-tasks").returncode, 0)
+        self.install_twice(profile, "--codex-tasks")
+        programs["codex"]["run"] = ["codex", "--no-daemon", "-c", "tools.update_plan.enabled=true"]
+        self.assertEqual(read_json(path), {"programs": programs})
+        self.assertFalse((self.home / ".codex").exists())
+        programs["codex"]["run"] = ["my-codex"]
+        path.write_text(json.dumps({"programs": programs}))
+        result = self.install("--codex-tasks")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Kept custom Codex launcher", result.stdout)
+        self.assertEqual(read_json(path), {"programs": programs})
+
     def test_gallery_add_preserves_shortcuts_and_installs_complete_layout(self):
         profile = self.xdg / "herdr-app"
         profile.mkdir(parents=True)
@@ -99,11 +118,12 @@ class InstallTests(unittest.TestCase):
         self.assertEqual({p.name for p in (profile / "mods").iterdir()}, required)
         agents = profile / "mods/agents-limits"
         for entry in ("unread.js", "attention.js", "agent-pins.js", "agent-menu.js", "agent-row.js",
-                      "read.svg", "unread.svg", "tasks.js", "task-data.js", "task-processes.mjs",
+                      "read.svg", "unread.svg", "tasks.js", "task-data.js", "task-processes.mjs", "task_sources.py",
                       "alias.js", "shortcut.js", "sh.js", "limits.js", "limits.py", "LICENSE.txt", "NOTICE.txt"):
             self.assertTrue((agents / entry).is_file(), entry)
         for entry in ("codex-tasks.mjs", "omp-tasks.ts", "task-reporting.mjs"):
             self.assertFalse((agents / entry).exists(), entry)
+        self.assertFalse((agents / "test_task_sources.py").exists())
         commands = {item["command"] for item in read_json(agents / "mod.json")["palette"]}
         self.assertEqual(commands, {"agents-limits.toggle", "agents-limits.next-attention"})
         bindings = read_json(profile / "keys.json")["layout:code-files"]

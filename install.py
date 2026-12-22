@@ -116,6 +116,19 @@ def build_plan(profile, cursor, args):
     return files
 
 
+def codex_launcher(profile):
+    path = profile / "programs.json"
+    config = load(path) if path.exists() else {}
+    entry = config.setdefault("programs", {}).setdefault("codex", {})
+    run = ["codex", "--no-daemon", "-c", "tools.update_plan.enabled=true"]
+    if "run" in entry and entry["run"] != ["codex", "--no-daemon"]:
+        if entry["run"] != run:
+            print("Kept custom Codex launcher. To enable plans, add -c tools.update_plan.enabled=true.")
+        return {}
+    entry["run"] = run
+    return {path: encode(config)}
+
+
 def install(profile, cursor, args):
     plan = build_plan(profile, cursor, args)
     if args.gigacode:
@@ -132,6 +145,9 @@ def install(profile, cursor, args):
                 f"use node {installer.relative_to(REPO).as_posix()} --desktop-only."
             )
         subprocess.run(["/bin/sh", str(runner), str(installer)], env=env, check=True)
+    if args.codex_tasks:
+        # GigaCode also writes programs.json. Merge into its completed file.
+        plan.update(codex_launcher(profile))
     changes = {p: data for p, data in plan.items() if not p.exists() or p.read_bytes() != data}
     originals = [path for path in changes if path.exists()]
     if originals:
@@ -168,12 +184,13 @@ def main():
     parser.add_argument("--add", action="store_true",
                         help="add only the layout, mods and free shortcuts, stopping on name conflicts")
     parser.add_argument("--cursor", action="store_true", help="add Cursor CLI status hooks")
+    parser.add_argument("--codex-tasks", action="store_true", help="enable update_plan for Codex launched from Herdr")
     parser.add_argument("--gigacode", action="store_true", help="add the GigaCode launcher and status hooks")
     parser.add_argument("--settings", action="store_true", help="apply the included display and sound settings")
     parser.add_argument("--usage-online", action="store_true",
                         help="enable Codex and Cursor online quota checks for unset Agent Usage preferences")
     args = parser.parse_args()
-    if args.add and (args.cursor or args.gigacode or args.settings or args.usage_online):
+    if args.add and (args.cursor or args.gigacode or args.codex_tasks or args.settings or args.usage_online):
         parser.error("--add is a standalone gallery install. Omit it for optional integrations and settings.")
     config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     profile = Path(os.environ.get("HERDR_APP_HOME") or config / "herdr-app").expanduser()

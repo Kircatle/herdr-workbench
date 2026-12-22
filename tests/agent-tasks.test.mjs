@@ -124,6 +124,8 @@ test("kindOf: the harness from what the agent reports", () => {
   assert.equal(kindOf("omp"), "omp");
   assert.equal(kindOf("claude-code"), "claude");
   assert.equal(kindOf("codex"), "codex");
+  assert.equal(kindOf("GigaCode"), "gigacode");
+  for (const name of ["cursor", "Cursor-Agent", "cursor-cli"]) assert.equal(kindOf(name), "cursor");
   assert.equal(kindOf("copilot"), null);
   assert.equal(kindOf(null), null);
 });
@@ -258,12 +260,17 @@ function taskHost(t) {
     },
   }, ["sh"]);
   const agents = [], terminals = [];
-  let runs = 0, intercept, processRows, processReads = 0, features;
+  let runs = 0, intercept, processRows, processReads = 0, features, sources = [];
+  const lookups = [];
   const { TaskReader } = functionsFrom(new URL("../packages/agent-usage/mods/agents-limits/tasks.js", import.meta.url), {
-    ...data, ...processes, home, window, agents: () => agents, terminals: () => terminals,
+    ...data, ...processes, home, appHome: home, window, agents: () => agents, terminals: () => terminals,
     checking: () => false, shared: (key) => (key === "powertools.features" ? features : undefined),
     needsGit: () => processRows !== undefined,
-    async exec() {
+    async exec(cmd, args) {
+      if (cmd === "python3") {
+        lookups.push(JSON.parse(args.at(-1)));
+        return { code: 0, stdout: JSON.stringify(sources) };
+      }
       processReads++;
       return { code: 0, stdout: JSON.stringify(processRows) };
     },
@@ -281,6 +288,7 @@ function taskHost(t) {
     get runs() { return runs; },
     get processReads() { return processReads; },
     processRows(rows) { processRows = rows; },
+    lookups, sources(rows) { sources = rows; },
     features(value) { features = value; },
     add(address, app, pid, labels = {}) {
       agents.push({ address, app });
@@ -473,6 +481,91 @@ test("an agent herdr-core resumed after a restart is found under its hc.exe __re
   assert.deepEqual(await h.poll(), listWith("Resumed tasks"));
 });
 
+const cursorCall = (todos, merge = false, name = "CallDynamicTool", namespace = "cursor") => JSON.stringify({
+  role: "assistant", message: { content: [{ type: "tool_use", name, input: {
+    namespace, toolName: "TodoWrite", arguments: { todos, merge },
+  } }] },
+});
+
+test("local discovery batches Codex, GigaCode and Cursor and keeps their checklists separate", async (t) => {
+  const h = taskHost(t);
+  const first = h.add("t1", "codex", 11);
+  h.add("t2", "gigacode", 12);
+  h.add("t3", "cursor-agent", 13);
+  h.add("host/t4", "cursor", 13);
+  h.add("t5", "codex", null);
+  const codex = `${h.dir}/rollout.jsonl`, giga = `${h.dir}/todos.json`, cursor = `${h.dir}/cursor.jsonl`;
+  const sources = [
+    { kind: "codex", pid: 11, session: "one", transcript: codex },
+    { kind: "gigacode", pid: 12, session: "two", transcript: giga },
+    { kind: "cursor", pid: 13, session: "three", transcript: cursor },
+  ];
+  h.sources(sources);
+  writeFileSync(codex, planned("Map"));
+  const saveGiga = (status, sessionId = "two") => writeFileSync(giga, JSON.stringify({ sessionId, todos: [
+    { id: "a", content: "Route", status },
+    { id: "b", content: "Ship", status: "pending", blockedBy: ["a"] },
+  ] }, null, 2));
+  saveGiga("in_progress");
+  writeFileSync(cursor, cursorCall([{ id: "1", content: "Путь", status: "in_progress" }]) + "\n");
+  assert.deepEqual(await h.poll(), listWith("Map"));
+  assert.deepEqual(h.lookups, [[["codex", 11], ["gigacode", 12], ["cursor", 13]]]);
+  assert.equal(h.reader.get("host/t4"), null);
+  assert.deepEqual(h.reader.get("t2"), [{ text: "Route", status: "active" }, { text: "Ship", status: "blocked" }]);
+  assert.deepEqual(h.reader.get("t3"), [{ text: "Путь", status: "active" }]);
+  // Same last 64 bytes. A full-file stamp still updates both statuses.
+  saveGiga("completed");
+  appendFileSync(cursor, cursorCall([{ id: "1", status: "completed" }], true));
+  assert.deepEqual(await h.poll("t3"), [{ text: "Путь", status: "active" }]);
+  assert.deepEqual(h.reader.get("t2"), [{ text: "Route", status: "done" }, { text: "Ship", status: "pending" }]);
+  appendFileSync(cursor, "\n");
+  assert.deepEqual(await h.poll("t3"), [{ text: "Путь", status: "done" }]);
+  appendFileSync(cursor, cursorCall([]) + "\n");
+  writeFileSync(giga, JSON.stringify({ sessionId: "two", todos: [] }));
+  first.foreground = { pid: 14 };
+  assert.equal(await h.poll(), null);
+  assert.equal(h.reader.get("t2"), null);
+  assert.equal(h.reader.get("t3"), null);
+  saveGiga("completed", "different");
+  assert.equal(await h.poll("t2"), null);
+  saveGiga("completed");
+  assert.equal((await h.poll("t2")).length, 2);
+  saveGiga("completed", "different");
+  assert.equal(await h.poll("t2"), null);
+  saveGiga("completed");
+  assert.equal((await h.poll("t2")).length, 2);
+  h.sources([]);
+  assert.equal(await h.poll("t2"), null);
+});
+
+test("Cursor replays real TodoWrite calls only, supporting replacement and partial updates", () => {
+  const create = cursorCall([{ id: "a", content: "One" }, { id: "b", content: "Two" }]);
+  const update = cursorCall([{ id: "a", status: "cancelled" }, { id: "b", status: "in_progress" }], true);
+  const ignored = [cursorCall([], false, "GetDynamicTools"), cursorCall([], false, "CallDynamicTool", "other"),
+    cursorCall([]).replace('"assistant"', '"user"'), "corrupt"];
+  assert.equal(parse("cursor", ignored.join("\t")), null);
+  assert.deepEqual(parse("cursor", [create, update, ...ignored].join("\t")), [{ text: "Two", status: "active" }]);
+  const direct = JSON.stringify({ role: "assistant", message: { content: [
+    { type: "tool_use", name: "TodoWrite", input: { todos: [{ id: "c", content: "Replace" }] } },
+  ] } });
+  assert.deepEqual(parse("cursor", [create, update, direct].join("\t")), listWith("Replace"));
+});
+
+test("turning off checklists skips local discovery and clears its last session", async (t) => {
+  const h = taskHost(t), transcript = `${h.dir}/active.jsonl`;
+  h.add("t1", "codex", 17);
+  writeFileSync(transcript, planned("Step"));
+  h.sources([{ kind: "codex", pid: 17, session: "abc", transcript }]);
+  assert.deepEqual(await h.poll(), listWith("Step"));
+  h.features({ agent_tasks: false });
+  assert.equal(await h.poll(), null);
+  assert.equal(h.lookups.length, 1);
+  assert.equal(h.reader.sources.size, 0);
+  h.sources([]);
+  h.features({ agent_tasks: true });
+  assert.equal(await h.poll(), null);
+});
+
 test("Codex reads the current native transcript, then its rollout by exact session ID", async (t) => {
   const h = taskHost(t), exact = `${h.dir}/exact rollout.jsonl`;
   const folder = `${h.codex}/sessions/2026/12/15`;
@@ -483,6 +576,7 @@ test("Codex reads the current native transcript, then its rollout by exact sessi
     "powertools.tasks": native("codex", 11, { transcript: exact, session: "01a" }),
   });
   assert.deepEqual(await h.poll(), listWith("Exact transcript plan"));
+  assert.equal(h.lookups.length, 0);
   labels["powertools.tasks"] = native("codex", 11, { session: "01a" });
   assert.deepEqual(await h.poll(), listWith("Session plan"));
   labels["powertools.tasks"] = native("codex", 11, { session: "01a\n" });

@@ -1,5 +1,5 @@
-// Agent tasks: the task list each coding agent keeps (OMP's todos, Claude Code's tasks, Codex's
-// plan), drawn under the agent's row. `TaskReader` reads them, `TaskView` draws them.
+// Workbench: task lists for Claude Code, OMP, Codex, GigaCode and Cursor.
+// `TaskReader` reads them, `TaskView` draws them under the agent's row.
 //
 // Reading: every 4 s while the window shows, one `sh` run looks at the log of every agent on this
 // computer whose log it can find (task-data.js, `locate`). The first read of a log takes its last
@@ -12,14 +12,11 @@
 // works, and only its count, on its row, once it is done. The count on the row folds and unfolds
 // the list by hand; that choice lasts until the mod reloads.
 //
-// This file is the same in mark-agents-unread and spaces-sidebar (docs/check-shared.py): the list
-// reads and draws tasks in its own rows, the sidebar under its spaces' agents, never both at once.
-// The Agent tasks switch (shared `powertools.features`, `agent_tasks`) turns both off: no reads,
-// and no chip or rows.
+// The Agent tasks switch (shared `powertools.features`, `agent_tasks`) stops all reads and display.
 
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { agents, terminals, exec, home, window, checking, shared } from "herdr";
+import { agents, appHome, terminals, exec, home, window, checking, shared } from "herdr";
 import { needsGit, sh } from "./sh.js";
 import { isPowerShell, windowsTaskChildren } from "./task-processes.mjs";
 import { KINDS, CLAUDE_SESSION_BYTES, kindOf, foregroundPid, locate, parse, nextState, readOutput, windowed, earlier, current, drawnStatus } from "./task-data.js";
@@ -33,7 +30,7 @@ export const enabled = () => (shared("powertools.features") ?? {}).agent_tasks !
 const homeDir = () => String(home() ?? "").replace(/\\/g, "/");
 
 // The shell returns pages of matching records: newest first for snapshots, oldest first for
-// Claude replay. `skip` is a byte offset in that filtered stream, with tabs ending records.
+// Claude and Cursor replay. `skip` is a byte offset in that filtered stream, with tabs ending records.
 // A page can end inside a record, but not inside a UTF-8 character. The per-call byte budget
 // leaves room for headers under exec's 8 MiB stdout limit, even with a full batch.
 const PAGE_BYTES = 128 * 1024;
@@ -51,7 +48,7 @@ const BATCH_AGENTS = 32;
 // require another one. The script uses shell tools from macOS, Linux or Git for Windows.
 // Plain strings, not a template: the shell's ${...} would be read as JavaScript.
 const SCRIPT = [
-  "home=$1; po=$2; pc=$3; px=$4; shift 4; LC_ALL=C; export LC_ALL; NL=$(printf '\\n.'); NL=${NL%.}",
+  "home=$1; po=$2; pc=$3; px=$4; pu=$5; shift 5; LC_ALL=C; export LC_ALL; NL=$(printf '\\n.'); NL=${NL%.}",
   "c=${CLAUDE_CONFIG_DIR:-$home/.claude}; x=${CODEX_HOME:-$home/.codex}",
   "if command -v tac >/dev/null 2>&1; then rev() { tac \"$@\"; }; else rev() { tail -r \"$@\"; }; fi",
   // Bytes [from, to) of $f; the checksum of the 64 before `n`.
@@ -77,16 +74,17 @@ const SCRIPT = [
   '; }`,
   "out() { n=${2##*\"$NL\"}; [ \"$n\" = - ] || n=$((skip + n)); printf '%s\\t%s\\t%s\\t%s\\n' \"$key\" \"$1\" \"$n\" \"${2%\"$NL\"*}\"; }",
   "scan() {",
-  // The optional Codex hook atomically replaces the whole plan. The last 64 bytes
+  // GigaCode and the optional Codex hook atomically replace the whole plan. The last 64 bytes
   // can be identical even when the first step changes, so stamp the whole file.
-  '  if [ "$kind" = codex ] && [ -n "$plan" ] && [ -f "$plan" ]; then',
+  '  if [ "$kind" = gigacode ]; then plan=$f; f=; fi',
+  '  if [ -n "$plan" ] && [ -f "$plan" ]; then',
   '    s="p$(cksum < "$plan" | tr " " .)||$plan"',
   "    if [ \"$s\" = \"$prev\" ]; then printf '%s\\tsame\\n' \"$key\"; return; fi",
-  '    p=$(page < "$plan")',
+  '    p=$(tr -d "\\r\\n\\t" < "$plan" | page)',
   '    [ "$s" = "p$(cksum < "$plan" | tr " " .)||$plan" ] && out "$s" "$p"',
   '    return',
   '  fi',
-  "  case $kind in omp) pat=$po ;; claude) pat=$pc ;; *) pat=$px ;; esac",
+  '  case $kind in omp) pat=$po ;; claude) pat=$pc ;; cursor) pat=$pu; all=1 ;; *) pat=$px ;; esac',
   "  case $f in",
   "    @claude:*)",
   "      id=${f#@claude:}; d=\"$c/tasks/$id\"",
@@ -145,13 +143,13 @@ const SCRIPT = [
 // as many runs as keep each well under it.
 const MAX_ARGS = 20000;
 
-// Collect one complete Claude replay, or stop as soon as the newest readable snapshot is found.
+// Collect a complete replay, or stop as soon as the newest readable snapshot is found.
 // A continuation from a changed file must not be joined to the previous page.
 function collect(w, page) {
   if (!w.page && (page === "same" || page === "none")) return page;
   if (typeof page !== "object" || (w.page && w.page.stamp !== page.stamp)) return undefined;
   w.page = page;
-  if (w.kind === "claude") {
+  if (KINDS[w.kind].all) {
     if (page.line) (w.parts ??= []).push(page.line);
     if (page.next !== "-") return undefined;
     const line = w.parts?.join("").slice(0, -1) ?? "";
@@ -161,7 +159,7 @@ function collect(w, page) {
   let from = 0;
   for (let to; (to = lines.indexOf("\t", from)) >= 0; from = to + 1) {
     w.matched = true;
-    const tasks = parse(w.kind, lines.slice(from, to));
+    const tasks = parse(w.kind, lines.slice(from, to), w.binding.session);
     if (tasks) return { stamp: page.stamp, tasks, matched: true };
   }
   w.tail = lines.slice(from);
@@ -174,9 +172,25 @@ function work(binding, rebound = false) {
   return { binding, kind, before, rebound, args: [address, kind, claudeId ? `@claude:${claudeId}` : where, before ?? "-", plan] };
 }
 
+// Batch local process lookups. A missing helper or a failed lookup must not prevent
+// reading Claude, OMP or explicitly labeled Codex sessions.
+async function localSources(queries) {
+  const sources = new Map();
+  if (!queries.length) return sources;
+  try {
+    const helper = appHome() + "/mods/agents-limits/task_sources.py";
+    const result = await exec("python3", ["-IB", helper, JSON.stringify(queries)], { timeout: 5000 });
+    if (result.code === 0) {
+      for (const row of JSON.parse(result.stdout)) sources.set(row.pid, row);
+    }
+  } catch { /* retry on the next poll */ }
+  return sources;
+}
+
 export class TaskReader {
   constructor() {
     this.bindings = new Map(); // agent address -> current source, cursor and checklist
+    this.sources = new Map(); // foreground PID -> local session metadata
     this.children = new Map(); // validated agent children of Windows shells
     this.busy = false;
     this.gen = 0; // bumped by reset(): a read begun before it accepts nothing after
@@ -205,13 +219,14 @@ export class TaskReader {
   // fresh. Called on every tick, every get() and every render, so a quick off and on is seen too.
   observe() {
     if (enabled()) return true;
-    if (this.bindings.size || this.children.size || this.busy) this.reset();
+    if (this.bindings.size || this.children.size || this.sources.size || this.busy) this.reset();
     return false;
   }
 
   reset() {
     this.gen++;
     this.bindings.clear();
+    this.sources.clear();
     this.children.clear();
   }
 
@@ -223,7 +238,7 @@ export class TaskReader {
   // Invalidate before invoking the shell and again on return: a label or foreground can change
   // while a read is in flight. Work holds the actual binding object, not just the address, so an
   // observed switch away and back also invalidates a read that began before the switch.
-  sync(roots) {
+  sync(roots, queries) {
     const terms = new Map(terminals().map((t) => [t.address, t]));
     const keep = new Set();
     let dropped = false;
@@ -235,14 +250,18 @@ export class TaskReader {
       const root = foregroundPid(t?.foreground?.pid);
       if (!root) continue;
       const wrapped = kind !== "codex" && isPowerShell(t.foreground.name) && needsGit();
-      const label = t.labels?.["powertools.tasks"];
+      const label = kind === "codex" || kind === "omp" ? t.labels?.["powertools.tasks"] : null;
       if (wrapped && (kind === "claude" || label)) roots?.add(root);
       const child = wrapped ? this.children.get(root) : null;
       if (wrapped && child?.kind !== kind) continue;
       const pid = child?.pid ?? root;
       const started = child?.started;
       const resolvePid = kind === "claude" ? String(pid) : "";
-      const target = resolvePid ? { where: "", session: null } : locate(kind, label, pid, started);
+      let target = resolvePid ? { where: "", session: null } : locate(kind, label, pid, started);
+      if (!target && kind !== "omp" && !needsGit()) {
+        queries?.push([kind, pid]);
+        target = locate(kind, this.sources.get(pid), pid, started);
+      }
       if (!target) continue;
       const { where, session } = target;
       keep.add(address);
@@ -261,8 +280,9 @@ export class TaskReader {
 
   poll(cx) {
     const roots = this.busy ? null : new Set();
-    if (this.sync(roots)) cx.notify();
-    if (this.busy || (!this.bindings.size && !roots.size)) return;
+    const queries = this.busy ? null : [];
+    if (this.sync(roots, queries)) cx.notify();
+    if (this.busy || (!this.bindings.size && !roots.size && !queries.length)) return;
     this.busy = true;
     const gen = this.gen;
     cx.spawn(async (cx) => {
@@ -275,7 +295,14 @@ export class TaskReader {
           this.children = children;
           if (this.sync()) cx.notify();
         }
-        const head = [homeDir(), KINDS.omp.needle, KINDS.claude.needle, KINDS.codex.needle];
+        if (queries.length || this.sources.size) {
+          if (gen !== this.gen || !this.live()) return;
+          const sources = await localSources(queries);
+          if (gen !== this.gen) return;
+          this.sources = sources;
+          if (this.sync()) cx.notify();
+        }
+        const head = [homeDir(), KINDS.omp.needle, KINDS.claude.needle, KINDS.codex.needle, KINDS.cursor.needle];
         const runs = [];
         let batch = null, size = 0;
         for (const binding of this.bindings.values()) {

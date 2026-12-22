@@ -25,11 +25,19 @@ In Workbench, **Cmd+Option+P** visits the agents waiting longest first, includin
 
 Click a count such as **1/3** to expand or fold the checklist. Focused and blocked agents expand automatically. Other working agents show their current step. For long plans click the earlier or remaining count to reveal all steps.
 
-Turn off **Agent tasks** in the sort menu to clear the checklists and stop reading them. While enabled, the expanded sidebar polls local sessions every four seconds using a shell and system tools. Only a session matching the foreground process qualifies. Remote agents still support pins, marks and navigation.
+The checklist appears when an agent saves structured tasks. Plain text plans in chat don't count. Turn off **Agent tasks** in the sort menu to clear the lists and stop reading them. While visible and expanded, the sidebar polls every four seconds. It skips remote agents and sessions it cannot match to a single foreground process. Pins, marks and navigation still work for those agents.
+
+The reader runs a local shell and Python 3. On macOS it uses `lsof` and on Linux it uses `/proc` to identify files open in Codex and Cursor CLI. Task discovery and display make no network requests. The reader keeps task text in memory.
 
 - **Claude Code** uses the session record at `~/.claude/sessions/<pid>.json`, task files and transcript. Set `CLAUDE_CONFIG_DIR` for both apps if you use a custom directory.
+- **Codex** reads `update_plan` from the foreground CLI’s open session log, including standalone literal calls to `tools.update_plan`. The Workbench installer’s `--codex-tasks` option sets the standard Codex launch command in Herdr’s `programs.json` to `codex --no-daemon -c tools.update_plan.enabled=true`. It preserves custom commands. You can also run that command in a new terminal. Shared daemon sessions without a unique log are skipped.
+- **GigaCode** matches `sessions/<pid>.json` to `todos/<sessionId>.json`. A pending task stays blocked while a dependency is unfinished. The default directory is `~/.gigacode`. If customized, pass the same `GIGACODE_RUNTIME_DIR`, `QWEN_RUNTIME_DIR`, `GIGACODE_HOME` or `QWEN_HOME` to Herdr and the CLI.
+- **Cursor CLI** uses the conversation ID in the path of its open `store.db` to find the matching `agent-transcripts` file under `~/.cursor/projects`. It reads only the transcript for task updates and merges partial `TodoWrite` calls by ID. A conversation without a matching transcript has no checklist.
 - **OMP** can run with `omp --extension "/absolute/path/to/herdr-workbench/integrations/agent-tasks/omp-tasks.ts"`.
-- **Codex** uses `codex --no-daemon` and a **SessionStart** hook. The optional **PostToolUse** hook for `^update_plan$` also captures plans built from variables. For both hooks use `node "/absolute/path/to/herdr-workbench/integrations/agent-tasks/codex-tasks.mjs"`. Follow the [Power Tools hook setup](https://github.com/stefanoginella/herdr-powertools/blob/1453adf04e4aeb2508a10035209891725ee2da5e/docs/unread-agents.md#set-up-task-lists) with this checkout’s script path. Keep existing hooks. Node and `hc` must be on PATH. Set `CODEX_HOME` consistently for both apps if customized.
+
+### Optional task helpers
+
+For Codex installations where file discovery is unavailable, the **SessionStart** hook can identify the session. The **PostToolUse** hook for `^update_plan$` also captures plans built from variables. For both hooks use `node "/absolute/path/to/herdr-workbench/integrations/agent-tasks/codex-tasks.mjs"` with `codex --no-daemon`. Follow the [Power Tools hook setup](https://github.com/stefanoginella/herdr-powertools/blob/1453adf04e4aeb2508a10035209891725ee2da5e/docs/unread-agents.md#set-up-task-lists) with this checkout’s script path. Keep existing hooks. Node and `hc` must be on PATH. Set `CODEX_HOME` consistently for both apps if customized.
 
 The [optional helpers](../integrations/agent-tasks) run from this checkout. Installation leaves CLI configuration unchanged. The helpers use `hc get` and `hc label` to link a terminal to its own process and transcript. The label contains session metadata. The Codex post-tool hook saves plan steps locally under `~/.cache/herdr-powertools/codex-plans/` and removes entries older than seven days on updates. Switching off the sidebar reader leaves separately configured CLI hooks in place.
 

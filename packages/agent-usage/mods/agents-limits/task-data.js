@@ -1,3 +1,4 @@
+// Adapted for Workbench to include native GigaCode and Cursor tasks.
 // The task lists coding agents keep, read from their session logs. Pure: no Herdr, so the tests
 // run it under node. tasks.js reads the files and draws the lists.
 //
@@ -21,6 +22,8 @@ export const KINDS = {
   omp: { needle: '"toolName":"todo"\n"customType":"user_todo_edit"', parse: parseOmp },
   claude: { needle: '"name":"TodoWrite"\n"name":"TaskUpdate"\n"task":{"id"', parse: parseClaude, all: replayClaude },
   codex: { needle: '"name":"update_plan"\ntools.update_plan', parse: parseCodex },
+  gigacode: { parse: parseGigaCode },
+  cursor: { needle: '"TodoWrite"', all: replayCursor },
 };
 
 // Each harness's words for a task's state, in four: done, active, pending, blocked.
@@ -55,6 +58,45 @@ export function parseClaude(line) {
   if (!Array.isArray(content)) return null;
   const call = content.filter((c) => c?.type === "tool_use" && c?.name === "TodoWrite").at(-1);
   return clean(call?.input?.todos?.map((t) => task(t?.content, t?.status)));
+}
+
+// GigaCode writes a complete, formatted JSON file after accepting a todo_write change.
+export function parseGigaCode(line, session) {
+  const { sessionId, todos } = JSON.parse(line);
+  if (session && sessionId !== session) return []; // discard even a previously cached snapshot
+  if (!Array.isArray(todos)) return null;
+  const unfinished = new Set(todos.filter(t => t?.status !== "completed").map(t => t?.id));
+  return clean(todos.map(t => {
+    const waiting = t?.status === "pending" && Array.isArray(t.blockedBy) && t.blockedBy.some(id => unfinished.has(id));
+    return task(t?.content, waiting ? "blocked" : t?.status);
+  }));
+}
+
+// Cursor's merge updates often carry just an ID and a status. Replay only actual calls,
+// ignoring tool discovery (GetDynamicTools), other namespaces and quoted examples.
+export function replayCursor(lines) {
+  const tasks = new Map();
+  let found = false;
+  for (const line of lines) {
+    let j;
+    try { j = JSON.parse(line); } catch { continue; }
+    if (j?.role !== "assistant" || !Array.isArray(j.message?.content)) continue;
+    for (const c of j.message.content) {
+      if (c?.type !== "tool_use") continue;
+      const input = c.input;
+      const args = c.name === "TodoWrite" ? input :
+        c.name === "CallDynamicTool" && input?.namespace === "cursor" && input.toolName === "TodoWrite" ? input.arguments : null;
+      if (!Array.isArray(args?.todos)) continue;
+      found = true;
+      if (args.merge !== true) tasks.clear();
+      for (const item of args.todos) {
+        if (typeof item?.id !== "string" || !item.id) continue;
+        const old = tasks.get(item.id);
+        tasks.set(item.id, { content: item.content ?? old?.content, status: item.status ?? old?.status });
+      }
+    }
+  }
+  return found ? clean([...tasks.values()].map(t => task(t.content, t.status))) : null;
 }
 
 // A Claude Code transcript's task list, from its lines that mention one, in log order: the newest
@@ -159,14 +201,14 @@ export function parseCodex(line) {
 // The newest list the log lines hold (tab-separated, in log order), or null when none holds one
 // we can read (a tool's start marker, an error result: the list shown stays the last one read).
 // A harness whose list is built from many lines (`all`) gets them all.
-export function parse(kind, lines) {
+export function parse(kind, lines, session) {
   if (!lines || !KINDS[kind]) return null;
   if (KINDS[kind].all) {
     try { return KINDS[kind].all(lines.split("\t")); } catch { return null; }
   }
   for (const line of lines.split("\t").reverse()) {
     try {
-      const list = KINDS[kind].parse(line);
+      const list = KINDS[kind].parse(line, session);
       if (list) return list;
     } catch { /* not this one */ }
   }
@@ -179,6 +221,8 @@ export function kindOf(app) {
   if (a === "omp" || a.includes("oh-my-pi")) return "omp";
   if (a.includes("claude")) return "claude";
   if (a.includes("codex")) return "codex";
+  if (a === "gigacode" || a === "herdr-gigacode") return "gigacode";
+  if (["cursor", "cursor-cli", "cursor-agent"].includes(a)) return "cursor";
   return null;
 }
 
@@ -186,14 +230,15 @@ const safeId = (id) => typeof id === "string" && id.length > 0 && id.length <= 1
 const absolute = (file) => typeof file === "string" && /^(?:\/|[a-z]:[\\/]|\\\\)/i.test(file) && !/[\x00-\x1f\x7f-\x9f]/.test(file) ? file : null;
 export const foregroundPid = (pid) => Number.isSafeInteger(pid) && pid > 0 ? pid : null;
 
-// OMP and Codex report their session on the terminal. Claude is resolved in the reading batch.
+// OMP and Codex can report their session on the terminal. Local discovery returns the same fields.
 export function locate(kind, label, pid, started) {
   if (!label) return null;
   let binding;
-  try { binding = JSON.parse(label); } catch { return null; }
+  try { binding = typeof label === "string" ? JSON.parse(label) : label; } catch { return null; }
   if (binding?.kind !== kind || binding.pid !== pid || (started && binding.started !== started)) return null;
-  const session = kind === "codex" ? safeId(binding.session) : null;
-  const where = absolute(binding.transcript) ?? (session && `@codex:${session}`);
+  const session = kind === "omp" ? null : safeId(binding.session);
+  if ((kind === "cursor" || kind === "gigacode") && !session) return null;
+  const where = absolute(binding.transcript) ?? (kind === "codex" && session && `@codex:${session}`);
   return where ? { where, session } : null;
 }
 

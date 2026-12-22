@@ -109,7 +109,7 @@ The `code-files` layout puts them together: the Files panel on the left, the tab
 
 - **Sub-agents** sit under the agent that started them, and pinned agents stay on top.
 - **Mark an answer unread** by clicking an idle agent’s ring. Press **Cmd+Option+P** to visit waiting agents and unread replies, or **Cmd+Option+1–9** to jump by position.
-- **Follow tasks** under a local agent. Claude Code works automatically. [Codex and OMP use optional helpers](docs/agents.md#agent-tasks).
+- **Follow tasks** under Claude Code, Codex, GigaCode and Cursor CLI on macOS and Linux. Click the count to expand the list. See [Agent tasks](docs/agents.md#agent-tasks) for Codex setup and the OMP extension.
 - **Close** an unpinned, read idle agent on hover or from its menu. Right-click a group for bulk actions.
 - **Fold** the sidebar into a rail with **»**.
 
@@ -241,13 +241,14 @@ For the full setup, open Herdr Desktop once and leave it running. Install Git, r
 ```sh
 git clone --recurse-submodules https://github.com/Kircatle/herdr-workbench.git
 cd herdr-workbench
-python3 install.py --settings --cursor --gigacode --usage-online
+python3 install.py --settings --cursor --gigacode --codex-tasks --usage-online
 herdr-app do layout.switch --name code-files
 herdr-app status
 ```
 
 This installs eleven Workbench mods, the GigaCode mod, display and sound preferences, shortcuts and both sets of CLI hooks. The layout opens Skillshare beside the editor. Click **Skillshare** to hide it on a smaller screen.
 
+- `--codex-tasks` enables `update_plan` for new Codex sessions launched from Herdr. It keeps custom launch commands and leaves the global Codex configuration unchanged.
 - Omit `--usage-online` to leave periodic online checks off in a new Agent Usage profile. The flag enables Codex checks on this computer and connected machines, and Cursor checks on this Mac. Existing choices in **Agent Usage → Settings → Subscriptions** take priority.
 - Sign in to your CLIs on the new machine. Reconnect SSH machines and verify [subscription links](docs/agents.md#agent-usage) there. Install language servers in the projects that need them and set up [your Skillshare library](docs/skillshare.md#move-a-library-to-another-computer) separately.
 - Credentials, terminal sessions, project paths, account links and usage history stay on their original machine.

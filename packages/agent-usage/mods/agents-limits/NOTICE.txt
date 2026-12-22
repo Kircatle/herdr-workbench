@@ -11,5 +11,6 @@ with parts of sheet-side (0.1.21). The original shortcut.js comes from
 sheet-side. Herdr (https://herdr.dev) uses the Apache License, Version 2.0.
 
 Workbench integrates the sidebar into agents-limits. Changes include the
-mod ID and commands, quota tooltips, task visibility control, helper menus,
+mod ID and commands, quota tooltips, task visibility control, local session
+discovery, Cursor and GigaCode checklists, helper menus,
 rail, group actions, shortcut scope and paths for tests and optional helpers.
