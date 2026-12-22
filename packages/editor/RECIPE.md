@@ -14,6 +14,7 @@ On the left, a 295 px panel shows the branch and a tree of 28 px rows with file 
 
 - Right-click a tree row for Git comparisons and history, file operations, path copies and available desktop apps. Right-click a folder or the space below the tree to search or add files there. Cmd-click (Ctrl-click off macOS) toggles rows and Shift-click selects a range for copying or removal. Confirm removals and check every affected draft first.
 - Click to preview a file in a reusable italic tab. Type, double-click or drag it onto the bar to keep it. Drag tabs to reorder. Right-click for bulk closing. Cmd+T opens a shell in the space’s last terminal folder when available.
+- In a GigaCode prompt, Cmd+Z undoes typing and Cmd+Shift+Z redoes it. Keep the original Command shortcuts in other terminals.
 - Right-click in either editor view to cut, copy, paste, select all, find text, copy the path or save. Offer definition and reference lookup for supported files. In Symbol view preserve a selection under the pointer and move the caret when clicking outside it.
 - Cmd+click a path in a terminal or agent reply to open a pinned tab at the given line and column. Use Ctrl+click on Linux and Windows. Reuse an open file’s tab and keep its edits.
 - Use the magnifier beside Save or press Cmd+F or Ctrl+F to find text in the current buffer, including unsaved edits. Highlight visible matches, count them and let Enter and Shift+Enter cycle through them. Esc returns to the editor.

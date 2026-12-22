@@ -9,6 +9,8 @@
   },
   "layout:code-files": {
     "cmd-t": "code-tabs.new_terminal",
+    "cmd-z": "code-tabs.terminal_undo",
+    "cmd-shift-z": "code-tabs.terminal_redo",
     "cmd-alt-t": "code-tabs.close_others",
     "cmd-k cmd-w": "code-tabs.close_all",
     "cmd-alt-p": "agents-limits.next-attention",

@@ -44,6 +44,8 @@ Open **+ → Terminal** and run [`status fish-path`](https://fishshell.com/docs/
 
 The keys are in `keys.json` under `layout:code-files`: **Cmd+T** opens a terminal, **Cmd+Alt+T** closes the other tabs, and **Cmd+K Cmd+W** closes every tab in the space. Put them under your own layout's section to use them there. The command palette lists Tabs: Close Others, Close to the Right, Close to the Left, Close All Files and Close All.
 
+In a GigaCode prompt, **Cmd+Z** undoes the last edit and **Cmd+Shift+Z** redoes it. The tab bar sends GigaCode its Control shortcuts. Other terminals receive the original Command shortcuts.
+
 **Files** and **Changes** control the left `panel`. Its `panel-body` stack in `code-files` holds `files`, `changes` and `search`. The magnifier in Files opens [Project Search](editor.md#project-search) in the same panel.
 
 To install the tab bar on its own, see [Dependencies and layout placement](../README.md#dependencies-and-layout-placement).

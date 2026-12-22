@@ -3,7 +3,7 @@ import { TabMenu } from "./menu.js";
 import { ACTIONS, closeTabs } from "./tab-close.js";
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, ScrollHandle } from "gpui-base";
-import { checking, spaces, panes, focused, exec, run, openOverlay, theme, window, shared, setShared, layout, settings, props, nextCommand } from "herdr";
+import { checking, spaces, panes, terminals, focused, exec, run, openOverlay, theme, window, shared, setShared, layout, settings, props, nextCommand } from "herdr";
 
 // What the files-code tree is dragging: { path, props, ended?, open?(space, index, cx) } (no open: a folder).
 const DRAG = Symbol.for("herdr.files-code.drag");
@@ -68,6 +68,19 @@ async function newTerminal(space) {
   run("tab.new", args);
 }
 
+// GigaCode's prompt handles Ctrl+Z and Ctrl+Shift+Z. Preserve the original
+// Command chord for other terminals, where Ctrl+Z could suspend the process.
+function terminalUndo(redo) {
+  const focus = focused();
+  const terminal = focus?.shown ?? focus?.terminal;
+  if (!terminal) return;
+  const term = terminals().find(t => t.address === terminal);
+  if (term?.state !== "live") return;
+  const gigacode = (term.report?.app ?? term.program?.key) === "gigacode";
+  const keys = (gigacode ? "ctrl-" : "super-") + (redo ? "shift-z" : "z");
+  run("terminal.send_key", { terminal, keys });
+}
+
 export default class Tabs extends View {
   init(_props, cx) {
     const options = props();
@@ -77,6 +90,10 @@ export default class Tabs extends View {
       cx.spawn(async cx => {
         for (;;) {
           const command = await nextCommand();
+          if (command === "terminal_undo" || command === "terminal_redo") {
+            terminalUndo(command === "terminal_redo");
+            continue;
+          }
           const space = spaces().find(s => s.active), tab = space?.tabs.find(t => t.active);
           if (command === "new_terminal") {
             cx.spawn(() => newTerminal(space));
