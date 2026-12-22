@@ -1,5 +1,17 @@
 {
   "global": {
     "cmd-shift-u": "mod.open:agent-usage"
+  },
+  "layout:code-files": {
+    "cmd-alt-p": "agents-limits.next-attention",
+    "cmd-alt-1": "agent.select:1",
+    "cmd-alt-2": "agent.select:2",
+    "cmd-alt-3": "agent.select:3",
+    "cmd-alt-4": "agent.select:4",
+    "cmd-alt-5": "agent.select:5",
+    "cmd-alt-6": "agent.select:6",
+    "cmd-alt-7": "agent.select:7",
+    "cmd-alt-8": "agent.select:8",
+    "cmd-alt-9": "agent.select:9"
   }
 }

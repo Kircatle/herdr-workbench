@@ -105,10 +105,12 @@ The `code-files` layout puts them together: the Files panel on the left, the tab
 
 **Who needs you, and how much usage is left.** Agents are grouped by urgency, with Needs you first, or by space. Hover over a Codex or Cursor entry to see what is left of each limit and when it resets.
 
-<img src="docs/screenshots/mod-agents-limits.png" alt="Agents panel with three groups: Needs you for a Claude Code agent in trail-map, Done for a Cursor session in elevation-profile, and Working for a Codex agent in Trailhead." width="360">
+<img src="docs/screenshots/mod-agents-limits.png" alt="Trailhead agents with one waiting, one marked unread and one working through a three-step checklist." width="390">
 
 - **Sub-agents** sit under the agent that started them, and pinned agents stay on top.
-- **Close** an agent or a whole group from its right-click menu.
+- **Mark an answer unread** by clicking an idle agent’s ring. Press **Cmd+Option+P** to visit waiting agents and unread replies, or **Cmd+Option+1–9** to jump by position.
+- **Follow tasks** under a local agent. Claude Code works automatically. [Codex and OMP use optional helpers](docs/agents.md#agent-tasks).
+- **Close** an unpinned, read idle agent on hover or from its menu. Right-click a group for bulk actions.
 - **Fold** the sidebar into a rail with **»**.
 
 The heading and some menu items are in Russian. Usage tooltips are in English. [Everything about agents and limits](docs/agents.md)
@@ -194,6 +196,8 @@ The [root keymap](keys.json) contains all Workbench shortcuts. The bindings use 
 | New space | <kbd>Cmd</kbd>+<kbd>N</kbd> | `"cmd-n": "mod.open:space-new"` in `global` |
 | Work on a machine | <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd> | `"cmd-shift-n": "mod.open:remote"` in `global` |
 | Agent Usage | <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>U</kbd> | `"cmd-shift-u": "mod.open:agent-usage"` in `global` |
+| Next agent needing attention | <kbd>Cmd</kbd>+<kbd>Option</kbd>+<kbd>P</kbd> | `"cmd-alt-p": "agents-limits.next-attention"` in `layout:code-files` |
+| Agent by position | <kbd>Cmd</kbd>+<kbd>Option</kbd>+<kbd>1–9</kbd> | `"cmd-alt-1": "agent.select:1"` through `"cmd-alt-9": "agent.select:9"` in `layout:code-files` |
 | New terminal tab | <kbd>Cmd</kbd>+<kbd>T</kbd> | `cmd-t` in `layout:code-files` |
 | Close the other tabs | <kbd>Cmd</kbd>+<kbd>Alt</kbd>+<kbd>T</kbd> | `cmd-alt-t` in `layout:code-files` |
 | Close every tab in the space | <kbd>Cmd</kbd>+<kbd>K</kbd>, <kbd>Cmd</kbd>+<kbd>W</kbd> | `cmd-k cmd-w` in `layout:code-files` |
@@ -405,7 +409,7 @@ sh -c '
 | `spaces-code` | `space-new`, `remote` | the `spaces` block | |
 | `space-new` | `remote` | none: a dialog | `cmd-n` in `global` |
 | `remote` | `space-new` | none: a dialog | `cmd-shift-n` in `global` |
-| `agents-limits` | | the `agents` block | |
+| `agents-limits` | | the `agents` block | `layout:code-files` in the [Agent Usage keymap](packages/agent-usage/keys.json), under your layout’s name |
 | `agent-usage` | `agents-limits` for Cursor | `usage-side` above `spaces`, with `"props": {"role": "side"}` | `cmd-shift-u` in `global` |
 | `skillshare` | | `skillshare-toggle` after tabs and `skillshare-panel` before the sidebar | |
 | `code-status` | `files-code` | a new block along the bottom | |
@@ -433,6 +437,8 @@ For a fork, update the GitHub URL in the install prompt to point at your own def
 The Files menu adapts [Stefano Ginella’s File Explorer](https://github.com/stefanoginella/herdr-powertools/tree/1453adf04e4aeb2508a10035209891725ee2da5e/packages/file-explorer). [Apache 2.0 license](packages/editor/mods/files-code/LICENSE.txt) · [Changes and credits](packages/editor/mods/files-code/NOTICE.txt)
 
 Workbench adapts [Stefano Ginella’s Project Search](https://github.com/stefanoginella/herdr-powertools/tree/304c7c7d6f9b4fb9772396ab18140cfa9ca62032/packages/project-search) for its file tree and editor. [Apache 2.0 license](packages/editor/mods/project-search/LICENSE.txt) · [Changes and credits](packages/editor/mods/project-search/NOTICE.txt)
+
+The Agents list adapts [Stefano Ginella’s Agents Sidebar](https://github.com/stefanoginella/herdr-powertools/tree/1453adf04e4aeb2508a10035209891725ee2da5e/packages/mark-agents-unread). [Apache 2.0 license](packages/agent-usage/mods/agents-limits/LICENSE.txt) · [Changes and credits](packages/agent-usage/mods/agents-limits/NOTICE.txt)
 
 Agent Usage builds on [Herdr Power Tools](https://github.com/stefanoginella/herdr-powertools/tree/fa24e0063a10eaad9db0af7bad263479c0edd4d4/packages/agent-usage) by Stefano Ginella. [Apache 2.0 license](packages/agent-usage/mods/agent-usage/LICENSE.txt) · [Changes and credits](packages/agent-usage/mods/agent-usage/NOTICE.txt)
 

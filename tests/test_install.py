@@ -97,6 +97,19 @@ class InstallTests(unittest.TestCase):
         # The menus open these dialogs on demand, outside the layout tree.
         required = (used - {"workspace-chrome"}) | {"new-menu-code", "space-new", "remote"}
         self.assertEqual({p.name for p in (profile / "mods").iterdir()}, required)
+        agents = profile / "mods/agents-limits"
+        for entry in ("unread.js", "attention.js", "agent-pins.js", "agent-menu.js", "agent-row.js",
+                      "read.svg", "unread.svg", "tasks.js", "task-data.js", "task-processes.mjs",
+                      "alias.js", "shortcut.js", "sh.js", "limits.js", "limits.py", "LICENSE.txt", "NOTICE.txt"):
+            self.assertTrue((agents / entry).is_file(), entry)
+        for entry in ("codex-tasks.mjs", "omp-tasks.ts", "task-reporting.mjs"):
+            self.assertFalse((agents / entry).exists(), entry)
+        commands = {item["command"] for item in read_json(agents / "mod.json")["palette"]}
+        self.assertEqual(commands, {"agents-limits.toggle", "agents-limits.next-attention"})
+        bindings = read_json(profile / "keys.json")["layout:code-files"]
+        self.assertEqual(bindings["cmd-alt-p"], "agents-limits.next-attention")
+        for index in range(1, 10):
+            self.assertEqual(bindings[f"cmd-alt-{index}"], f"agent.select:{index}")
         for name in required:
             for entry in ("mod.json", "main.js"):
                 self.assertTrue((profile / "mods" / name / entry).is_file(), (name, entry))

@@ -1,0 +1,15 @@
+Herdr Power Tools
+Copyright 2026 Stefano Ginella
+
+The Agents Sidebar code, icons, optional helpers in integrations/agent-tasks
+and tests/agent-tasks.test.mjs come from
+https://github.com/stefanoginella/herdr-powertools/tree/1453adf04e4aeb2508a10035209891725ee2da5e/packages/mark-agents-unread
+under the Apache License, Version 2.0 (LICENSE.txt).
+
+The original main.js is a modified copy of Herdr's agents mod (0.1.21)
+with parts of sheet-side (0.1.21). The original shortcut.js comes from
+sheet-side. Herdr (https://herdr.dev) uses the Apache License, Version 2.0.
+
+Workbench integrates the sidebar into agents-limits. Changes include the
+mod ID and commands, quota tooltips, task visibility control, helper menus,
+rail, group actions, shortcut scope and paths for tests and optional helpers.

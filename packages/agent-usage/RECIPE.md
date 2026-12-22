@@ -14,7 +14,10 @@ Below Spaces, the Agents list shows pinned sessions first. Blocked agents show *
 
 ## How it behaves
 
-- Click an agent to focus it. Fold its helpers or click one to peek at its terminal. Pin a row on hover, sort by urgency or space, and right-click to close agents. Viewing a finished agent returns it to idle.
+- Click an agent to focus it. Fold its helpers or click one to peek at its terminal. A blocked helper stays visible. Pin a row on hover or from the menu. Close an idle agent with a pane once its pin and unread mark are clear. Group menus skip pinned and marked agents.
+- Click the idle ring or choose **Mark as unread** to show a Done dot. In priority order the unpinned row moves to Done. The mark clears on the next visit from another pane, on new work or when clicked again. A popup leaves it alone.
+- Cmd+Option+P visits blocked agents by longest wait, then finished and marked replies by newest first. Cmd+Option+1–9 follows the list order.
+- Show local task counts. Expand focused and blocked agents’ lists, fold long plans after eight lines, and show the current step for other working agents. Click the count to change the fold. **Agent tasks** in the sort menu switches task reads and display together.
 - Hover over Codex or Cursor for the percentage **left** and the local reset time. Click a quota or press Cmd+Shift+U for the dashboard. Press R to refresh.
 - Press **1–4** for 24 hours, 7 days, 30 days or all history. Use **5** for **This week** (starting Monday), **6** for **This month**, **7** for **This quarter** and **8** for **Today**. The calendar periods start at local midnight and include today.
 - Click **Agent usage** to fold the widget to 30 px. The dashboard’s **Hide limits** is independent. **Simple mode** shows local limits, forecasts and live GigaCode activity.
@@ -22,12 +25,16 @@ Below Spaces, the Agents list shows pinned sessions first. Blocked agents show *
 
 ## Built from
 
-Copy both folders in `mods/` into the profile’s `mods/`. Merge the unused shortcut from `keys.json` and run `herdr-app check` on both folders. Keep the bundled licenses and notices.
+Copy both folders in `mods/` into the profile’s `mods/`. Merge free shortcuts from `keys.json`, using your layout name for `layout:code-files`, and run `herdr-app check` on both folders. Keep the bundled licenses and notices.
 
-In `sidebar`, put `agent-usage` with `{"role":"side"}` in the `usage-side` block. Open it with `mod.open` for the 1,280 px dashboard. Use `role: "settings"` for preferences and `role: "limits"` for the compact dialog. Put `agents-limits` in `agents`. Use `agents()`, `terminals()`, `setAgentOrder`, `terminal.pin`, `pane.focus` and `terminal.peek`. Use Herdr’s program icons and `workspace-chrome` spinner.
+In `sidebar`, put `agent-usage` with `{"role":"side"}` in the `usage-side` block. Open it with `mod.open` for the 1,280 px dashboard. Use `role: "settings"` for preferences and `role: "limits"` for the compact dialog. Put `agents-limits` in `agents`. Use `agents()`, `terminals()`, `setAgentOrder`, `pane.focus`, `agent.focus` and `terminal.peek`. Use Herdr’s program icons and `workspace-chrome` spinner.
+
+Store unread marks per address in `agents.unread`. Handle `agents-limits.toggle` and `agents-limits.next-attention` through `nextCommand()`. Show pins immediately while writing `herdr.pinned` with `hc label` and restore the core’s value on failure.
 
 ## Watch out
 
+- Keep core statuses and notifications unchanged. Wait for ten seconds of readable machine layout before dropping a missing agent’s mark. A close action ends the terminal.
+- While visible and expanded, poll local task records with `sh` every four seconds. Match Claude Code via its foreground PID and Codex or OMP via `powertools.tasks`. Skip unidentified sessions and remote agents. See [optional helpers](../../docs/agents.md#agent-tasks). Respect `powertools.features.agent_tasks` when disabled.
 - The dashboard runs Node.js 18+ through `exec` on local and connected machines. It reads selected CLI session files and databases, Cursor metadata and, when enabled, Docker devcontainers. It caches history under `~/.local/state/herdr-usage` and copies the remote collector to `~/.cache/herdr-agent-usage`.
 - On macOS, the local dashboard and sidebar can also find Node through the nvm default, a managed `/Applications/Node.js/ARM/<version>/bin/node` installation, `/opt/homebrew/bin` or `/usr/local/bin`. Connected machines still need `node` on PATH.
 - Agent Usage watches the local GigaCode directory and reads `~/.gigacode/usage_record.jsonl` and chat telemetry. While Herdr is active it groups changes for three seconds, then runs a local Node.js collector that skips unchanged chats. It never launches GigaCode or queries its service. See [GigaCode activity and estimates](../../docs/agents.md#gigacode-activity-and-estimates) for caching, price assumptions and directory overrides.

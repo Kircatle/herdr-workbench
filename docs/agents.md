@@ -2,18 +2,36 @@
 
 `agents-limits` lists the agents of every space in the right sidebar: the terminals whose program reports its status to Herdr. It started as Herdr's Agents panel and adds the usage left for Codex and Cursor.
 
-<img src="screenshots/mod-agents-limits.png" alt="Agents panel with three groups: Needs you for a Claude Code agent in trail-map, Done for a Cursor session in elevation-profile, and Working for a Codex agent in Trailhead." width="360">
+<img src="screenshots/mod-agents-limits.png" alt="Trailhead agents with one waiting, one marked unread and one working through a three-step checklist." width="390">
 
 *Three agents in three states. The agents in the pictures are demo terminals that report status the way agent CLIs do.*
 
 - **By urgency.** Agents are grouped under **Needs you**, **Done**, **Working** and **Idle**, the most urgent first. Done means an agent finished while you weren't looking, and it turns idle once you look.
 - **By space.** Open the sort menu at the top and select **By space** to group agents by space.
 - **A row.** The program's icon, the space and the agent's task or tab name, the time since its state last changed, and its status: **Needs you**, a dot when done, a spinner while working, a ring when idle.
-- **Sub-agents** an agent started with `hc run` sit under it on tree lines, and fold to a count in the color of the most urgent one.
-- **Pinned agents** stay in a group of their own at the top. Pins are kept with the terminal, so every Herdr window shows them.
+- **Sub-agents** an agent started with `hc run` sit under it. Click the parent’s icon or chevron to fold them. A blocked helper opens the list automatically.
+- **Pinned agents** stay in a group of their own at the top. Pin from the row menu or on hover. Herdr saves the pin on the terminal with `hc label` so other clients see it too. If saving fails, the row moves back.
 - **Jump.** Click an agent to show its terminal. A sub-agent without a pane opens as a peek over the tab.
-- **Close.** Right-click an agent or a group heading to close those agents. Some menu items are in Russian.
+- **Close.** An idle agent with a pane, no pin and no unread mark has a close button on hover and a **Close** menu item. Closing ends its terminal. The group menus still support closing Idle, Working or a space’s agents in bulk. They skip pinned and manually marked agents. Check the count before clicking.
 - **The rail.** **»** at the top folds the sidebar to a narrow rail and back to its width.
+
+## Return to an answer
+
+Click the hollow ring on an idle row or choose **Mark as unread** from its right-click menu. The filled dot moves the row into **Done** in priority order. Pins and space groups stay in place. Use the dot or **Mark as read** to undo it. A mark on the focused agent stays until you leave for another pane and return. Opening a menu leaves it intact. New activity clears it. These marks affect the Agents list only. Herdr keeps the original terminal status and notifications.
+
+In Workbench, **Cmd+Option+P** visits the agents waiting longest first, including helpers, then finished and marked replies from newest to oldest. **Cmd+Option+1–9** selects by list position. In the command palette, use **Go to Next Agent Needing Attention** or **Mark Agent Unread / Read** for the focused agent. The latter command is `agents-limits.toggle` if you want to bind it to a key.
+
+## Agent tasks
+
+Click a count such as **1/3** to expand or fold the checklist. Focused and blocked agents expand automatically. Other working agents show their current step. For long plans click the earlier or remaining count to reveal all steps.
+
+Turn off **Agent tasks** in the sort menu to clear the checklists and stop reading them. While enabled, the expanded sidebar polls local sessions every four seconds using a shell and system tools. Only a session matching the foreground process qualifies. Remote agents still support pins, marks and navigation.
+
+- **Claude Code** uses the session record at `~/.claude/sessions/<pid>.json`, task files and transcript. Set `CLAUDE_CONFIG_DIR` for both apps if you use a custom directory.
+- **OMP** can run with `omp --extension "/absolute/path/to/herdr-workbench/integrations/agent-tasks/omp-tasks.ts"`.
+- **Codex** uses `codex --no-daemon` and a **SessionStart** hook. The optional **PostToolUse** hook for `^update_plan$` also captures plans built from variables. For both hooks use `node "/absolute/path/to/herdr-workbench/integrations/agent-tasks/codex-tasks.mjs"`. Follow the [Power Tools hook setup](https://github.com/stefanoginella/herdr-powertools/blob/1453adf04e4aeb2508a10035209891725ee2da5e/docs/unread-agents.md#set-up-task-lists) with this checkout’s script path. Keep existing hooks. Node and `hc` must be on PATH. Set `CODEX_HOME` consistently for both apps if customized.
+
+The [optional helpers](../integrations/agent-tasks) run from this checkout. Installation leaves CLI configuration unchanged. The helpers use `hc get` and `hc label` to link a terminal to its own process and transcript. The label contains session metadata. The Codex post-tool hook saves plan steps locally under `~/.cache/herdr-powertools/codex-plans/` and removes entries older than seven days on updates. Switching off the sidebar reader leaves separately configured CLI hooks in place.
 
 ## Usage limits
 
