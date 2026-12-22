@@ -49,6 +49,11 @@ function rows(address, mod) {
   ];
 }
 
+// Codex paints its own selection in both the transcript and the composer.
+// Herdr can't see that range. Super+C (Cmd+C on macOS) asks Codex to copy
+// without sending Ctrl+C, which can interrupt a turn when nothing is selected.
+const codexCopy = term => term.state === "live" && (term.program?.key === "codex" || term.report?.app === "codex");
+
 // Copy, paste and find take no target argument. Never send them to the
 // previously focused split, even if the clicked terminal has disappeared.
 function terminalAction({ target: { pane, terminal }, overlay }, name, cx) {
@@ -59,7 +64,12 @@ function terminalAction({ target: { pane, terminal }, overlay }, name, cx) {
   const finish = () => {
     const term = terminals().find(t => t.address === terminal);
     closeOverlay(overlay);
-    if (term && current() && (name !== "terminal.copy" || term.selection)) run(name);
+    if (!term || !current()) return;
+    if (name === "terminal.copy" && !term.selection) {
+      if (codexCopy(term)) run("terminal.send_key", { terminal, keys: "super-c" });
+      return;
+    }
+    run(name);
   };
   if (current()) return finish();
   const model = panes().find(p => p.pane === pane);
@@ -80,7 +90,7 @@ function paneRows(target) {
   const item = (label, icon, name, args, rule = false) => {
     const key = name === "pane.split" ? name + ":" + args.direction : name;
     list.push({ label, icon: "mods/" + icon + ".svg", hint: shortcut(key, bindings), rule,
-      disabled: name === "terminal.copy" && !term.selection, name, args });
+      disabled: name === "terminal.copy" && !term.selection && !codexCopy(term), name, args });
   };
   if (term) {
     item("Copy", "agents-limits/copy", "terminal.copy");

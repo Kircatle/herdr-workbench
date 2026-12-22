@@ -231,6 +231,41 @@ test("terminal menu waits for the clicked split and never pastes into another te
   assert.equal(block.find(r => r.name === "terminal.right_click").args.to, "menu");
 });
 
+test("Copy forwards the Codex shortcut only for live Codex sessions without a Herdr selection", () => {
+  const target = { terminal: "ssh/t2", pane: "p2" };
+  const term = { address: target.terminal, state: "live", program: { key: "codex" }, selection: null };
+  const calls = [], timers = [];
+  let current = { terminal: "other" };
+  const { paneRows, terminalAction } = functionsFrom(mod("agent-menu.js"), {
+    terminals: () => [term], panes: () => [target], focused: () => current,
+    keys: () => [], window: () => null, formatShortcut: () => "",
+    run: (name, args) => calls.push([name, args && { ...args }]), closeOverlay() {},
+  }, ["paneRows", "terminalAction"]);
+  const enabled = () => !paneRows(target).find(row => row.name === "terminal.copy").disabled;
+  const copy = () => terminalAction({ target }, "terminal.copy", { timer: { after: (_, fn) => timers.push(fn) } });
+  assert.ok(enabled());
+  copy();
+  current = target;
+  timers.shift()();
+  assert.deepEqual(calls, [
+    ["pane.focus", { pane: "p2" }],
+    ["terminal.send_key", { terminal: "ssh/t2", keys: "super-c" }],
+  ]);
+  term.selection = { start: {}, end: {} };
+  copy();
+  assert.deepEqual(calls.at(-1), ["terminal.copy", undefined]);
+  term.selection = null;
+  term.program.key = "shell";
+  assert.ok(!enabled());
+  copy();
+  term.report = { app: "codex" };
+  assert.ok(enabled());
+  term.state = "exited";
+  assert.ok(!enabled());
+  copy();
+  assert.equal(calls.length, 3);
+});
+
 test("pinning moves the row immediately, a failed write rolls it back without losing the unread mark", async () => {
   const s = sidebar(), a = s.add("t1");
   s.add("t2", "blocked");

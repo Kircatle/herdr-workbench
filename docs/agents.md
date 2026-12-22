@@ -14,6 +14,7 @@
 - **Jump.** Click an agent to show its terminal. A sub-agent without a pane opens as a peek over the tab.
 - **Right-click an agent** to focus it, rename its pane, copy its terminal address or copy its working directory when available.
 - **Right-click inside a terminal** to copy selected text, paste, select all, search or manage that pane. If the program takes right-clicks, use **Shift+right-click** to open the menu and choose **Use Herdr Right-Click Menu** to switch back.
+- **Copy in Codex** also works on text selected inside the conversation or prompt. The menu keeps Copy available because only Codex knows whether it has a selection. Hold **Shift** while dragging to select with Herdr instead.
 - **Close.** An idle agent with a pane, no pin and no unread mark has a close button on hover and a **Close** menu item. Closing ends its terminal. The group menus still support closing Idle, Working or a space’s agents in bulk. They skip pinned and manually marked agents. Check the count before clicking.
 - **The rail.** **»** at the top folds the sidebar to a narrow rail and back to its width.
 
