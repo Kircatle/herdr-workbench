@@ -1,6 +1,7 @@
 import { appHome, exec, readTextFile } from "herdr";
 
 import { withInput, helperCall } from "./input.js";
+import { language } from "./syntax.js";
 
 const JS_FILE = /\.(?:[cm]?[jt]s|[jt]sx)$/i;
 export const canResolve = path => JS_FILE.test(path) || /\.(?:py[wi]?|go|rs|swift|lua|c|cc|cpp|cxx|h|hh|hpp|hxx)$/i.test(path);
@@ -196,16 +197,10 @@ export function complete(service, pos, buffer, context) {
   return service.query({ mode: "completion", ...pos, text: buffer, context });
 }
 
-export async function sourceTokens(root, on, path, source, dark, dirty, server, fullSource, semantic, service) {
-  const [grammar, overlay] = await Promise.all([
-    grammarTokens(root, on, path, source, dark, dirty, server).catch(() => null),
-    semantic ? service.query({ mode: "tokens", text: fullSource }).catch(() => undefined) : null,
-  ]);
-  return { source, rows: grammar?.source === source ? grammar.rows : [], semantic: overlay ?? [],
-    supported: overlay !== null };
-}
-
-async function grammarTokens(root, on, path, source, dark, dirty, server) {
+export async function grammarTokens(root, on, path, source, dark, dirty, server) {
+  // The stock ignore grammar paints globs as plain text. Keep the local
+  // pattern colors instead of launching Node and losing them a frame later.
+  if (["ignore", "attributes"].includes(language(path))) return null;
   const folder = appHome() + "/mods/files-code", file = absolute(root, path);
   const py = /\.py[wi]?$/i.test(path), size = String(source.length);
   const buffer = dirty ? source : null;

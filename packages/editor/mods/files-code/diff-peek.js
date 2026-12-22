@@ -68,10 +68,8 @@ export class ChangePeek {
     if (!this.oldTokens) {
       const hunk = this.marks.hunks[this.index], start = Math.max(0, hunk.oldFirst - 40);
       this.oldTokens = [];
-      if (preview.canNavigate) {
-        const lexer = initialTokens(preview.owner.file, lines, start);
-        for (let row = start; row < hunk.oldFirst + hunk.old; row++) this.oldTokens[row] = lexer.next().value;
-      }
+      const lexer = initialTokens(preview.owner.file, lines, start);
+      for (let row = start; row < hunk.oldFirst + hunk.old; row++) this.oldTokens[row] = lexer.next().value;
     }
     return preview.lineRuns(lines[index] ?? "", this.oldTokens[index] ?? [], colors);
   }

@@ -2,7 +2,6 @@ import { div } from "gpui-kit";
 import { EditorState, h_flex } from "gpui-base";
 import { settings, theme, window, writeTextFile } from "herdr";
 import { helperCall, withInput } from "./input.js";
-import { language, palette } from "./syntax.js";
 
 export const editorText = raw => raw.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
 
@@ -53,11 +52,11 @@ export class FileEdit {
     this.dirty = value !== this.base;
     this.notice = draft ? (raw === this.raw ? "Unsaved draft restored" : "Draft restored · file changed on disk") : "";
     const font = settings();
-    // The semantic surface paints its own tokens. Avoid a second full native
-    // syntax pass when a large source file is opened solely as its input buffer.
-    const grammar = value.length > 400000 ? "txt" : language(path);
-    this.state = EditorState.new({ value, language: grammar, readonly: false,
-      font_family: font.font_family, font_size: font.font_size, syntax: palette(theme().background) });
+    // Symbol view paints the visible lines itself. A native grammar would
+    // synchronously parse the entire buffer underneath it, even before layout.
+    // Keep one plain input state for both views so undo and selection survive.
+    this.state = EditorState.new({ value, language: "txt", readonly: false,
+      font_family: font.font_family, font_size: font.font_size });
     this.saved = saved;
     this.restoredDraft = draft ? localStorage.getItem(key) : null;
     this.state.on("change", (_event, cx) => {

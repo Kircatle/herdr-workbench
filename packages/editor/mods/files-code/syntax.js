@@ -17,17 +17,23 @@ export function palette(background) {
   return 0.299 * r + 0.587 * g + 0.114 * b > 150 ? light : dark;
 }
 
-// Aliases for the grammars bundled with Herdr 0.1.18's Syntect highlighter.
+// Group related formats for the first paint, independently of LSP support.
 const aliases = {
   pyi: "py", pyw: "py", cjs: "js", mjs: "js", jsx: "js", ts: "js", tsx: "js", cts: "js", mts: "js",
   jsonc: "json", jsonl: "json", ndjson: "json", toml: "ini", lock: "ini", yml: "yaml",
   vue: "html", svelte: "html", htm: "html", svg: "xml", zsh: "sh", bash: "sh",
   zshrc: "sh", bashrc: "sh", zprofile: "sh", env: "sh", makefile: "make", gnumakefile: "make",
-  dockerfile: "sh", dockerignore: "txt",
+  gitignore: "ignore", gitignore_global: "ignore", dockerignore: "ignore", npmignore: "ignore",
+  gitattributes: "attributes", gitconfig: "ini", gitmodules: "ini", git: "ini",
+  commit_editmsg: "commit", merge_msg: "commit", "git-rebase-todo": "rebase", patch: "diff",
+  markdown: "md", mdx: "md",
 };
 export function language(path) {
   const name = path.split(/[\\/]/).pop().toLowerCase();
-  if (name.startsWith("dockerfile.")) return "sh";
+  if (/(?:^|[\\/])\.git[\\/](?:config|config\.worktree)$/i.test(path)) return "ini";
+  if (/(?:^|[\\/])\.git[\\/]info[\\/]exclude$/i.test(path)) return "ignore";
+  if (/(?:^|[\\/])\.git[\\/]info[\\/]attributes$/i.test(path)) return "attributes";
+  if (name.startsWith("dockerfile.")) return "dockerfile";
   if (name.startsWith(".env.")) return "sh";
   const ext = name.split(".").pop();
   return aliases[name] || aliases[ext] || ext;
@@ -37,6 +43,7 @@ export function sourceColors(background) {
   const p = palette(background);
   const isDark = p === dark;
   return { ...p, module: p.type, control: isDark ? "#C586C0" : "#AF00DB",
+    list: isDark ? "#6796E6" : "#0451A5",
     foreground: isDark ? "#D4D4D4" : "#333333", background,
     bracket0: isDark ? "#FFD700" : "#0431FA", bracket1: isDark ? "#DA70D6" : "#319331",
     bracket2: isDark ? "#179FFF" : "#7B3814", hover: isDark ? "#294052" : "#DDEEFF",
@@ -45,6 +52,8 @@ export function sourceColors(background) {
 }
 
 // Color the first frame locally. Each match uses UTF-16 offsets, as the file view does.
+// Bound native elements per line for generated and minified files.
+const MAX_SPANS = 512;
 const pyControl = new Set("from import as if elif else for while try except finally return raise yield break continue with in is and or not pass assert del global nonlocal match case".split(" "));
 const pyKeywords = new Set("def class async await lambda True False None".split(" "));
 const pyTypes = new Set("int float complex str bytes bytearray memoryview bool list tuple set frozenset dict range object type slice super property classmethod staticmethod enumerate zip map filter reversed".split(" "));
@@ -54,6 +63,9 @@ const ident = /^[\p{ID_Start}_$]/u;
 const token = /[\p{ID_Start}_$][\p{ID_Continue}$]*|(?:0[xX][\da-fA-F_]+|0[bB][01_]+|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?)[a-zA-Z]*|'''|"""|\/\*|\/\/|--|[,#"'`()[\]{}]/gu;
 const typeHint = /(?:\bclass\s+|(?:->|:)\s*(?:[\w.]+\[)*)([A-Z][A-Z0-9_]*)(?![\w])|\b([A-Z][A-Z0-9_]*)\s*\(/g;
 const allCaps = /[A-Z](?![a-z])/;
+const hashComments = new Set("py sh yaml ini dockerfile make rb pl r ps1 conf cfg properties".split(" "));
+const sqlKeywords = new Set("select insert update delete from where and or not in join inner left outer right full on distinct as into values set create drop alter table index view with union all case when then else end group by having order desc asc limit offset is null true false primary key references".split(" "));
+const plainFiles = new Set("txt text log csv tsv readme license copying authors".split(" "));
 
 // Acronyms can name classes (UUID) as well as values (DEBUG). A declaration,
 // constructor call or annotation provides a type hint before Jedi is ready.
@@ -65,8 +77,102 @@ export function typeNamesIn(lines, names = new Set()) {
   return names;
 }
 
+// Keep fences lazy. Embedded code uses the same lexer as a standalone file,
+// without scanning the rest of the Markdown document for Python type hints.
+const fenceLanguages = { python: "py", javascript: "js", typescript: "ts", rust: "rs", shell: "sh" };
+function* markdownTokens(lines, startRow) {
+  let fence, code;
+  for (let row = startRow; row < lines.length; row++) {
+    const line = lines[row], marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence) {
+      if (marker && marker[1].startsWith(fence) && !marker[2].trim()) {
+        fence = code = null;
+        yield [[0, line.length, "code", 0]];
+      } else yield code ? code.next().value : [[0, line.length, "code", 0]];
+    } else if (marker) {
+      fence = marker[1];
+      const tag = marker[2].trim().split(/\s/, 1)[0].toLowerCase();
+      const path = "snippet." + (fenceLanguages[tag] ?? tag);
+      if (tag && language(path) !== "md") code = initialTokens(path, lines, row + 1, new Set());
+      yield [[0, line.length, "code", 0]];
+    } else if (/^ {0,3}#{1,6}(?:\s|$)/.test(line)) {
+      yield [[0, line.length, "heading", 0]];
+    } else {
+      const spans = [];
+      const prefix = /^\s*(>+|[-*+]|\d+[.)])(?=\s)/.exec(line);
+      if (prefix) spans.push([0, prefix[0].length, prefix[1][0] === ">" ? "comment" : "list", 0]);
+      const inline = /`[^`]+`|\*\*[^*]+\*\*|__[^_]+__|\*[^*\s][^*]*\*|\b_[^_]+_\b|https?:\/\/[^\s)]+|\[[^\[\]]+\](?:\([^)]+\))?/g;
+      for (const m of line.matchAll(inline)) {
+        const s = m[0], kind = s.startsWith("**") || s.startsWith("__") ? "heading"
+          : s[0] === "*" || s[0] === "_" ? "control" : s[0] === "`" ? "code" : "link";
+        spans.push([m.index, m.index + s.length, kind, 0]);
+        if (spans.length >= MAX_SPANS) break;
+      }
+      yield spans;
+    }
+  }
+}
+
+// A glob like src/**/*.ts is a path, never the start of a block comment.
+function patternTokens(line, attributes) {
+  if (line.startsWith("#")) return [[0, line.length, "comment", 0]];
+  const spans = [];
+  const pattern = attributes ? /^(?:"(?:[^"\\]|\\.)*"|\S+)/.exec(line)?.[0] ?? "" : line;
+  for (const m of pattern.matchAll(/\\.|^!|\*+|\?|\[[^\[\]]+\]|[^\\!*?\[]+/g)) {
+    const kind = m[0] === "!" ? "control" : "*?[".includes(m[0][0]) ? "keyword" : "string";
+    spans.push([m.index, m.index + m[0].length, kind, 0]);
+    if (spans.length >= MAX_SPANS) return spans;
+  }
+  if (attributes) {
+    for (const m of line.slice(pattern.length).matchAll(/[^\s=]+/g)) {
+      const start = pattern.length + m.index;
+      spans.push([start, start + m[0].length, line[start - 1] === "=" ? "string" : "variable", 0]);
+      if (spans.length >= MAX_SPANS) break;
+    }
+  }
+  return spans;
+}
+
+function* markupTokens(lines, startRow) {
+  let tag = false, comment = false;
+  for (let row = startRow; row < lines.length; row++) {
+    const line = lines[row], spans = [];
+    const parts = /<!--|<[/!?]?[\w:.-]+|>|"[^"]*"|'[^']*'|[\w:.-]+/g;
+    while (spans.length < MAX_SPANS) {
+      if (comment) {
+        const start = parts.lastIndex, end = line.indexOf("-->", start);
+        spans.push([start, end < 0 ? line.length : end + 3, "comment", 0]);
+        if (end < 0) break;
+        comment = false;
+        parts.lastIndex = end + 3;
+      }
+      const m = parts.exec(line);
+      if (!m) break;
+      const s = m[0];
+      if (s === "<!--") {
+        parts.lastIndex = m.index;
+        comment = true;
+      } else if (s.startsWith("<")) {
+        tag = true;
+        spans.push([m.index, parts.lastIndex, "keyword", 0]);
+      } else if (s === ">") tag = false;
+      else if (tag) spans.push([m.index, parts.lastIndex, /^["']/.test(s) ? "string" : "variable", 0]);
+    }
+    yield spans;
+  }
+}
+
 export function* initialTokens(path, lines, startRow = 0, knownTypes = null) {
-  const python = /\.py[wi]?$/i.test(path), lua = /\.lua$/i.test(path);
+  const lang = language(path), python = lang === "py";
+  if (lang === "md") return yield* markdownTokens(lines, startRow);
+  if (lang === "html" || lang === "xml") return yield* markupTokens(lines, startRow);
+  const hash = hashComments.has(lang), dash = lang === "lua" || lang === "sql";
+  const css = lang === "css" || lang === "scss" || lang === "less";
+  const config = lang === "json" || lang === "ini" || lang === "yaml";
+  if (plainFiles.has(lang)) {
+    for (let row = startRow; row < lines.length; row++) yield [];
+    return;
+  }
   const scopes = [{ indent: -1, names: new Map() }];
   const typeNames = knownTypes ?? new Set();
   if (python && !knownTypes) {
@@ -76,6 +182,26 @@ export function* initialTokens(path, lines, startRow = 0, knownTypes = null) {
   let terminator = "", blockKind = "", depth = 0;
   for (let row = startRow; row < lines.length; row++) {
     const line = lines[row];
+    if (lang === "ignore" || lang === "attributes") {
+      yield patternTokens(line, lang === "attributes");
+      continue;
+    }
+    if (lang === "diff") {
+      const kind = /^(diff |--- |\+\+\+ )/.test(line) ? "keyword" : line.startsWith("@@") ? "control"
+        : line[0] === "+" ? "number" : line[0] === "-" ? "string" : null;
+      yield kind ? [[0, line.length, kind, 0]] : [];
+      continue;
+    }
+    if (lang === "commit" || lang === "rebase") {
+      const action = lang === "rebase" && /^\w+/.exec(line);
+      yield line.startsWith("#") ? [[0, line.length, "comment", 0]]
+        : action ? [[0, action[0].length, "keyword", 0]] : [];
+      continue;
+    }
+    if (lang === "ini" && /^\s*[;\[]/.test(line)) {
+      yield [[0, line.length, line.trimStart()[0] === ";" ? "comment" : "variable", 0]];
+      continue;
+    }
     const spans = [], importFrom = python && /^\s*from\s/.test(line);
     const indent = line.search(/\S/), statement = python && !terminator && !depth && indent >= 0 && line[indent] !== "#";
     if (statement) {
@@ -103,19 +229,23 @@ export function* initialTokens(path, lines, startRow = 0, knownTypes = null) {
       if (end) spans.push([0, end, blockKind, 0]);
       token.lastIndex = end;
     }
-    while ((m = token.exec(line))) {
+    while (spans.length < MAX_SPANS && (m = token.exec(line))) {
       const word = m[0], start = m.index;
       let end = token.lastIndex, role, symbol = 0;
-      if ((python && word === "#") || (!python && word === "//") || (lua && word === "--")) {
+      if ((hash && word === "#") || (!hash && word === "//") || (dash && word === "--")) {
         spans.push([start, line.length, "comment", 0]); break;
       }
-      if ((!python && word === "/*") || word === '"' || word === "'" || word === "`"
+      if ((!hash && word === "/*") || word === '"' || word === "'" || word === "`"
           || (python && (word === "'''" || word === '"""'))) {
         blockKind = word === "/*" ? "comment" : "string";
         terminator = word === "/*" ? "*/" : word;
         end = endBlock(end);
         if (terminator.length === 1 && terminator !== "`" && !line.endsWith("\\")) terminator = "";
-        role = blockKind; token.lastIndex = end;
+        role = config && /^\s*[:=]/.test(line.slice(end)) ? "variable" : blockKind;
+        token.lastIndex = end;
+      } else if (css && word === "#") {
+        const hex = /^[0-9a-f]{3,8}\b/i.exec(line.slice(end));
+        if (hex) { end += hex[0].length; token.lastIndex = end; role = "string"; }
       } else if ("()[]{}".includes(word)) {
         const open = "([{".includes(word);
         if (!open) {
@@ -132,7 +262,17 @@ export function* initialTokens(path, lines, startRow = 0, knownTypes = null) {
       } else if (/^\d/.test(word)) {
         role = "number";
       } else if (ident.test(word)) {
-        if ((python ? pyControl : otherControl).has(word)) role = "control";
+        if (lang === "sql") {
+          if (sqlKeywords.has(word.toLowerCase())) role = "keyword";
+          else if (/^\s*\(/.test(line.slice(end))) role = "function";
+        } else if (css) {
+          role = !depth ? "string.escape" : "variable";
+        } else if (lang === "dockerfile") {
+          if (!previous || /^as$/i.test(word)) role = "keyword";
+        } else if (config) {
+          if (/^(?:true|false|null)$/i.test(word)) role = "keyword";
+          else role = /^\s*[:=]/.test(line.slice(end)) ? "variable" : "string";
+        } else if ((python ? pyControl : otherControl).has(word)) role = "control";
         else if ((python ? pyKeywords : otherKeywords).has(word)) role = "keyword";
         else {
           symbol = 1;

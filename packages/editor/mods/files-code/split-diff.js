@@ -74,30 +74,33 @@ function wrap(side, columns) {
 
 export function wrapRows(rows, columns) {
   const items = [], starts = [];
-  for (const row of rows) {
+  for (const [index, row] of rows.entries()) {
     const left = wrap(row.left, columns), right = wrap(row.right, columns);
     starts.push(items.length);
-    for (let i = 0; i < Math.max(left.length, right.length); i++)
-      items.push({ row, first: !i, left: left[i], right: right[i] });
+    let leftAt = 0, rightAt = 0;
+    for (let i = 0; i < Math.max(left.length, right.length); i++) {
+      items.push({ row, index, first: !i, left: left[i], right: right[i], leftAt, rightAt });
+      leftAt += left[i]?.length ?? 0;
+      rightAt += right[i]?.length ?? 0;
+    }
   }
   return { items, starts };
 }
 
-function tokens(file, text) {
-  if (/\.(md|mdx|markdown)$/i.test(file)) {
-    if (/^#{1,6} /.test(text)) return [[0, text.length, "heading"]];
-    return Array.from(text.matchAll(/\*\*[^*]+\*\*|`[^`]+`|https?:\/\/[^\s)]+|\[[^\]]+\]/g),
-      m => [m.index, m.index + m[0].length, m[0][0] === "*" ? "heading" : m[0][0] === "h" ? "link" : "code"]);
-  }
-  if (/\.(txt|log|csv)$/i.test(file)) return [];
-  return initialTokens(file, [text]).next().value;
-}
-
-function coloredLine(item, side, file, colors) {
+// Color logical lines before clipping to a wrapped row. A small window on
+// each side keeps Markdown fences and block comments across nearby changes.
+function coloredLine(item, side, file, colors, rows) {
   const text = item[side];
   if (!text) return [];
-  item.colors ??= {};
-  const spans = item.colors[side] ??= tokens(file, text);
+  const line = item.row[side], offset = side === "left" ? item.leftAt : item.rightAt;
+  if (!line.spans) {
+    const batch = rows.slice(Math.max(0, item.index - 48), item.index + 32).map(row => row[side]).filter(Boolean);
+    const lexer = initialTokens(file, batch.map(row => row.value));
+    for (const row of batch) {
+      const spans = lexer.next().value;
+      row.spans ??= spans;
+    }
+  }
   const result = [];
   let from = 0;
   const add = (end, color) => {
@@ -106,7 +109,12 @@ function coloredLine(item, side, file, colors) {
     result.push(color ? div().text_color(color).child(value) : value);
     from = end;
   };
-  for (const [a, b, kind] of spans) { add(a); add(b, colors[kind]); }
+  for (const [a, b, kind] of line.spans) {
+    if (b <= offset) continue;
+    if (a >= offset + text.length) break;
+    add(a - offset);
+    add(Math.min(b - offset, text.length), colors[kind]);
+  }
   add(text.length);
   return result;
 }
@@ -206,7 +214,7 @@ export class SplitDiff {
         .child(div().w(15).flex_none().text_color(left ? t.ansi1 : t.ansi2)
           .child(changed && item.first ? (left ? "−" : "+") : ""))
         .child(h_flex().min_w(0).flex_1().overflow_hidden().whitespace_nowrap()
-          .children(coloredLine(item, side, file, colors)));
+          .children(coloredLine(item, side, file, colors, data.rows)));
     };
     const rows = this.items;
     const row = item => {

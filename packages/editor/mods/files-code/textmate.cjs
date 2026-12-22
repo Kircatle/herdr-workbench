@@ -86,7 +86,10 @@ async function highlight() {
   const grammar = await registry.loadGrammar(baseScope), palette = registry.getColorMap();
   let state = tm.INITIAL, depth = 0;
   const rows = source.split("\n").map(line => {
-    const {tokens,ruleStack} = grammar.tokenizeLine2(line,state,80);
+    const {tokens,ruleStack,stoppedEarly} = grammar.tokenizeLine2(line,state,80);
+    // A time-limited row may contain only the default foreground. Leave it
+    // to the local lexer instead of caching an incomplete set of colors.
+    if (stoppedEarly) return null;
     state = ruleStack;
     const row = [];
     for (let i=0; i<tokens.length; i+=2) {

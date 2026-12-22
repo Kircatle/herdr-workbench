@@ -4,7 +4,7 @@ import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, Editor } from "gpui-base";
 import { spaces, panes, focused, exec, home, pickFolder, readTextFile, watchFolder, theme, settings, window, checking, nextCommand, props, run, shared, setShared } from "herdr";
 
-import { absolute, canResolve, cursorPosition, definition, LanguageService, pythonProject, sourceTokens } from "./navigation.js";
+import { absolute, canResolve, cursorPosition, definition, grammarTokens, LanguageService, pythonProject } from "./navigation.js";
 
 import { languageOptions, pinnedServer, ServerPicker } from "./server-picker.js";
 import { FileEdit, diskText, editorText, readDraft } from "./edit.js";
@@ -72,6 +72,44 @@ const jumpHistories = new Map();
 let pendingJump = null;
 // One-shot handoff from the tree to the new pane. File contents stay in memory.
 let readyFile = null;
+
+function languageChanged(rich) {
+  return (rich.selectionKey && rich.pinned !== pinnedServer(rich.selectionKey)) ||
+    (rich.envKey && rich.interpreter !== (shared("files-code.pythonEnvironments")?.[rich.envKey]?.interpreter ?? null));
+}
+
+// Replacing the preview tab destroys its view. Hand the last clean render
+// to the next view only after it has read and checked the document again.
+const recentPreviews = new Map();
+const previewBudget = 1000000;
+
+function rememberPreview(key, rich) {
+  if (rich.source.length > 400000 || rich.lines.length > 20000) return;
+  const data = rich.snapshot();
+  // Budget for the row indexes and token arrays as well as the source.
+  // Count spans by row length so even dense files cost one pass over rows.
+  let weight = data.source.length + 16 * data.lines.length;
+  for (const rows of [data.tokens, data.semantic, data.fallback, data.runCache])
+    for (const row of rows) if (row) weight += 4 * row.length;
+  if (weight > previewBudget) return;
+  recentPreviews.delete(key);
+  recentPreviews.set(key, { data, weight });
+  let total = 0;
+  for (const entry of recentPreviews.values()) total += entry.weight;
+  for (const [oldest, entry] of recentPreviews) {
+    if (recentPreviews.size <= 12 && total <= previewBudget) break;
+    total -= entry.weight;
+    recentPreviews.delete(oldest);
+  }
+}
+
+function takePreview(key, source) {
+  const cached = recentPreviews.get(key)?.data;
+  if (!cached) return;
+  recentPreviews.delete(key);
+  if (cached.source === source && !languageChanged(cached)) return cached;
+}
+
 const inside = (path, parent) => path === parent || path.startsWith(parent + "/");
 const parentOf = path => path.slice(0, Math.max(0, path.lastIndexOf("/")));
 
@@ -363,7 +401,6 @@ export default class Files extends View {
     if (props()?.serverPicker && !checking()) { this.serverMenu = new ServerPicker(props().serverPicker, cx); return; }
     this.saved = new Map();
     this.entries = new Map(); this.folders = new Set(); this.pending = new Set(); this.gitTree = new GitTree();
-    this.tokenCache = new Map();
     this.handle = cx.focus_handle();
     this.document = props()?.file ? props() : null;
     if (!this.document) this.actions = new TreeActions(this);
@@ -817,12 +854,19 @@ export default class Files extends View {
     this.find.open(cx);
   }
 
+  releaseDocument(keepDraft) {
+    const { edit, rich, previewKey } = this;
+    if (previewKey && rich && !rich.closed && edit && !edit.dirty && !edit.saving && edit.base === rich.source)
+      rememberPreview(previewKey, rich);
+    edit?.release(keepDraft); this.edit = null;
+    rich?.release(); this.rich = null;
+  }
+
   show(path, cx, target = null, discard = false, initial = null) {
     this.find?.release(); this.find = null;
     this.languageReady = false; this.server = null; this.languageError = null;
     this.completion?.dismiss(); this.completion = null;
-    this.edit?.release(!discard); this.edit = null;
-    this.rich?.release(); this.rich = null; this.plain = false;
+    this.releaseDocument(!discard); this.plain = false;
     const request = this.openRequest = {};
     this.lookup = null; this.message = null;
     this.file = path; this.fileError = null;
@@ -857,7 +901,12 @@ export default class Files extends View {
         target = jump.target;
         pendingJump = null;
       }
-      this.rich = new SourcePreview(this, this.source, target);
+      const projectFile = /\.py[wi]?$/i.test(path)
+        ? fileIndex()[this.paneId]?.projectFile ?? this.document?.file ?? path : null;
+      this.previewKey = JSON.stringify([on, root, path, projectFile, settings().dark]);
+      const cached = !draft && takePreview(this.previewKey, this.source);
+      this.rich = new SourcePreview(this, this.source, target, cached);
+      this.rich.projectFile = projectFile;
       this.completion = new CompletionMenu(this, cx);
       this.rich.git = new DocumentGit(this.rich, this.edit.path, on);
       this.rich.git.refresh(cx);
@@ -874,12 +923,15 @@ export default class Files extends View {
   refreshLanguageServer(cx) {
     const rich = this.rich, path = this.edit.path;
     if (rich.readingConfig) return;
+    // TextMate uses the desktop grammars. Only Python needs the project's
+    // interpreter before it can start its syntax helper.
+    if (!this.languageReady && !rich.python) this.highlight(cx, "tokens");
     rich.readingConfig = true;
     cx.spawn(async cx => {
       let server = null, info = null, error = null;
       try {
-        if (/\.py[wi]?$/i.test(path) && rich.pythonRoot === undefined)
-          rich.pythonRoot = await pythonProject(this.root, this.on, fileIndex()[this.paneId]?.projectFile ?? this.document?.file ?? this.file);
+        if (rich.python && rich.pythonRoot === undefined)
+          rich.pythonRoot = await pythonProject(this.root, this.on, rich.projectFile);
         const list = await languageOptions({ root: this.root, on: this.on, file: path, pythonRoot: rich.pythonRoot },
           rich.discoveryCache ??= {});
         rich.selectionKey = list?.key;
@@ -904,11 +956,15 @@ export default class Files extends View {
       rich.serverInfo = info;
       this.publishLanguage();
       const key = JSON.stringify([server, error]);
-      if (rich.configKey === key) { rich.service?.keepWarm(); return; }
+      if (this.languageReady && rich.configKey === key) { rich.service?.keepWarm(); return; }
       if (this.languageReady) {
         this.completion.dismiss(cx); this.lookup = null; this.message = null;
         this.cancelReferences();
-        rich.dismiss(cx); rich.cache.clear(); rich.semantic = []; rich.runCache = [];
+        rich.dismiss(cx); rich.cache.clear();
+      }
+      if (rich.configKey && rich.configKey !== key) {
+        rich.semantic = []; rich.runCache = []; delete rich.completed.semantic;
+        if (rich.python) { rich.tokens = []; delete rich.completed.tokens; }
       }
       rich.configKey = key; rich.semanticSupported = undefined;
       this.server = server; this.languageError = error; this.languageReady = true;
@@ -919,7 +975,8 @@ export default class Files extends View {
       this.completion.retryAfter = 0;
       this.completion.run(cx);
       if (this.lookup?.waiting) this.runLookup(cx);
-      this.enrich(cx);
+      if (rich.python) this.highlight(cx, "tokens");
+      this.highlight(cx, "semantic");
       cx.notify();
     });
   }
@@ -954,43 +1011,53 @@ export default class Files extends View {
   }
 
   enrich(cx) {
+    this.highlight(cx, "tokens");
+    this.highlight(cx, "semantic");
+  }
+
+  // Each layer can paint and catch up with edits while the other is busy.
+  highlight(cx, layer) {
     const rich = this.rich;
-    if (!rich || !this.languageReady) return;
-    if (rich.analyzing) { rich.analyzeAgain = true; return; }
+    const semantic = layer === "semantic";
+    if (!rich || rich.closed || (rich.python && !this.languageReady)) return;
+    if (semantic && (!rich.service || rich.semanticSupported === false)) return;
     const dark = settings().dark, { root, on, file } = this;
-    // Bound the external analysis, while the editor always owns the entire file.
-    const limit = Math.max(400000, this.edit.state.selected_range().end + 2000);
-    const snapshot = this.source, source = snapshot.slice(0, limit), server = this.server;
-    const configKey = rich.configKey;
-    const key = JSON.stringify([on, root, file, dark, configKey]);
-    const cached = this.tokenCache.get(key);
-    if (cached?.source === source) {
-      rich.setTokens(cached.rows, source, cached.semantic);
-      if (Date.now() - cached.time < 60000) return;
+    const configKey = semantic || rich.python ? rich.configKey : null;
+    const key = JSON.stringify([layer, on, root, file, dark, configKey]);
+    const snapshot = this.source;
+    const pending = rich.analyses[layer];
+    if (pending) {
+      if (pending.snapshot !== snapshot || pending.key !== key) pending.again = true;
+      return;
     }
-    const dirty = this.edit.dirty;
-    rich.analyzing = true;
+    // The grammar helper reads a bounded prefix. LSP offsets refer to the
+    // whole document, but we only display complete lines within that prefix.
+    const limit = Math.max(400000, this.edit.state.selected_range().end + 2000);
+    const source = snapshot.slice(0, limit), server = this.server;
+    const done = rich.completed[layer];
+    if (done?.key === key && done.length >= source.length && Date.now() - done.time < 60000) return;
+    const dirty = this.edit.dirty, service = rich.service;
+    const job = rich.analyses[layer] = { snapshot, key };
     cx.spawn(async cx => {
       try {
-        const semantic = rich.canNavigate && !this.languageError && rich.semanticSupported !== false;
-        const info = await sourceTokens(root, on, file, source, dark, dirty, server, snapshot, semantic, rich.service);
-        if (this.rich !== rich || this.source !== snapshot || rich.configKey !== configKey) return;
-        rich.semanticSupported = info.supported;
-        rich.setTokens(info.rows, source, info.semantic);
-        if (source.length <= 100000) {
-          this.tokenCache.delete(key);
-          if (this.tokenCache.size >= 10) this.tokenCache.delete(this.tokenCache.keys().next().value);
-          this.tokenCache.set(key, { source, rows: info.rows, semantic: info.semantic, time: Date.now() });
-        }
+        const result = semantic ? await service.query({ mode: "tokens", text: snapshot })
+          : await grammarTokens(root, on, file, source, dark, dirty, server);
+        if (this.rich !== rich || rich.closed || this.source !== snapshot ||
+            ((semantic || rich.python) && rich.configKey !== configKey)) return;
+        if (semantic && result === null) rich.semanticSupported = false;
+        // A missing provider is also a completed check. Avoid retrying it
+        // on every tab switch or repainting an already empty layer.
+        const rows = result === null ? [] : semantic ? result : result?.source === source ? result.rows : null;
+        if (!rows) return;
+        rich.completed[layer] = { key, length: source.length, time: Date.now() };
+        if (!rows.length && !rich[layer].length) return;
+        rich.setTokens(layer, rows, source);
         cx.notify();
       } catch {
-        // The local lexer also works when a language service is unavailable.
+        // Leave the local lexer and the other layer intact.
       } finally {
-        rich.analyzing = false;
-        if (rich.analyzeAgain && this.rich === rich && !rich.analysisDelay) {
-          rich.analyzeAgain = false;
-          this.enrich(cx);
-        }
+        delete rich.analyses[layer];
+        if (job.again && this.rich === rich && !rich.analysisDelay) this.highlight(cx, layer);
       }
     });
   }
@@ -1168,7 +1235,7 @@ export default class Files extends View {
         localStorage.setItem(this.resumeKey, this.file);
       else localStorage.removeItem(this.resumeKey);
     }
-    this.edit?.release(true); this.rich?.release();
+    this.releaseDocument(true);
   }
 
   back(cx) {
@@ -1339,9 +1406,7 @@ export default class Files extends View {
     }
     if (this.searchBridge) return div();
     if (this.serverMenu) return this.serverMenu.render(theme());
-    if (this.rich?.selectionKey && this.rich.pinned !== pinnedServer(this.rich.selectionKey)) this.refreshLanguageServer(cx);
-    if (this.rich?.envKey && this.rich.interpreter !==
-        (shared("files-code.pythonEnvironments")?.[this.rich.envKey]?.interpreter ?? null)) this.refreshLanguageServer(cx);
+    if (this.rich && languageChanged(this.rich)) this.refreshLanguageServer(cx);
     if (this.document) {
       if (!this.paneId && !checking()) { this.bindDocument(); this.publishFile(); this.publishBufferMark(); this.publishLanguage(); }
       if (this.treeNavigation) {

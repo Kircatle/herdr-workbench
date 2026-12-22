@@ -11,6 +11,8 @@ const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 const MARK_WIDTH = 12;
 // The same pane can replace its preview without resizing the scroll target.
 let nextJumpId = 0;
+// Fill tall windows on the first frame, before the new pane reports its size.
+let lastPreviewHeight = 500;
 const navigationModifier = e => window()?.platform === "macos" ? e.modifiers.platform : e.modifiers.control;
 const wideLetters = /[\p{Ideographic}\p{Script=Hangul}\p{Script=Hiragana}\p{Script=Katakana}\uFF01-\uFF60]/gu;
 const wideLetter = new RegExp(wideLetters.source, "u");
@@ -63,29 +65,43 @@ export class SourcePreview {
     this.keysBound = true;
   }
 
-  constructor(owner, source, pos) {
+  constructor(owner, source, pos, cached) {
     this.owner = owner;
+    owner.previewHeight ??= lastPreviewHeight;
     this.canNavigate = canResolve(owner.file);
     this.python = /\.py[wi]?$/i.test(owner.file);
     this.scroll = ScrollHandle.new();
+    this.analyses = {};
     this.revealEdge = 0;
     this.first = 0;
     this.cache = new Map();
     this.anchor = this.end = 0;
-    this.update(source);
+    if (cached) Object.assign(this, cached);
+    else this.update(source);
     if (pos) this.reveal(pos);
   }
 
-  setTokens(rows, source, semantic) {
-    // A bounded analysis can stop in the middle of a line.
-    this.tokens = source.length === this.source.length ? rows : rows.slice(0, -1);
-    this.semantic = source.length === this.source.length ? semantic : semantic.slice(0, source.split("\n").length - 1);
+  // Transfer just the display data. A new pane owns its input, selection,
+  // scroll handle, service and pending work. Bound the cached viewport too.
+  snapshot() {
+    const { source, lines, starts, widths, widthSample, tokens, semantic, completed, runColors,
+      discoveryCache, configKey, selectionKey, pinned, envKey, interpreter } = this;
+    return { source, lines, starts, widths, widthSample, tokens, semantic, completed, runColors,
+      discoveryCache: { ...discoveryCache }, configKey, selectionKey, pinned, envKey, interpreter,
+      fallback: this.fallback.slice(0, 128), runCache: this.runCache.slice(0, 128) };
+  }
+
+  setTokens(layer, rows, source) {
+    // A bounded analysis can stop in the middle of a line. Use the local
+    // lexer there and keep the other layer, whichever one arrived first.
+    this[layer] = source.length === this.source.length ? rows : rows.slice(0, this.rowAt(source.length));
     this.runCache = [];
   }
 
   update(source, cx) {
     this.dismiss(cx);
     this.cache.clear();
+    this.completed = {};
     this.hot = null;
     const old = this.lines ?? [], lines = source.split("\n");
     const limit = Math.min(old.length, lines.length);
@@ -610,7 +626,7 @@ export class SourcePreview {
   }
 
   lex(i) {
-    if (!this.canNavigate || this.tokens[i] || this.fallback[i]) return;
+    if (this.tokens[i] || this.fallback[i]) return;
     // A jump can land thousands of lines beyond the last painted row.
     if (!this.lexer || i < this.nextLexRow || i - this.nextLexRow > 500) {
       this.nextLexRow = Math.max(0, i - 80);
@@ -729,6 +745,7 @@ export class SourcePreview {
           this.focusAfterLayout(cx);
         }
         const h = Math.max(1,Math.round(size.height / z));
+        lastPreviewHeight = h;
         // The pane can keep the same size when navigation replaces the preview.
         if (h !== this.owner.previewHeight) { this.owner.previewHeight = h; this.syncScroll(cx); cx.notify(); }
       })

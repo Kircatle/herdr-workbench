@@ -11,6 +11,7 @@
 - **Git marks.** Modified files show an amber **M**. Untracked files show a green **U**, which changes to **A** when you stage them. Deleted files show a red **D** and conflicts show a red **!**. Git-ignored names appear dimmed.
 - **Folders.** A colored name and a dot on the right show changes inside a folder, even when collapsed. Red takes priority over green, then amber. The tree keeps the VS Code icons and shows the current branch above the files.
 - **Preview or keep.** A click opens the file in a preview tab, in italics, which the next click reuses. Double-click it, start editing, or drag it to the tab bar to keep its tab. A file that is already open gets its tab selected instead.
+- **Reopening files.** The editor checks the file on disk and reuses the line layout and highlighting when the text matches. It keeps up to 12 recent previews in memory, subject to a size limit. Unsaved drafts are handled separately.
 - **New, rename, delete.** Right-click for New file, New folder, Rename, Copy path and Delete. Delete asks first, and says so when a folder's contents go with it.
 - **Move.** Drag a file onto a folder and confirm.
 - **Limits.** The tree lists up to 500 entries per folder and 5,000 in all.
@@ -55,7 +56,7 @@ Results depend on the [language tools](#language-servers) selected for **F12**. 
 
 - **Save** with **Save**, **Ctrl+S** or **Cmd+S**. A save is refused when the file changed on disk after you opened it, so nothing written elsewhere is lost.
 - **Drafts.** Closing a tab keeps its unsaved text, and the editor restores it the next time you open the file.
-- **Highlighting.** TextMate highlighting uses Node.js and grammars from a local VS Code or Cursor installation. The helper searches macOS application bundles and `/usr/share/{code,cursor}/resources/app` on Linux. Native Windows editor folders are outside its search paths.
+- **Highlighting.** Symbol view colors the visible lines as the file opens. TextMate or the Python helper refines those colors in the background, independently of the language server. TextMate uses Node.js and grammars from a local VS Code or Cursor installation. The helper searches macOS application bundles and `/usr/share/{code,cursor}/resources/app` on Linux. Native Windows editor folders are outside its search paths.
 - **Go to definition.** Put the cursor on a symbol and press **F12** or click **Go to Definition**. A definition in another file opens in its own tab, or selects that file's tab if it is open. **Ctrl+Minus** or **Alt+Left** returns to the previous position. Repeat to retrace earlier jumps.
 - **Hover.** In **Symbol view**, hover over a symbol to see its highlighted signature and documentation. Scroll inside the card to read long parameter descriptions. **Text view** switches to plain text.
 - **Semantic colors.** Semantic tokens from the language server color identifiers over the file's syntax highlighting.

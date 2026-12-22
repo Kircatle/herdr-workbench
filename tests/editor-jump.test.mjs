@@ -10,7 +10,7 @@ test("only the matching tab takes the destination on its first paint", () => {
   const space = { id: "space", tabs: [] };
   const { Files } = functionsFrom(new URL("main.js", folder), {
     View: class {}, focused: () => ({ space: space.id, pane: "selected" }),
-    panes: () => [], spaces: () => [space], shared: () => ({}), readDraft: () => null,
+    panes: () => [], spaces: () => [space], shared: () => ({}), readDraft: () => null, settings: () => ({ dark: true }),
     absolute: (base, file) => base + "/" + file, pathKey: path => path,
     run: command => assert.equal(command, "tab.new"),
     FileEdit: class {
