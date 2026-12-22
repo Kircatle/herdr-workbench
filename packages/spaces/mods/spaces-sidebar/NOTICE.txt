@@ -1,0 +1,14 @@
+Herdr Power Tools
+Copyright 2026 Stefano Ginella
+
+The Spaces Sidebar code, icons and parts of tests/spaces.test.mjs come from
+https://github.com/stefanoginella/herdr-powertools/tree/1453adf04e4aeb2508a10035209891725ee2da5e/packages/spaces-sidebar
+under the Apache License, Version 2.0 (LICENSE.txt).
+
+The upstream main.js is a modified copy of Herdr's spaces mod with parts
+of sheet-side. Its shortcut.js comes from sheet-side. Herdr
+(https://herdr.dev) uses the Apache License, Version 2.0.
+
+Workbench changes main.js and menu.js to open the space-new and remote
+pickers from the sidebar, machine rows and context menus. Folder actions
+still file the exact space returned by Herdr.

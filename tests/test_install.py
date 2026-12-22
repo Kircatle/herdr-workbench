@@ -116,6 +116,15 @@ class InstallTests(unittest.TestCase):
         # The menus open these dialogs on demand, outside the layout tree.
         required = (used - {"workspace-chrome"}) | {"new-menu-code", "space-new", "remote"}
         self.assertEqual({p.name for p in (profile / "mods").iterdir()}, required)
+        spaces, = (b["content"] for b in blocks(layout) if b["id"] == "spaces")
+        self.assertEqual(spaces["mod"], "spaces-sidebar")
+        sidebar = profile / "mods/spaces-sidebar"
+        for entry in ("model.js", "menu.js", "naming.js", "appearance.js", "marks.js",
+                      "stacks.js", "site.svg", "devcontainer.svg", "LICENSE.txt", "NOTICE.txt"):
+            self.assertTrue((sidebar / entry).is_file(), entry)
+        commands = {item["command"] for item in read_json(sidebar / "mod.json")["palette"]}
+        self.assertEqual(commands, {"spaces-sidebar.new-folder", "spaces-sidebar.fold-all",
+                                    "spaces-sidebar.unfold-all"})
         agents = profile / "mods/agents-limits"
         for entry in ("unread.js", "attention.js", "agent-pins.js", "agent-menu.js", "agent-row.js",
                       "read.svg", "unread.svg", "tasks.js", "task-data.js", "task-processes.mjs", "task_sources.py",
@@ -151,6 +160,7 @@ class InstallTests(unittest.TestCase):
             self.assertTrue((editor / entry).is_file(), entry)
         for helper in ("app-config.js", "external-apps.js"):
             self.assertEqual((editor / helper).read_bytes(), (search / helper).read_bytes())
+            self.assertEqual((editor / helper).read_bytes(), (sidebar / helper).read_bytes())
         for entry in ("search.js", "fieldkeys.js", "open.svg", "copy.svg", "LICENSE.txt", "NOTICE.txt"):
             self.assertTrue((search / entry).is_file(), entry)
         icons = (search / "project-icons.js").read_bytes()

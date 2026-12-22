@@ -182,7 +182,7 @@
                   "id": "spaces",
                   "type": "block",
                   "content": {
-                    "mod": "spaces-code"
+                    "mod": "spaces-sidebar"
                   },
                   "size": {
                     "weight": 1.1821566

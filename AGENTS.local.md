@@ -43,12 +43,20 @@ from `mods/files-code/assets/vscode-icons/`.
   receive the remote path as text.
 - New space on this computer asks where (`mods/space-new`): Home (Enter),
   Open folder…, New folder…, Folder for a remote machine… (opens `remote`).
-  Wired from `cmd-n` (keys.json), `spaces-code` (clone of `spaces`, used by the
+  Wired from `cmd-n` (keys.json), `spaces-sidebar` (used by the
   code-files layout: the Spaces header + and This computer's + open space-new;
   another machine's + and New space there open `remote` for that machine with
   `there: true`) and `new-menu-code` (clone of `new-menu`, opened by code-tabs' +).
 - Codex's sandbox blocks `hc` (it talks to the local herdr-core): approve it when
   Codex asks, or run that Codex without the sandbox.
+
+## Spaces Sidebar
+
+The `spaces` block uses `spaces-sidebar` from Herdr Power Tools. Keep
+`newSpace(machine)` in `menu.js` and its calls in the menu and `main.js`
+when updating. A folder’s + and **New space here** use `newSpaceIn` to
+file the returned space ID. Keep `agents-limits` as the separate Agents
+list so it handles task discovery and publishes the agent order.
 
 ## Agent Usage
 

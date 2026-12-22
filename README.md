@@ -12,7 +12,7 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout: https://github.com/Kir
 
 The [recipe](RECIPE.md) covers all eleven mods and the `code-files` layout. If your Herdr profile lives elsewhere, use its path in the prompt. The agent can install from a plain clone without fetching the optional GigaCode submodule.
 
-**Access.** The mods read and edit projects, run local and remote commands, and read agent usage history. For eligible local Cursor sessions, the Agents panel uses macOS Keychain to query Cursor’s API. Skillshare checks for updates. The dashboard’s own online checks are opt-in. [Details](RECIPE.md#watch-out)
+**Access.** The mods read and edit projects, run local and remote commands, and read agent usage history. For eligible local Cursor sessions, the Agents panel uses macOS Keychain to query Cursor’s API. Spaces checks for Docker Compose and DDEV projects on connected machines. Skillshare checks for updates. The dashboard’s own online checks are opt-in. [Details](RECIPE.md#watch-out)
 
 ![Herdr Workbench showing planner.py above three passing tests, with usage forecasts, spaces and agents on the right.](preview.png)
 
@@ -30,7 +30,7 @@ Each feature has a page with everything it does.
 |---|---|---|
 | [Editor](docs/editor.md) | A file tree, project search and replace, language tools and inline Git change review | `files-code`, `project-search` |
 | [Tab Bar](docs/tab-bar.md) | Files, terminals and agents in one row, closing in bulk, and the **+** menu | `code-tabs`, `new-menu-code` |
-| [Spaces](docs/spaces.md) | Spaces by machine, worktrees under their checkout, and unusual branch state | `spaces-code` |
+| [Spaces](docs/spaces.md) | Project folders, worktrees, agent counts and container controls | `spaces-sidebar` |
 | [New Space and Remote Machines](docs/remote.md) | Open a folder on this computer or on an SSH machine | `space-new`, `remote` |
 | [Agents and Limits](docs/agents.md) | Agents by urgency, with the usage left for Codex and Cursor | `agents-limits` |
 | [Agent Usage](docs/agents.md#agent-usage) | Quota forecasts above Spaces and a dashboard by project, machine and model | `agent-usage` |
@@ -79,13 +79,13 @@ The `code-files` layout puts them together: the Files panel on the left, the tab
 
 ### Spaces
 
-**Where every project stands.** Spaces are grouped by machine, and worktrees sit under their checkout. A space shows its branch only when it isn't `main` or `master`, with the commits ahead and behind.
+**Group projects by machine and folder.** Right-click a space and choose **New folder…**. Drag related spaces into it. Worktrees follow their checkout, and keyboard navigation follows the new order.
 
-<img src="docs/screenshots/mod-spaces-code.png" alt="Spaces grouped by machine: Trailhead with its elevation-profile worktree nested below it, trail-map on branch offline-tiles two commits ahead and one behind, and an api space on the build-box machine." width="360">
+<img src="packages/spaces/preview.png" alt="Trailhead with a nested worktree and agent counts, plus a folded Field notes folder with two spaces and an attention dot." width="360">
 
-- **Machines:** a connection dot, a **+** for a new space there, and the login command when a machine needs one.
-- **Order:** drag a space to reorder it, and right-click it for its menu.
-- **The rail:** narrow the sidebar and the list becomes numbered cells.
+- Click **+** beside a machine to choose a directory. A folder’s **+** starts a space in that machine’s home directory and files it in the group.
+- Badges count agents. Folded folders still flag waiting agents and unread replies.
+- Hover over a container button to see which stacks a click will start or stop. Right-click a space for individual stack actions or **Color & Icon…**.
 
 [Everything about spaces](docs/spaces.md)
 
@@ -364,12 +364,15 @@ The installer uses `HERDR_APP_HOME` when set, then `$XDG_CONFIG_HOME/herdr-app`,
 
 After `git pull --ff-only`, run `git submodule update --init integrations/gigacode` if you use GigaCode. For a full install, repeat your installer command. For a gallery install, `--add` will stop at the existing names. Review the changes, update only your Workbench copies and merge any new shortcuts. Keep any local renames. Run the mod checks again.
 
+Upgrading from `spaces-code`? Copy `packages/spaces/mods/spaces-sidebar` into your profile’s `mods/` and set the `spaces` block’s `content.mod` to `spaces-sidebar` if you maintain a custom layout. The full installer makes this change in `code-files` and leaves the old mod available for other layouts.
+
 To switch back to Herdr’s default layout, run `herdr-app do layout.switch --name main`. The global key bindings apply across layouts. Restore entries from your saved `keys.json` if you want the previous shortcuts back.
 
 ### Dependencies and layout placement
 
 - Workbench was built against Herdr Desktop 0.1.21 and herdr-core 0.1.23 and tested on macOS. Linux desktop and native Windows installations still need end-to-end testing.
 - **Git and Python.** Install Git for the change marks. Several file operations and navigation helpers run `python3` by name. On Windows, check that `python3 --version` prints a version in a new terminal, even if you used `py -3` for the installer. The native Windows file tree also uses Windows PowerShell (`powershell.exe`).
+- **Spaces.** [Container discovery](docs/spaces.md#what-spaces-accesses) uses a Unix shell, `find`, Docker Compose and DDEV on the project machine. Starting a stack may pull images and run project code. You can use folders and Git without container tools.
 - **Project Search.** Install ripgrep (`rg`) on each machine that holds projects you search. Search runs Git and shell commands there and reads saved files. Replace writes directly to disk. Remote searches and edits use Herdr’s connection to that machine. Search makes no calls to an online search service.
 - **Highlighting and language servers.** TextMate highlighting needs Node.js and a local VS Code or Cursor. Completions, hover, definitions and references use the [language tools](docs/editor.md#language-servers) on the machine that holds the project.
 - **Skillshare.** Install and configure the Skillshare CLI on each machine where you use the [Skillshare panel](docs/skillshare.md). **Sync** applies changes to your tools. To publish changes to Git, open the source repository at the bottom of the panel.
@@ -384,7 +387,7 @@ Choose a package to add its features to another layout. Each recipe describes th
 | Package | Included mods |
 |---|---|
 | [Editor](packages/editor/RECIPE.md) | `files-code`, `project-search`, `code-tabs`, `new-menu-code`, `code-status` |
-| [Spaces](packages/spaces/RECIPE.md) | `spaces-code`, `space-new`, `remote` |
+| [Spaces](packages/spaces/RECIPE.md) | `spaces-sidebar`, `space-new`, `remote` |
 | [Agent Usage](packages/agent-usage/RECIPE.md) | `agent-usage`, `agents-limits` |
 | [Skillshare](packages/skillshare/RECIPE.md) | `skillshare` |
 
@@ -407,7 +410,7 @@ sh -c '
 | `project-search` | `files-code` for opening matches and file icons | `search` in `panel-body` and the [`search-commands` row](packages/editor/RECIPE.md#built-from) | the search bindings in [Editor’s keymap](packages/editor/keys.json) |
 | `code-tabs` | `new-menu-code`, `files-code` for icons | the `tabs` block | the `layout:code-files` section, under your layout's name |
 | `new-menu-code` | `code-tabs`, `space-new` | none: the tab bar's **+** opens it | |
-| `spaces-code` | `space-new`, `remote` | the `spaces` block | |
+| `spaces-sidebar` | `space-new`, `remote` | the `spaces` block | |
 | `space-new` | `remote` | none: a dialog | `cmd-n` in `global` |
 | `remote` | `space-new` | none: a dialog | `cmd-shift-n` in `global` |
 | `agents-limits` | | the `agents` block | `layout:code-files` in the [Agent Usage keymap](packages/agent-usage/keys.json), under your layout’s name |
@@ -415,7 +418,7 @@ sh -c '
 | `skillshare` | | `skillshare-toggle` after tabs and `skillshare-panel` before the sidebar | |
 | `code-status` | `files-code` | a new block along the bottom | |
 
-Set a block’s content to the mod, as in `{ "mod": "files-code" }`. For the status bar, add a block such as `{ "id": "status", "type": "block", "content": { "mod": "code-status" }, "size": { "px": 28 } }`. `code-tabs` shows and hides the nodes `panel` and `panel-body`, and `spaces-code` and `agents-limits` read the width of `sidebar`, so keep those ids. [code-files.json](layouts/code-files.json) shows the whole arrangement.
+Set a block’s content to the mod, as in `{ "mod": "files-code" }`. For the status bar, add a block such as `{ "id": "status", "type": "block", "content": { "mod": "code-status" }, "size": { "px": 28 } }`. `code-tabs` shows and hides the nodes `panel` and `panel-body`, and `spaces-sidebar` and `agents-limits` read the width of `sidebar`, so keep those ids. [code-files.json](layouts/code-files.json) shows the whole arrangement.
 
 The layout and six of the mods started as copies of Herdr's `main`, `files`, `tabs`, `new-menu`, `spaces`, `agents` and `workspace-status`, so they don't pick up changes Herdr makes to those later.
 
@@ -438,6 +441,8 @@ For a fork, update the GitHub URL in the install prompt to point at your own def
 The Files menu adapts [Stefano Ginella’s File Explorer](https://github.com/stefanoginella/herdr-powertools/tree/1453adf04e4aeb2508a10035209891725ee2da5e/packages/file-explorer). [Apache 2.0 license](packages/editor/mods/files-code/LICENSE.txt) · [Changes and credits](packages/editor/mods/files-code/NOTICE.txt)
 
 Workbench adapts [Stefano Ginella’s Project Search](https://github.com/stefanoginella/herdr-powertools/tree/304c7c7d6f9b4fb9772396ab18140cfa9ca62032/packages/project-search) for its file tree and editor. [Apache 2.0 license](packages/editor/mods/project-search/LICENSE.txt) · [Changes and credits](packages/editor/mods/project-search/NOTICE.txt)
+
+The Spaces panel adapts [Stefano Ginella’s Spaces Sidebar](https://github.com/stefanoginella/herdr-powertools/tree/1453adf04e4aeb2508a10035209891725ee2da5e/packages/spaces-sidebar). [Apache 2.0 license](packages/spaces/mods/spaces-sidebar/LICENSE.txt) · [Changes and credits](packages/spaces/mods/spaces-sidebar/NOTICE.txt)
 
 The Agents list adapts [Stefano Ginella’s Agents Sidebar](https://github.com/stefanoginella/herdr-powertools/tree/1453adf04e4aeb2508a10035209891725ee2da5e/packages/mark-agents-unread). [Apache 2.0 license](packages/agent-usage/mods/agents-limits/LICENSE.txt) · [Changes and credits](packages/agent-usage/mods/agents-limits/NOTICE.txt)
 

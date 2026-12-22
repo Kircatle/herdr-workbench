@@ -2,7 +2,7 @@
 //
 //   { address: { left } }   left: another pane has had the focus since the mark
 //
-// Workbench adaptation (NOTICE.txt). Only the agent list draws a marked idle agent as done. Herdr's own
+// The list draws a marked idle agent as done, and so does the spaces sidebar. Herdr's own
 // status doesn't change, so the tab bar and the sounds still treat it as idle. The list drops a mark once it has
 // served (settle() in main.js); the row's dot, its menu and the key command set and clear it.
 

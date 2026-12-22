@@ -17,7 +17,7 @@
 
 ## Return to an answer
 
-Click the hollow ring on an idle row or choose **Mark as unread** from its right-click menu. The filled dot moves the row into **Done** in priority order. Pins and space groups stay in place. Use the dot or **Mark as read** to undo it. A mark on the focused agent stays until you leave for another pane and return. Opening a menu leaves it intact. New activity clears it. These marks affect the Agents list only. Herdr keeps the original terminal status and notifications.
+Click the hollow ring on an idle row or choose **Mark as unread** from its right-click menu. The filled dot moves the row into **Done** in priority order. Pins and space groups stay in place. Use the dot or **Mark as read** to undo it. A mark on the focused agent stays until you leave for another pane and return. Opening a menu leaves it intact. New activity clears it. The [Spaces sidebar](spaces.md) also reflects unread answers on space badges and folded folders. Herdr keeps the original terminal status and notifications.
 
 In Workbench, **Cmd+Option+P** visits the agents waiting longest first, including helpers, then finished and marked replies from newest to oldest. **Cmd+Option+1–9** selects by list position. In the command palette, use **Go to Next Agent Needing Attention** or **Mark Agent Unread / Read** for the focused agent. The latter command is `agents-limits.toggle` if you want to bind it to a key.
 
