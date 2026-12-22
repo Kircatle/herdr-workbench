@@ -8,6 +8,7 @@ import { absolute, canResolve, cursorPosition, definition, grammarTokens, Langua
 
 import { languageOptions, pinnedServer, ServerPicker } from "./server-picker.js";
 import { FileEdit, diskText, editorText, readDraft } from "./edit.js";
+import { EditorMenu } from "./editor-menu.js";
 import { FileFind } from "./find.js";
 import { CompletionMenu } from "./completion.js";
 import { SourcePreview } from "./preview.js";
@@ -423,7 +424,7 @@ export default class Files extends View {
           this.edit?.state.focus();
           cx.notify();
         }
-        if (command === "focus") (this.rich?.references ? this.handle : this.edit?.state ?? this.handle).focus();
+        if (command === "focus") (this.editorMenu || this.rich?.references ? this.handle : this.edit?.state ?? this.handle).focus();
       }
     });
     if (this.document) {
@@ -867,6 +868,7 @@ export default class Files extends View {
   }
 
   releaseDocument(keepDraft) {
+    this.editorMenu = null;
     const { edit, rich, previewKey } = this;
     if (previewKey && rich && !rich.closed && edit && !edit.dirty && !edit.saving && edit.base === rich.source)
       rememberPreview(previewKey, rich);
@@ -995,6 +997,7 @@ export default class Files extends View {
 
   bufferChanged(value, cx) {
     if (value === this.source) return;
+    this.editorMenu = null;
     const previous = this.source;
     this.source = value;
     this.publishBufferMark();
@@ -1486,6 +1489,7 @@ export default class Files extends View {
         .on_window_mouse_move((e, cx) => this.dragMove(e, cx))
         .on_window_mouse_up("left", (_e, cx) => this.dragEnd(cx, true)))
       .on_key_down((e, cx) => {
+        if (this.editorMenu) return this.editorMenu.key(e, cx);
         if (this.find?.visible && e.key === "escape" && (this.find.focused || !this.completion?.items)) {
           cx.stop_propagation();
           return this.find.close(cx);
@@ -1562,7 +1566,7 @@ export default class Files extends View {
       .when(Boolean(this.completion?.notice), el => el.child(div().px(12).py(2).text_size(11)
         .text_color(t.muted).child(this.completion.notice)))
       .when(Boolean(this.file), el => el.child(this.edit
-        ? semantic ? this.rich.render(t, editor()) : v_flex().id("source-view").relative().flex_1().min_h(0)
+        ? (semantic ? this.rich.render(t, editor()) : v_flex().id("source-view").relative().flex_1().min_h(0)
           .on_size_change((size, cx) => {
             if (!this.completion) return;
             const zoom = settings().zoom || 1;
@@ -1574,7 +1578,9 @@ export default class Files extends View {
             if (window()?.platform === "macos" ? e.modifiers.platform : e.modifiers.control) this.jump(cx, "navigate");
           })
           .child(editor().flex_1().min_h(0))
-          .when(Boolean(this.completion?.items), el => el.child(this.completion.popup()))
+          .when(Boolean(this.completion?.items), el => el.child(this.completion.popup())))
+          .on_mouse_down("right", (e, cx) => EditorMenu.open(this, e, semantic, cx))
+          .when(Boolean(this.editorMenu), el => el.child(this.editorMenu.render(t)))
         : div().p(12).text_color(t.dim).child(this.fileError || "Loading file…")));
   }
 }

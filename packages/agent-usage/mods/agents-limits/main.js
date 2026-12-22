@@ -81,8 +81,8 @@ function openSpaceMenu(cx, spaceId) {
 export default class Agents extends View {
   init(_props, cx) {
     if (props()?.sortMenu || props()?.closeMenu) return;
-    // Opened by itself as a popup: a row's menu.
-    if (props()?.agentMenu) {
+    // Row popups and the layout's terminal menu don't run sidebar tasks.
+    if (props()?.agentMenu || props()?.tab === "pane") {
       this.other = new AgentMenu();
       this.other.init(cx);
       return;

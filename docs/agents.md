@@ -12,6 +12,8 @@
 - **Sub-agents** an agent started with `hc run` sit under it. Click the parent’s icon or chevron to fold them. A blocked helper opens the list automatically.
 - **Pinned agents** stay in a group of their own at the top. Pin from the row menu or on hover. Herdr saves the pin on the terminal with `hc label` so other clients see it too. If saving fails, the row moves back.
 - **Jump.** Click an agent to show its terminal. A sub-agent without a pane opens as a peek over the tab.
+- **Right-click an agent** to focus it, rename its pane, copy its terminal address or copy its working directory when available.
+- **Right-click inside a terminal** to copy selected text, paste, select all, search or manage that pane. If the program takes right-clicks, use **Shift+right-click** to open the menu and choose **Use Herdr Right-Click Menu** to switch back.
 - **Close.** An idle agent with a pane, no pin and no unread mark has a close button on hover and a **Close** menu item. Closing ends its terminal. The group menus still support closing Idle, Working or a space’s agents in bulk. They skip pinned and manually marked agents. Check the count before clicking.
 - **The rail.** **»** at the top folds the sidebar to a narrow rail and back to its width.
 

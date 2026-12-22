@@ -6,6 +6,103 @@ const mod = name => new URL("../packages/editor/mods/files-code/" + name, import
 const { GitTree } = functionsFrom(mod("git-tree.js"), {}, ["GitTree"]);
 const { absolute } = functionsFrom(mod("navigation.js"), {}, ["absolute"]);
 
+function codeEditor() {
+  const { cx } = events();
+  const calls = [];
+  cx.stop_propagation = () => {};
+  cx.read_from_clipboard = () => cx.text;
+  cx.write_to_clipboard = text => { cx.text = text; };
+  const host = {
+    settings: () => ({ zoom: 2 }), window: () => ({ platform: "macos" }),
+    canResolve: () => true, run: (name, args) => calls.push([name, args.pane]),
+    ScrollHandle: { new: () => ({ offset: () => ({ x: 10, y: 20 }) }) },
+  };
+  const { SourcePreview } = functionsFrom(mod("preview.js"), host, ["SourcePreview"]);
+  const { EditorMenu } = functionsFrom(mod("editor-menu.js"), host, ["EditorMenu"]);
+  let value = "top\nabc😀def", range = { start: 5, end: 10 };
+  const state = {
+    value: () => value, selected_range: () => range, set_selected_range: r => { range = { ...r }; },
+    replace(text) {
+      const { start, end } = range;
+      value = value.slice(0, start) + text + value.slice(end);
+      range = { start: start + text.length, end: start + text.length };
+    },
+    focus() {},
+  };
+  const owner = {
+    edit: { state, path: "/repo/example.js", save: () => calls.push("save") },
+    selected: () => true, paneId: "p", handle: { focus() {} }, cancelReferences() {},
+    openFind: () => calls.push("find"), jump: (_, mode) => calls.push([mode, range.start]),
+  };
+  owner.rich = new SourcePreview(owner, value);
+  Object.assign(owner.rich, { rowHeight: 20, cell: 10, gutter: 20 });
+  function open(x = 30, semantic = true) {
+    EditorMenu.open(owner, { local_position: { x: 2 * x, y: 8 } }, semantic, cx);
+    return owner.editorMenu;
+  }
+  const choose = id => owner.editorMenu.choose(owner.editorMenu.rows().find(r => r.id === id), cx);
+  return { cx, state, owner, open, choose, calls };
+}
+
+test("editor clipboard actions preserve a right-clicked Unicode selection, including in Text view", () => {
+  const { cx, state, open, choose } = codeEditor();
+  open();
+  choose("copy");
+  assert.equal(cx.text, "bc😀d");
+  assert.equal(state.value(), "top\nabc😀def");
+  open(0, false);
+  choose("cut");
+  assert.equal(state.value(), "top\naef");
+  open(0, false);
+  cx.text = "a\r\nb\rc";
+  choose("paste");
+  assert.equal(state.value(), "top\naa\nb\ncef");
+  open(0, false);
+  choose("path");
+  assert.equal(cx.text, "/repo/example.js");
+});
+
+test("a click outside the selection positions the caret using zoom and both scroll offsets", () => {
+  const { cx, state, owner, open, calls } = codeEditor();
+  owner.selected = () => false;
+  const menu = open(10);
+  assert.deepEqual(calls, [["pane.focus", "p"]]);
+  owner.selected = () => true;
+  assert.deepEqual(state.selected_range(), { start: 4, end: 4 });
+  assert.ok(menu.rows().filter(r => ["cut", "copy"].includes(r.id)).every(r => r.disabled));
+  menu.key({ key: "down" }, cx);
+  assert.equal(menu.rows()[menu.index].id, "paste");
+  cx.text = "ok";
+  menu.key({ key: "enter" }, cx);
+  assert.equal(state.value(), "top\nokabc😀def");
+  assert.equal(owner.editorMenu, null);
+});
+
+test("code navigation targets the click inside a selection and stale menus cannot edit another buffer", () => {
+  const { cx, state, owner, open, choose, calls } = codeEditor();
+  open();
+  choose("references");
+  assert.deepEqual(calls, [["references", 6]]);
+  open();
+  choose("all");
+  assert.deepEqual(state.selected_range(), { start: 0, end: state.value().length });
+  open();
+  choose("find");
+  assert.equal(calls.at(-1), "find");
+  owner.rich.canNavigate = false;
+  const menu = open();
+  assert.ok(!menu.rows().some(r => r.id === "definition" || r.id === "references"));
+  menu.key({ key: "escape" }, cx);
+  assert.equal(owner.editorMenu, null);
+  open();
+  choose("paste"); // no clipboard text
+  open();
+  owner.edit = {};
+  choose("cut");
+  assert.equal(cx.text, undefined);
+  assert.equal(state.value(), "top\nabc😀def");
+});
+
 function fixture(on = null) {
   const { cx, settle } = events();
   const log = [], writes = [], focus = { space: "s", pane: "p", cwd: "/local" };

@@ -53,6 +53,7 @@ export function labelsOf(list, ps, sp) {
   const leads = leadPanes(ps);
   const tabs = new Map(sp.flatMap((s) => s.tabs).map((tab) => [tab.id, tab]));
   const labels = new Map(list.map((a) => {
+    if (a.pane_name) return [a.address, a.pane_name];
     const tab = tabs.get(a.tab);
     const many = tabCounts.get(a.tab) > 1;
     return [a.address, tab ? title(many ? { ...tab, named: false } : tab, many ? a : leads.get(a.tab)) : (a.title || a.program?.name || "")];
@@ -187,8 +188,8 @@ export function statusMark(t, a, compactMark) {
 
 const NO_HELPERS = { folded: false, forced: false };
 
-function helperName(k, hidden) {
-  const name = k.name || k.template;
+function helperName(k, hidden, paneName) {
+  const name = paneName || k.name || k.template;
   return name ? (hidden ? alias.label(name, k.program?.name) : name) : k.program?.name || (hidden ? "Helper" : k.address);
 }
 
@@ -308,7 +309,7 @@ export function subRow(t, s, o) {
       .when(l === "└" || l === "├", (el) => el.border_b(1.5).rounded_bl(6))))
     .when(Boolean(pic), (el) => el.child(div().mr(8).child(pic)))
     .child(div().flex_1().truncate().text_color(on || (unified && (st === "blocked" || st === "done")) ? t.foreground : t.muted)
-      .when(unified && st === "done", (el) => el.font_semibold()).child(helperName(k, hidden)))
+      .when(unified && st === "done", (el) => el.font_semibold()).child(helperName(k, hidden, o.agent?.pane_name)))
     .when(Boolean(chip), (el) => el.child(chip))
     .child(o.agent ? statusMark(t, o.agent, compact) : status(t, { status: st }, compact));
 }

@@ -279,7 +279,7 @@ export class SourcePreview {
 
   focusAfterLayout(cx) {
     cx.timer.after(0, () => {
-      if (!this.closed && !this.references && !this.owner.plain && !this.owner.find?.focused && this.owner.selected()) this.owner.edit.state.focus();
+      if (!this.closed && !this.references && !this.owner.plain && !this.owner.editorMenu && !this.owner.find?.focused && this.owner.selected()) this.owner.edit.state.focus();
     });
   }
 
@@ -596,7 +596,7 @@ export class SourcePreview {
       if (next !== this.end) { this.end = next; this.select(cx); this.dismiss(cx); cx.notify(); }
       return;
     }
-    if (this.card || e.pressed_button) return;
+    if (this.card || this.owner.editorMenu || e.pressed_button) return;
     const { row, offset } = this.point(e, false);
     const symbol = this.inPeek(e.local_position.y / zoom) ? null : this.symbolAt(row, offset);
     const key = symbol ? row + "/" + symbol[0] : null;

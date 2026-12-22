@@ -109,6 +109,7 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(layout, read_json(REPO / "layouts/code-files.json"))
         self.assertTrue((profile / layout["preview"]).is_file())
         self.assertIn("files-code", layout["link_handlers"])
+        self.assertEqual(layout["terminal_menu"], "agents-limits")
         editor = profile / "mods/files-code"
         self.assertTrue((editor / "link.js").is_file())
         self.assertTrue(any(rule["kind"] == "file" for rule in read_json(editor / "mod.json")["link_handlers"]))
@@ -127,6 +128,7 @@ class InstallTests(unittest.TestCase):
                                     "spaces-sidebar.unfold-all"})
         agents = profile / "mods/agents-limits"
         for entry in ("unread.js", "attention.js", "agent-pins.js", "agent-menu.js", "agent-row.js",
+                      "copy.svg", "clipboard.svg", "select-all.svg",
                       "read.svg", "unread.svg", "tasks.js", "task-data.js", "task-processes.mjs", "task_sources.py",
                       "alias.js", "shortcut.js", "sh.js", "limits.js", "limits.py", "LICENSE.txt", "NOTICE.txt"):
             self.assertTrue((agents / entry).is_file(), entry)
@@ -155,7 +157,7 @@ class InstallTests(unittest.TestCase):
                       "codicons/discard.svg", "codicons/go-to-file.svg"):
             self.assertTrue((assets / entry).is_file(), entry)
         search = profile / "mods/project-search"
-        for entry in ("tree-menu.js", "tree-desktop.js", "tree_files.py", "LICENSE.txt", "NOTICE.txt",
+        for entry in ("editor-menu.js", "tree-menu.js", "tree-desktop.js", "tree_files.py", "LICENSE.txt", "NOTICE.txt",
                       "assets/open.svg", "assets/copy.svg", "assets/file-plus.svg", "assets/clipboard.svg", "assets/trash.svg"):
             self.assertTrue((editor / entry).is_file(), entry)
         for helper in ("app-config.js", "external-apps.js"):

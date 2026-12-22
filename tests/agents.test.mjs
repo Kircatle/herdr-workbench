@@ -9,7 +9,7 @@ const mod = name => new URL("../packages/agent-usage/mods/agents-limits/" + name
 function sidebar() {
   const { cx, settle } = events();
   const store = {}, calls = [], menu = [], handlers = new Map(), tips = new Map();
-  const list = [], terminals = [], machine = { name: "ssh", layout: "ready" };
+  const list = [], terminals = [], panes = [], machine = { name: "ssh", layout: "ready" };
   const focus = {}, sidebar = { id: "sidebar", size: { px: 391 } };
   cx.timer = { after() {} };
   cx.stop_propagation = () => { cx.stopped = true; };
@@ -28,7 +28,7 @@ function sidebar() {
   const host = {
     ...attention, checking: () => true, props: () => ({}), agents: () => list,
     terminals: () => terminals, machines: () => [machine], focused: () => focus,
-    layout: () => sidebar, layoutOptions: () => ({}), panes: () => [], spaces: () => [],
+    layout: () => sidebar, layoutOptions: () => ({}), panes: () => panes, spaces: () => [],
     shared: key => store[key], setShared: (key, value) => { store[key] = value; },
     localStorage: { getItem() {}, setItem() {}, removeItem() {} },
     v_flex: element, h_flex: element, svg: element, div: element, theme: () => ({}),
@@ -54,7 +54,8 @@ function sidebar() {
   });
   panel.init({}, cx);
   return {
-    panel, cx, settle, handlers, store, menu, calls, tips, machine, terminals, list, sidebar, ...unread, pins, closeIdle,
+    panel, cx, settle, handlers, store, menu, calls, tips, machine, terminals, panes, list, sidebar, ...unread, pins, closeIdle,
+    actions: addr => rows(addr, "agents-limits"),
     rows: addr => Array.from(rows(addr, "agents-limits"), item => item.label),
     render() { handlers.clear(); panel.render(cx); return store.order; },
     click(id) { cx.stopped = false; handlers.get(id)({}, cx); assert.ok(cx.stopped); },
@@ -160,19 +161,74 @@ test("a row menu targets its own terminal and group actions recheck pins, marks 
   s.render();
   s.click("ag-t2-right");
   assert.equal(s.menu[0].agentMenu.address, "t2");
-  assert.deepEqual(s.rows("t2"), ["Mark as unread", "Pin to the top", "Close"]);
+  const common = ["Focus Agent", "Rename…", "Copy Terminal Address"];
+  assert.deepEqual(s.rows("t2"), [...common, "Mark as unread", "Pin to the top", "Close"]);
   const targets = () => Array.from(s.panel.closeTargets({ actions: [
     { addresses: ["t1", "t2"], rank: 1 }, { addresses: ["t1", "t2"], space: "s" },
   ] }), row => Array.from(row));
   s.mark("t2");
-  assert.deepEqual(s.rows("t2"), ["Mark as read", "Pin to the top"]);
+  assert.deepEqual(s.rows("t2"), [...common, "Mark as read", "Pin to the top"]);
   assert.deepEqual(targets(), [["t1"], ["t1"]]);
   s.pins.toggle(a);
   assert.deepEqual(targets(), [[], []]);
   s.unmark("t2");
   b.status = "working";
-  assert.deepEqual(s.rows("t2"), ["Pin to the top"]);
+  assert.deepEqual(s.rows("t2"), [...common, "Pin to the top"]);
   assert.deepEqual(targets(), [[], ["t2"]]);
+});
+
+test("focus, rename and clipboard actions use the clicked remote agent", () => {
+  const s = sidebar(), a = s.add("t1"), b = s.add("ssh/t2", "working");
+  s.focus(a);
+  s.panes.push({ pane: b.pane, terminal: b.address, cwd: "/remote/repo" });
+  const writes = [];
+  s.cx.write_to_clipboard = text => writes.push(text);
+  for (const label of ["Focus Agent", "Rename…", "Copy Terminal Address", "Copy Working Directory"])
+    s.actions(b.address).find(r => r.label === label).act(s.cx);
+  assert.deepEqual(s.calls, [["agent.focus", b.address], ["pane.rename", b.pane]]);
+  assert.deepEqual(writes, [b.address, "/remote/repo"]);
+  const { labelsOf } = functionsFrom(mod("agent-row.js"), {}, ["labelsOf"]);
+  b.pane_name = "Review";
+  assert.equal(labelsOf(s.list, s.panes, [])(b).more, "Review");
+  s.panes[0].terminal = "t1";
+  assert.ok(!s.rows(b.address).includes("Copy Working Directory"));
+});
+
+test("terminal menu waits for the clicked split and never pastes into another terminal", () => {
+  const target = { terminal: "ssh/t2", pane: "p2" };
+  const t = { address: target.terminal }, model = { ...target }, log = [], timers = [];
+  let current = { terminal: "t1" };
+  const cx = { timer: { after: (_, fn) => timers.push(fn) } };
+  const { paneRows, terminalAction } = functionsFrom(mod("agent-menu.js"), {
+    terminals: () => [t], panes: () => [model], focused: () => current,
+    keys: () => [], window: () => null, formatShortcut: () => "",
+    run: (name, args) => log.push([name, args?.pane ?? current.terminal]), closeOverlay() {},
+  }, ["paneRows", "terminalAction"]);
+  const choose = name => terminalAction({ target }, name, cx);
+  const copy = () => paneRows(target).find(r => r.name === "terminal.copy");
+  assert.equal(copy().disabled, true);
+  choose("terminal.paste");
+  timers.shift()();
+  assert.deepEqual(log, [["pane.focus", "p2"]]);
+  choose("terminal.search");
+  current = { terminal: target.terminal };
+  timers.shift()();
+  assert.deepEqual(log.at(-1), ["terminal.search", "ssh/t2"]);
+  t.selection = { start: {}, end: {} };
+  assert.equal(copy().disabled, false);
+  choose("terminal.copy");
+  t.selection = null;
+  choose("terminal.copy");
+  assert.deepEqual(log.slice(3), [["terminal.copy", "ssh/t2"]]);
+  const items = paneRows(target);
+  assert.equal(items.find(r => r.name === "terminal.select_all").args.terminal, target.terminal);
+  assert.equal(items.find(r => r.name === "pane.close").args.pane, target.pane);
+  assert.deepEqual(Array.from(items.filter(r => r.name === "pane.split"), r => r.args.direction), ["right", "down"]);
+  model.pane = "other";
+  t.labels = { "herdr.right-click": "program" };
+  const block = paneRows(target);
+  assert.ok(block.every(r => !r.name.startsWith("pane.")));
+  assert.equal(block.find(r => r.name === "terminal.right_click").args.to, "menu");
 });
 
 test("pinning moves the row immediately, a failed write rolls it back without losing the unread mark", async () => {

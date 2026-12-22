@@ -31,6 +31,10 @@ In Codex, GigaCode, Cursor Agent and Claude Code, click the visible path, even w
 
 Herdr detects the links. Use `./main.py` for a file in the terminal’s current folder because a bare filename is skipped. The editor reads UTF-8 text up to 1 MiB on the project machine. Folders, binary files and web addresses keep their usual handlers.
 
+## Editor menu
+
+Right-click in Symbol view or Text view to cut, copy, paste, select all, find text, copy the file path or save. In Symbol view, right-click inside a selection to keep it or outside to move the caret. In Text view, place the caret or select text before opening the menu. **Go to Definition** and **Find All References** appear when the file supports navigation.
+
 ## Find in file
 
 Click the magnifier beside **Save** or press **Cmd+F** or **Ctrl+F** in the editor. Find searches the current tab’s text, including unsaved edits. Select text on one line before opening Find to use it as the query. Each tab remembers its last query while the document stays open.

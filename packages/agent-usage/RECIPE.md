@@ -15,6 +15,7 @@ Below Spaces, the Agents list shows pinned sessions first. Blocked agents show *
 ## How it behaves
 
 - Click an agent to focus it. Fold its helpers or click one to peek at its terminal. A blocked helper stays visible. Pin a row on hover or from the menu. Close an idle agent with a pane once its pin and unread mark are clear. Group menus skip pinned and marked agents.
+- Right-click a row to focus the agent, rename its pane or copy its terminal address or working directory. In Workbench, right-click the terminal itself for Copy, Paste, Select All, Find and the usual pane controls. Shift+right-click opens this menu when the program handles mouse clicks.
 - Click the idle ring or choose **Mark as unread** to show a Done dot. In priority order the unpinned row moves to Done. The mark clears on the next visit from another pane, on new work or when clicked again. A popup leaves it alone.
 - Cmd+Option+P visits blocked agents by longest wait, then finished and marked replies by newest first. Cmd+Option+1–9 follows the list order.
 - Show local task counts. Expand focused and blocked agents’ lists, fold long plans after eight lines, and show the current step for other working agents. Click the count to change the fold. **Agent tasks** in the sort menu switches task reads and display together.
@@ -30,6 +31,8 @@ Copy both folders in `mods/` into the profile’s `mods/`. Merge free shortcuts 
 In `sidebar`, put `agent-usage` with `{"role":"side"}` in the `usage-side` block. Open it with `mod.open` for the 1,280 px dashboard. Use `role: "settings"` for preferences and `role: "limits"` for the compact dialog. Put `agents-limits` in `agents`. Use `agents()`, `terminals()`, `setAgentOrder`, `pane.focus`, `agent.focus` and `terminal.peek`. Use Herdr’s program icons and `workspace-chrome` spinner.
 
 Store unread marks per address in `agents.unread`. Handle `agents-limits.toggle` and `agents-limits.next-attention` through `nextCommand()`. Show pins immediately while writing `herdr.pinned` with `hc label` and restore the core’s value on failure.
+
+Set `"terminal_menu": "agents-limits"` on a personal layout to enable the terminal menu. Use `target.terminal` for `terminal.select_all` and check that the clicked terminal has focus before calling `terminal.copy`, `terminal.paste` or `terminal.search`.
 
 ## Watch out
 

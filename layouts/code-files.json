@@ -2,6 +2,7 @@
   "id": "root",
   "title": "Herdr Workbench",
   "preview": "mods/code-tabs/workbench.svg",
+  "terminal_menu": "agents-limits",
   "link_handlers": ["files-code"],
   "cloned_from": {
     "name": "main",
