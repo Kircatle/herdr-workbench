@@ -49,6 +49,7 @@ export class EditorMenu {
       { id: "copy", label: "Copy", hint: mod + "C", disabled: start === end },
       { id: "paste", label: "Paste", hint: mod + "V" },
       { id: "all", label: "Select All", hint: mod + "A" },
+      ...(this.edit.comment ? [{ id: "comment", label: "Toggle Comment", hint: mod + "/" }] : []),
       { id: "find", label: "Find in File…", hint: mod + "F", rule: true },
       { id: "replace", label: "Replace in File…", hint: mac ? "⌘⌥F" : "Ctrl+H" },
       ...(this.owner.rich.canNavigate ? [
@@ -87,6 +88,7 @@ export class EditorMenu {
         break;
       }
       case "all": owner.rich.selectAll(cx); break;
+      case "comment": edit.toggleComment(); break;
       case "find": owner.openFind(cx); break;
       case "replace": owner.openFind(cx, true); break;
       case "definition":

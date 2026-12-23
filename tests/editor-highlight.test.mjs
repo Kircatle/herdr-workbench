@@ -4,7 +4,7 @@ import { events, functionsFrom } from "./mod-view.mjs";
 
 const folder = new URL("../packages/editor/mods/files-code/", import.meta.url);
 const load = (name, names, host = {}) => functionsFrom(new URL(name + ".js", folder), host, names);
-const syntax = load("syntax", ["sourceColors", "initialTokens", "typeNamesIn"]);
+const syntax = load("syntax", ["sourceColors", "initialTokens", "typeNamesIn", "commentStyle"]);
 const { canResolve } = load("navigation", ["canResolve"]);
 const { SourcePreview } = load("preview", ["SourcePreview"], {
   ...syntax, canResolve, ScrollHandle: { new: () => ({ release() {} }) },
@@ -14,7 +14,7 @@ const colorAt = (preview, offset) => preview.runs(0, colors).find(run => offset 
 
 test("the native input keeps the entire draft without a second syntax pass", () => {
   const { FileEdit } = load("edit", ["FileEdit"], {
-    settings: () => ({}), localStorage: { getItem() {} },
+    settings: () => ({}), localStorage: { getItem() {} }, commentStyle: syntax.commentStyle,
     EditorState: { new: options => ({ ...options, on() {} }) },
   });
   const raw = "print('sample')\r\n".repeat(5000);
@@ -94,7 +94,7 @@ function previews() {
     FileEdit: class {
       constructor(path, on, raw, key, draft) {
         this.path = path; this.base = draft?.raw ?? raw; this.dirty = Boolean(draft);
-        this.state = { value: () => draft?.value ?? raw, selected_range: () => ({ end: 0 }) };
+        this.state = { value: () => draft?.value ?? raw, selected_range: () => ({ end: 0 }), on() {} };
       }
       release() {}
     },

@@ -62,6 +62,24 @@ test("editor clipboard actions preserve a right-clicked Unicode selection, inclu
   assert.equal(cx.text, "/repo/example.js");
 });
 
+test("Toggle Comment appears for supported files and acts on the existing selection in either view", () => {
+  const { state, owner, open, choose } = codeEditor();
+  assert.ok(!open().rows().some(row => row.id === "comment"));
+  let count = 0;
+  owner.edit.comment = { open: "//" };
+  owner.edit.toggleComment = () => {
+    count++;
+    assert.deepEqual(state.selected_range(), { start: 5, end: 10 });
+  };
+  for (const semantic of [true, false]) {
+    const menu = open(30, semantic);
+    assert.equal(menu.rows().find(row => row.id === "comment").hint, "⌘/");
+    choose("comment");
+    assert.equal(owner.editorMenu, null);
+  }
+  assert.equal(count, 2);
+});
+
 test("a click outside the selection positions the caret using zoom and both scroll offsets", () => {
   const { cx, state, owner, open, calls } = codeEditor();
   owner.selected = () => false;

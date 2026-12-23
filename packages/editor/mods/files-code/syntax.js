@@ -63,7 +63,21 @@ const ident = /^[\p{ID_Start}_$]/u;
 const token = /[\p{ID_Start}_$][\p{ID_Continue}$]*|(?:0[xX][\da-fA-F_]+|0[bB][01_]+|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?)[a-zA-Z]*|'''|"""|\/\*|\/\/|--|[,#"'`()[\]{}]/gu;
 const typeHint = /(?:\bclass\s+|(?:->|:)\s*(?:[\w.]+\[)*)([A-Z][A-Z0-9_]*)(?![\w])|\b([A-Z][A-Z0-9_]*)\s*\(/g;
 const allCaps = /[A-Z](?![a-z])/;
-const hashComments = new Set("py sh yaml ini dockerfile make rb pl r ps1 conf cfg properties".split(" "));
+const hashComments = new Set("py sh yaml ini dockerfile make rb pl r ps1 conf cfg properties fish tcl ex exs jl tf hcl".split(" "));
+const slashComments = new Set("js c h cc cpp cxx hh hpp hxx m mm cs java kt kts scala go rs swift php dart groovy gradle proto scss less sass zig".split(" "));
+const dashComments = new Set(["sql", "lua", "hs", "elm"]);
+
+export function commentStyle(path) {
+  const lang = language(path);
+  if (/\.ini$/i.test(path)) return { open: ";" };
+  if (hashComments.has(lang) || ["ignore", "attributes", "commit", "rebase"].includes(lang)) return { open: "#" };
+  if (dashComments.has(lang)) return { open: "--" };
+  if (slashComments.has(lang) || /\.jsonc$/i.test(path)) return { open: "//" };
+  if (lang === "css") return { open: "/*", close: "*/" };
+  if (["html", "xml", "md"].includes(lang)) return { open: "<!--", close: "-->" };
+  return null;
+}
+
 const sqlKeywords = new Set("select insert update delete from where and or not in join inner left outer right full on distinct as into values set create drop alter table index view with union all case when then else end group by having order desc asc limit offset is null true false primary key references".split(" "));
 const plainFiles = new Set("txt text log csv tsv readme license copying authors".split(" "));
 
@@ -166,7 +180,7 @@ export function* initialTokens(path, lines, startRow = 0, knownTypes = null) {
   const lang = language(path), python = lang === "py";
   if (lang === "md") return yield* markdownTokens(lines, startRow);
   if (lang === "html" || lang === "xml") return yield* markupTokens(lines, startRow);
-  const hash = hashComments.has(lang), dash = lang === "lua" || lang === "sql";
+  const hash = hashComments.has(lang), dash = dashComments.has(lang);
   const css = lang === "css" || lang === "scss" || lang === "less";
   const config = lang === "json" || lang === "ini" || lang === "yaml";
   if (plainFiles.has(lang)) {

@@ -2,6 +2,8 @@ import { div } from "gpui-kit";
 import { EditorState, h_flex } from "gpui-base";
 import { settings, theme, window, writeTextFile } from "herdr";
 import { helperCall, withInput } from "./input.js";
+import { commentStyle } from "./syntax.js";
+import { toggleComment } from "./comment.js";
 
 export const editorText = raw => raw.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
 
@@ -46,6 +48,7 @@ function button(id, label, action, accent = false) {
 export class FileEdit {
   constructor(path, on, raw, key, draft, changed, saved) {
     this.path = path; this.on = on; this.key = key;
+    this.comment = commentStyle(path);
     this.raw = draft?.raw ?? raw;
     this.base = editorText(this.raw);
     const value = draft?.value ?? this.base;
@@ -68,6 +71,22 @@ export class FileEdit {
       if (!this.error) this.notice = "";
       cx.notify();
     });
+  }
+
+  toggleComment() {
+    if (!this.closed && this.comment) toggleComment(this.state, this.comment);
+  }
+
+  commentKey(e, cx) {
+    if (!this.comment || this.closed || e.modifiers.platform || e.modifiers.control || e.modifiers.alt) return;
+    // Herdr reports the physical key and the character separately, e.g.
+    // Shift+3 is "#" with key_char "№" on a Russian Mac keyboard.
+    const marker = this.comment.open[0];
+    if (marker === "<" || (e.key_char !== marker && e.key !== marker)) return;
+    const { start, end } = this.state.selected_range();
+    if (start === end) return;
+    cx.stop_propagation();
+    if (!e.is_held) this.toggleComment();
   }
 
   save(cx) {

@@ -923,6 +923,7 @@ export default class Files extends View {
       this.rich = new SourcePreview(this, this.source, target, cached);
       this.rich.projectFile = projectFile;
       this.completion = new CompletionMenu(this, cx);
+      this.rich.watchCaret();
       this.rich.git = new DocumentGit(this.rich, this.edit.path, on);
       this.rich.git.refresh(cx);
       this.publishBufferMark();
@@ -1447,7 +1448,7 @@ export default class Files extends View {
     const references = this.rich?.references;
     const semantic = this.rich && (!this.plain || this.find?.visible || references);
     const syncSelection = (_event, cx) => {
-      if (semantic && this.rich?.followSelection()) cx.notify();
+      if (semantic) this.rich?.followSelection(false, cx);
       this.completion?.observeCaret(cx);
     };
     const canGoBack = this.document && jumpHistories.get(focused()?.space)?.length > 0;
@@ -1510,13 +1511,6 @@ export default class Files extends View {
           this.rich.closePeek(cx); cx.stop_propagation();
         } else if (e.key === "left" && e.modifiers.alt && canGoBack) {
           cx.stop_propagation(); this.back(cx);
-        } else if (semantic && !this.followingKeys) {
-          // A held key repeats without key-ups. The editor moves its caret after this listener.
-          this.followingKeys = true;
-          cx.timer.after(0, cx => {
-            this.followingKeys = false;
-            if ((!this.plain || this.find?.visible) && this.rich?.followSelection()) cx.notify();
-          });
         }
       })
       .on_key_up(syncSelection)
@@ -1580,6 +1574,9 @@ export default class Files extends View {
           })
           .child(editor().flex_1().min_h(0))
           .when(Boolean(this.completion?.items), el => el.child(this.completion.popup())))
+          .when(Boolean(this.edit.comment), el => el.key_context("FileComment")
+            .on_action("file_comment", () => this.edit.toggleComment())
+            .on_key_down((e, cx) => this.edit.commentKey(e, cx)))
           .on_mouse_down("right", (e, cx) => EditorMenu.open(this, e, semantic, cx))
           .when(Boolean(this.editorMenu), el => el.child(this.editorMenu.render(t)))
         : div().p(12).text_color(t.dim).child(this.fileError || "Loading file…")));

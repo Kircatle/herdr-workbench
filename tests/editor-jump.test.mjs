@@ -18,6 +18,7 @@ test("only the matching tab takes the destination on its first paint", () => {
     },
     SourcePreview: class {
       constructor(owner, source, pos) { this.pos = pos; }
+      watchCaret() {}
     },
     CompletionMenu: class {}, DocumentGit: class { refresh() {} },
   }, ["Files"]);
@@ -42,7 +43,7 @@ function preview(count, top = 0, height = 42, host = {}) {
   const timers = new Set(), painted = [];
   let offset = top, selected = { start: 0, end: 0 }, notified = 0;
   const scroll = {
-    offset: () => ({ y: offset * 23 }),
+    offset: () => ({ x: 0, y: offset * 23 }),
     viewport_size: () => ({ height: height * 23 }),
     scroll_to_item(index) { assert.equal(index, 1); },
     release() {},
@@ -108,7 +109,17 @@ test("Cmd+A selects the whole buffer on press and keeps the current viewport", (
   const files = view(new URL("main.js", folder), host);
   Object.assign(files, r.owner, { document: {}, paneId: "file", rich: r });
   files.edit.controls = element;
+  files.edit.comment = { open: "#" };
+  let comments = 0;
+  files.edit.toggleComment = () => comments++;
   files.render(cx);
+  for (const shortcut of ["cmd-/", "ctrl-/"]) {
+    const binding = bindings.find(b => b.keystroke === shortcut);
+    const action = handlers[binding.action];
+    assert.equal(binding.context, action.context + " > Input");
+    action.fn({}, cx);
+  }
+  assert.equal(comments, 2);
 
   let paints = 0;
   cx.notify = () => paints++;
@@ -130,6 +141,66 @@ test("Cmd+A selects the whole buffer on press and keeps the current viewport", (
   handlers.on_modifiers_changed({ modifiers: { platform: false } }, cx);
   assert.equal(r.end, 2);
   assert.equal(paints, 2);
+});
+
+test("held arrows move only the caret inside the viewport and keep native selection and scrolling", () => {
+  function element() {
+    const el = new Proxy({}, { get: () => () => el });
+    return el;
+  }
+  const { r, cx, tick } = preview(3500, 0, 20, {
+    View: class {}, div: element, h_flex: element, v_flex: element,
+    Scrollbar: { new: element }, window: () => ({ active: true }), sourceColors: () => ({}),
+  });
+  const handlers = {}, state = r.owner.edit.state;
+  state.on = (name, fn) => handlers[name] = fn;
+  r.owner.selected = () => true;
+  r.viewSize = { width: 600, height: 460 };
+  let full = 0, moves = 0, scrolls = 0, released = 0;
+  r.scroll.scroll_to_item = () => scrolls++;
+  cx.new = Child => Object.assign(new Child(), { release() { released++; } });
+  cx.notify = target => {
+    if (target) {
+      assert.equal(target, r.caretView);
+      moves++;
+      target.render();
+    } else {
+      full++;
+      r.render({}, element());
+    }
+  };
+  r.render({}, element());
+  r.watchCaret();
+  handlers.focus({}, cx);
+  const move = (start, end = start) => {
+    state.set_selected_range({ start, end });
+    tick(); // no key-up during auto-repeat
+  };
+  for (let i = 0; i < 100; i++) move(1 + (i % 2));
+  move(r.lineStart(10) + 3);
+  assert.equal(r.caretPosition.top, 230);
+  assert.equal(r.caretPosition.prefix, "row");
+  tick();
+  assert.deepEqual({ full, moves, scrolls }, { full: 1, moves: 100, scrolls: 0 });
+  move(2, 3);
+  assert.deepEqual({ ...r.range() }, { start: 2, end: 3 });
+  assert.equal(r.caretMounted, false);
+  move(4);
+  assert.equal(full, 3);
+  move(r.lineStart(21));
+  assert.equal(r.revealEdge, 21);
+  assert.equal(scrolls, 1);
+  r.viewSize.width = r.gutter + 10;
+  move(5);
+  assert.equal(scrolls, 2);
+  handlers.blur();
+  move(2);
+  assert.equal(r.end, 5);
+  handlers.focus({}, cx);
+  r.release();
+  move(3);
+  assert.equal(r.end, 5);
+  assert.equal(released, 1);
 });
 
 test("a mouse-up queued before a jump cannot blank the editor at line 107", () => {

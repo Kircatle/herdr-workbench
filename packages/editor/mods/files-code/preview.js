@@ -1,4 +1,4 @@
-import { div } from "gpui-kit";
+import { div, View } from "gpui-kit";
 import { h_flex, v_flex, Scrollbar, ScrollHandle } from "gpui-base";
 import { settings, window } from "herdr";
 import { ChangePeek } from "./diff-peek.js";
@@ -9,6 +9,8 @@ import { initialTokens, sourceColors, typeNamesIn } from "./syntax.js";
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 // The gutter strip left of the line numbers that holds the Git change marks.
 const MARK_WIDTH = 12;
+// Keep the caret clear of both overlaid scrollbars.
+const SCROLL_MARGIN = 12;
 // The same pane can replace its preview without resizing the scroll target.
 let nextJumpId = 0;
 // Fill tall windows on the first frame, before the new pane reports its size.
@@ -61,7 +63,8 @@ export class SourcePreview {
   static bindKeys(cx) {
     if (this.keysBound) return;
     cx.bind_keys([{ keystroke: window()?.platform === "macos" ? "cmd-a" : "ctrl-a",
-      action: "file_select_all", context: "FileSymbols > Input" }]);
+      action: "file_select_all", context: "FileSymbols > Input" },
+      ...["cmd-/", "ctrl-/"].map(keystroke => ({ keystroke, action: "file_comment", context: "FileComment > Input" }))]);
     this.keysBound = true;
   }
 
@@ -248,7 +251,31 @@ export class SourcePreview {
     return lo;
   }
 
-  followSelection(force = false) {
+  // Native movement actions swallow key-down, including repeats. Read the
+  // native selection while the input has focus, backing off when it rests.
+  // A key-up still synchronizes immediately, even between samples.
+  watchCaret() {
+    const state = this.owner.edit.state;
+    state.on("focus", (_e, cx) => {
+      this.stopWatching();
+      const sample = cx => {
+        if (this.closed) return;
+        const active = (!this.owner.plain || this.owner.find?.visible) && window()?.active && this.owner.selected();
+        if (active && this.followSelection(false, cx)) this.owner.completion?.observeCaret(cx);
+        const delay = !active ? 300 : Date.now() < this.movingUntil ? 16 : 80;
+        this.watch = cx.timer.after(delay, sample);
+      };
+      this.watch = cx.timer.after(80, sample);
+    });
+    state.on("blur", () => this.stopWatching());
+  }
+
+  stopWatching() {
+    this.watch?.cancel();
+    this.watch = null;
+  }
+
+  followSelection(force = false, cx) {
     const { start, end } = this.owner.edit.state.selected_range();
     const prev = this.range();
     if (!force && prev.start === start && prev.end === end) return false;
@@ -256,8 +283,36 @@ export class SourcePreview {
     this.anchor = backwards ? end : start;
     this.end = backwards ? start : end;
     const row = this.rowAt(this.end);
-    this.scrollRow(row);
+    if (cx) this.movingUntil = Date.now() + 250;
+    const visible = cx && !this.jump && this.viewSize && this.caretVisible(row);
+    if (visible && start === end && prev.start === prev.end && !this.owner.completion?.request) {
+      this.moveCaret(row, cx);
+    } else {
+      if (!visible) this.scrollRow(row);
+      cx?.notify();
+    }
     return true;
+  }
+
+  caretVisible(row) {
+    const { x, y } = this.scroll.offset(), top = this.rowTop(row);
+    // Layout rounds the scroll offset to physical pixels at fractional zoom.
+    if (top < y - 1 || top + this.rowHeight + SCROLL_MARGIN > y + this.viewSize.height + 1) return false;
+    const left = this.cellsBefore(row, this.end - this.lineStart(row)) * this.cell;
+    return left >= x - 1 && left + this.gutter + SCROLL_MARGIN <= x + this.viewSize.width + 1;
+  }
+
+  // Move a retained overlay without rebuilding the syntax rows, gutter
+  // and scroll target. Only the first movement needs to mount it.
+  moveCaret(row, cx) {
+    this.caretPosition = this.position(row);
+    if (!this.caretView) {
+      const preview = this;
+      this.caretView = cx.new(class extends View {
+        render() { return preview.drawCaret(preview.caretPosition); }
+      });
+    } else cx.notify(this.caretView);
+    if (!this.caretMounted) cx.notify();
   }
 
   selectAll(cx) {
@@ -435,7 +490,18 @@ export class SourcePreview {
     if (this.card) { this.card = null; cx?.notify(); }
   }
 
-  release() { this.closed = true; this.clearPeek(); this.service?.close(); this.git?.delay?.cancel(); this.analysisDelay?.cancel(); this.sync?.cancel(); this.dismiss(); this.scroll.release(); }
+  release() {
+    this.closed = true;
+    this.stopWatching();
+    this.caretView?.release();
+    this.clearPeek();
+    this.service?.close();
+    this.git?.delay?.cancel();
+    this.analysisDelay?.cancel();
+    this.sync?.cancel();
+    this.dismiss();
+    this.scroll.release();
+  }
 
   hover(row, token, cx, delay = 280) {
     const key = row + "/" + token[0];
@@ -620,9 +686,16 @@ export class SourcePreview {
     this.select(cx); this.owner.jump(cx, "navigate");
   }
 
-  caret(colors) {
-    return div().relative().w(0).h_full().flex_none()
-      .child(div().absolute().left(0).top(2).bottom(2).w(1.5).bg(colors.foreground));
+  position(row) {
+    const prefix = this.lines[row].slice(0, this.end - this.lineStart(row));
+    return { top: this.rowTop(row), prefix: visual(prefix, 0),
+      gutter: this.gutter, height: this.rowHeight, color: this.foreground };
+  }
+
+  drawCaret({ top, prefix, gutter, height, color }) {
+    return h_flex().absolute().top(top + 2).left(gutter).h(height - 4)
+      .child(div().flex_none().invisible().child(prefix))
+      .child(div().flex_none().w(1.5).h_full().bg(color));
   }
 
   lex(i) {
@@ -675,25 +748,23 @@ export class SourcePreview {
       const el = div().bg(colors.selection);
       return (run.color === colors.foreground ? el : el.text_color(run.color)).child(run.text);
     });
-    const caret = selection.start === selection.end && this.end >= base && this.end <= base + line.length ? this.end - base : -1;
     const lit = this.card?.row === i ? this.card : this.hot?.row === i ? this.hot : null;
     const find = this.owner.find;
     const hits = find?.visible && find.matches.length ? find.inLine(base, line.length)
       : this.peek?.first === i ? this.peek.highlight ?? [] : [];
-    return this.paintRuns(line, runs, colors, hits, a, b, caret, lit);
+    return this.paintRuns(line, runs, colors, hits, a, b, lit);
   }
 
-  paintRuns(line, runs, colors, hits, a = 0, b = 0, caret = -1, lit = null) {
+  paintRuns(line, runs, colors, hits, a = 0, b = 0, lit = null) {
     const fg = colors.foreground;
-    if (a >= b && caret < 0 && !lit && !hits.length) return runs.map(run => run.color === fg ? run.text : div().text_color(run.color).child(run.text));
-    const cuts = [a, b, caret, lit?.start ?? -1, lit?.end ?? -1, ...hits].filter(n => n > 0 && n < line.length).sort((x, y) => x - y);
+    if (a >= b && !lit && !hits.length) return runs.map(run => run.color === fg ? run.text : div().text_color(run.color).child(run.text));
+    const cuts = [a, b, lit?.start ?? -1, lit?.end ?? -1, ...hits].filter(n => n > 0 && n < line.length).sort((x, y) => x - y);
     const out = [];
     let cut = 0, boundary = 0;
     for (const run of runs) {
       let from = run.start, column = run.column;
       const piece = to => {
         if (to <= from) return;
-        if (from === caret) out.push(this.caret(colors));
         const text = visual(line.slice(from, to), column);
         while (boundary < hits.length && hits[boundary] <= from) boundary++;
         const bg = a < b && from >= a && to <= b ? colors.selection
@@ -711,7 +782,6 @@ export class SourcePreview {
       while (cut < cuts.length && cuts[cut] < run.end) piece(cuts[cut++]);
       piece(run.end);
     }
-    if (caret === line.length) out.push(this.caret(colors));
     return out;
   }
 
@@ -732,7 +802,12 @@ export class SourcePreview {
     const gutter = this.gutter = Math.ceil((String(this.lines.length).length+2)*this.size*.66)+8;
     const rows = this.visibleContent(colors, gutter), jump = this.jump;
     const row = this.rowAt(this.end);
-    const prefix = this.lines[row].slice(0, this.end - this.lineStart(row));
+    this.foreground = colors.foreground;
+    const position = this.position(row), last = this.caretPosition;
+    // A click, edit, jump or font change may have repositioned the caret
+    // outside the keyboard path. Paint that position in the parent directly.
+    this.caretMounted = this.anchor === this.end && last?.top === position.top &&
+      last.prefix === position.prefix && last.gutter === gutter && last.height === this.rowHeight && last.color === colors.foreground;
     // Only build native elements near the viewport. Text runs carry no handlers;
     // the content element hit-tests the pointer for the whole grid.
     return div().id("semantic-preview").relative().flex_1().min_h(0).overflow_hidden().bg(colors.background)
@@ -769,11 +844,12 @@ export class SourcePreview {
         .on_hover((over, cx) => { if (!over) this.unhover(cx); })
         // Shape the prefix in the code font. The target includes the gutter
         // so returning to the start of a line brings its number back into view.
-        .child(div().flex_none().h(0).whitespace_nowrap().invisible().child(visual(prefix, 0)))
-        .child(div().flex_none().mt(this.rowTop(this.revealEdge)).w(gutter + 4).h(this.revealHeight || this.rowHeight)
+        .child(div().flex_none().h(0).whitespace_nowrap().invisible().child(position.prefix))
+        .child(div().flex_none().mt(this.rowTop(this.revealEdge)).w(gutter + SCROLL_MARGIN)
+          .h(this.revealHeight || this.rowHeight + SCROLL_MARGIN)
           .when(Boolean(jump), el => el.id("source-jump-" + jump.id)
             .on_size_change((_size, cx) => this.finishJump(jump, cx))))
-        .child(v_flex().id("source-content").absolute().top(0).left(0).min_w_full().pl(gutter).pb(12)
+        .child(v_flex().id("source-content").absolute().top(0).left(0).min_w_full().pl(gutter).pb(SCROLL_MARGIN)
           .whitespace_nowrap().text_color(colors.foreground).cursor_text()
           .on_mouse_down("left", (e, cx) => this.pointerDown(e, cx))
           .on_mouse_move((e, cx) => this.pointerMove(e, cx))
@@ -786,8 +862,9 @@ export class SourcePreview {
           })
           .child(div().id("source-cell").absolute().top(0).left(0).invisible().child("0".repeat(64))
             .on_size_change(size => { if (size.width > 0) this.cell = size.width / (settings().zoom || 1) / 64; }))
-          .child(div().flex_none().h(0).pr(12).invisible().child(this.widthSample))
+          .child(div().flex_none().h(0).pr(SCROLL_MARGIN).invisible().child(this.widthSample))
           .children(rows)
+          .when(this.anchor === this.end, el => el.child(this.caretMounted ? this.caretView : this.drawCaret(position)))
           .when(Boolean(this.peek), el => el.child(this.peek.render(colors, t, font)))))
       .child(Scrollbar.new("source-lines").mode("always").absolute().inset_0())
       .when(Boolean(this.card && !this.owner.completion?.items),el=>el.child(hoverPopup(this, colors, t, font)))

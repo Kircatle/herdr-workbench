@@ -35,6 +35,12 @@ Herdr detects the links. Use `./main.py` for a file in the terminal’s current 
 
 Right-click in Symbol view or Text view to cut, copy, paste, select all, find text, copy the file path or save. In Symbol view, right-click inside a selection to keep it or outside to move the caret. In Text view, place the caret or select text before opening the menu. **Go to Definition** and **Find All References** appear when the file supports navigation.
 
+## Comments
+
+Select code and press **#** in Python, shell scripts or YAML, **/** in JavaScript, TypeScript or C++, or **-** in SQL or Lua. A single press adds the full marker to each selected line. Press again to remove it. The editor keeps the selection and indentation, skips blank lines in a block and leaves out the next line if the selection ends at its start.
+
+**Cmd+/** on macOS, **Ctrl+/** or **Toggle Comment** in the context menu also work on the current line without a selection. In CSS, HTML, XML and Markdown, the command wraps just the selected text in a block comment. Undo reverses the whole operation in one step. Both editor views support these shortcuts. Find and Replace fields keep their usual text input.
+
 ## Find in file
 
 Click the magnifier beside **Save** or press **Cmd+F** or **Ctrl+F** in the editor. Find searches the current tab’s text, including unsaved edits. Select text on one line before opening Find to use it as the query. Each tab remembers its last query while the document stays open.

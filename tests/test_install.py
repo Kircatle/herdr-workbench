@@ -157,7 +157,7 @@ class InstallTests(unittest.TestCase):
                       "codicons/discard.svg", "codicons/go-to-file.svg"):
             self.assertTrue((assets / entry).is_file(), entry)
         search = profile / "mods/project-search"
-        for entry in ("editor-menu.js", "tree-menu.js", "tree-desktop.js", "tree_files.py", "LICENSE.txt", "NOTICE.txt",
+        for entry in ("editor-menu.js", "comment.js", "tree-menu.js", "tree-desktop.js", "tree_files.py", "LICENSE.txt", "NOTICE.txt",
                       "assets/open.svg", "assets/copy.svg", "assets/file-plus.svg", "assets/clipboard.svg", "assets/trash.svg"):
             self.assertTrue((editor / entry).is_file(), entry)
         for helper in ("app-config.js", "external-apps.js"):
