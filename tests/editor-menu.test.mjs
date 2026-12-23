@@ -32,7 +32,7 @@ function codeEditor() {
   const owner = {
     edit: { state, path: "/repo/example.js", save: () => calls.push("save") },
     selected: () => true, paneId: "p", handle: { focus() {} }, cancelReferences() {},
-    openFind: () => calls.push("find"), jump: (_, mode) => calls.push([mode, range.start]),
+    openFind: (_, replace) => calls.push(replace ? "replace" : "find"), jump: (_, mode) => calls.push([mode, range.start]),
   };
   owner.rich = new SourcePreview(owner, value);
   Object.assign(owner.rich, { rowHeight: 20, cell: 10, gutter: 20 });
@@ -89,6 +89,9 @@ test("code navigation targets the click inside a selection and stale menus canno
   open();
   choose("find");
   assert.equal(calls.at(-1), "find");
+  open();
+  choose("replace");
+  assert.equal(calls.at(-1), "replace");
   owner.rich.canNavigate = false;
   const menu = open();
   assert.ok(!menu.rows().some(r => r.id === "definition" || r.id === "references"));

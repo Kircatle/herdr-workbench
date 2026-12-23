@@ -50,6 +50,7 @@ export class EditorMenu {
       { id: "paste", label: "Paste", hint: mod + "V" },
       { id: "all", label: "Select All", hint: mod + "A" },
       { id: "find", label: "Find in File…", hint: mod + "F", rule: true },
+      { id: "replace", label: "Replace in File…", hint: mac ? "⌘⌥F" : "Ctrl+H" },
       ...(this.owner.rich.canNavigate ? [
         { id: "definition", label: "Go to Definition", hint: "F12" },
         { id: "references", label: "Find All References", hint: mac ? "⇧F12" : "Shift+F12" },
@@ -87,6 +88,7 @@ export class EditorMenu {
       }
       case "all": owner.rich.selectAll(cx); break;
       case "find": owner.openFind(cx); break;
+      case "replace": owner.openFind(cx, true); break;
       case "definition":
       case "references":
         // Navigate from the clicked symbol even inside a larger selection.

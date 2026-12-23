@@ -413,7 +413,7 @@ export default class Files extends View {
           this.show(this.document.file, cx);
         }
         if (command === "save" && this.selected()) this.edit?.save(cx);
-        if (command === "find" && this.selected()) this.openFind(cx);
+        if ((command === "find" || command === "replace") && this.selected()) this.openFind(cx, command === "replace");
         if (command === "definition" && this.selected()) this.jump(cx);
         if (command === "references" && this.selected()) this.jump(cx, "references");
         if (command === "complete" && this.selected()) this.completion?.trigger(cx);
@@ -429,6 +429,7 @@ export default class Files extends View {
     });
     if (this.document) {
       SourcePreview.bindKeys(cx);
+      FileFind.bindKeys(cx);
       editors.add(this);
       const { root, file, on } = this.document;
       this.root = root; this.on = on;
@@ -860,11 +861,11 @@ export default class Files extends View {
     return "edit-draft:" + JSON.stringify([this.on, absolute(this.root, file)]);
   }
 
-  openFind(cx) {
+  openFind(cx, replace = false) {
     if (!this.rich) return;
     this.cancelReferences();
     this.find ??= new FileFind(this);
-    this.find.open(cx);
+    this.find.open(cx, replace);
   }
 
   releaseDocument(keepDraft) {

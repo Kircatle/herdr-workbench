@@ -39,7 +39,11 @@ Right-click in Symbol view or Text view to cut, copy, paste, select all, find te
 
 Click the magnifier beside **Save** or press **Cmd+F** or **Ctrl+F** in the editor. Find searches the current tab’s text, including unsaved edits. Select text on one line before opening Find to use it as the query. Each tab remembers its last query while the document stays open.
 
-Use **Aa** to match case and **ab** to match whole words. **Enter** and **Shift+Enter** move forward and backward, wrapping at either end of the file. The counter shows the current match. Find highlights the other visible matches in amber. **Esc** or **×** closes Find and returns focus to the editor. If you started in Text view, the editor restores that view when Find closes.
+Use **Aa** to match case, **ab** to match whole words and `.*` for JavaScript regular expressions. In the Find field, **Enter** and **Shift+Enter** move forward and backward, wrapping at either end of the file. The counter shows the current match. Find highlights the other visible matches in amber.
+
+Expand the arrow beside Find or press **Cmd+Option+F** or **Ctrl+H** to open Replace. **Tab** and **Shift+Tab** switch fields. In the Replace field, **Enter** replaces the selected match and selects the next one. **Cmd+Enter** or **Ctrl+Enter** replaces all matches. Leave the field empty to delete matches. With `.*` enabled, use `$1` for the first capture, `$&` for the whole match and `$$` for a literal dollar sign.
+
+**Esc** or **×** returns focus to the editor and restores the previous view. Each replacement, including **Replace All**, is one undo step. Changes stay in the buffer until you save.
 
 ## Project search
 
@@ -129,7 +133,7 @@ In a space on another machine, the panel lists that machine's files and the edit
 
 ## Keys and commands
 
-The keys are in `keys.json` under `mod:files-code`. **Cmd+S** and **Ctrl+S** save, **Ctrl+Minus** goes back, and **Alt+F3** and **Shift+Alt+F3** step through changes. Keep the Find keys in `mod:files-code > Input` as well. The editor handles **F12**, **Shift+F12**, **Alt+Left** and **Ctrl+Space** itself. The command palette groups Find in File, Show Completions, Go to Definition, Find All References, Go Back, Show Next Change and Show Previous Change under Files.
+The keys are in `keys.json` under `mod:files-code`. **Cmd+S** and **Ctrl+S** save, **Ctrl+Minus** goes back, and **Alt+F3** and **Shift+Alt+F3** step through changes. Keep the Find and Replace keys in `mod:files-code > Input` as well. The editor handles **F12**, **Shift+F12**, **Alt+Left** and **Ctrl+Space** itself. The command palette groups Find in File, Replace in File, Show Completions, Go to Definition, Find All References, Go Back, Show Next Change and Show Previous Change under Files.
 
 To install the editor on its own, see [Dependencies and layout placement](../README.md#dependencies-and-layout-placement).
 

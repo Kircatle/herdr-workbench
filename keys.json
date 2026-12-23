@@ -32,11 +32,15 @@
     "alt-shift-f3": "files-code.previous_change",
     "cmd-f": "files-code.find",
     "ctrl-f": "files-code.find",
+    "cmd-alt-f": "files-code.replace",
+    "ctrl-h": "files-code.replace",
     "cmd-shift-f": "files-code.search-project"
   },
   "mod:files-code > Input": {
     "cmd-f": "files-code.find",
     "ctrl-f": "files-code.find",
+    "cmd-alt-f": "files-code.replace",
+    "ctrl-h": "files-code.replace",
     "cmd-shift-f": "files-code.search-project"
   },
   "mod:project-search": {

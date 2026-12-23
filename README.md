@@ -50,7 +50,7 @@ The `code-files` layout puts them together: the Files panel on the left, the tab
 ![The files-code panel: a project tree with planner.py marked as modified, and the editor reviewing that change inline, with the committed line in red and the new lines in green.](docs/screenshots/mod-files-code.png)
 
 - **[Terminal links](docs/editor.md#terminal-links).** Cmd+click a path such as `src/main.py:42:7` in an agent reply to open an editor tab at line 42, column 7. Use Ctrl+click on Linux and Windows.
-- **[Find in file](docs/editor.md#find-in-file)** searches the open buffer, including unsaved edits. Use the magnifier beside **Save**, **Cmd+F** or **Ctrl+F**. Step through matches with **Enter** and **Shift+Enter**.
+- **[Find and replace in a file](docs/editor.md#find-in-file)** searches the open buffer, including unsaved edits. Use the magnifier beside **Save**, **Cmd+F** or **Ctrl+F**. Expand the arrow to replace one match or all matches in a single undo step.
 - **Project Search.** Click the magnifier in **Files** to search the project shown in the tree. Click a match to select it in the editor. Expand **Replace** to preview changes before writing them. Press **Esc** in Search or click **×** in its header to clear the query and return to Files.
 - **Language tools:** completions as you type, documentation on hover and semantic colors, from the language server you choose.
 - **Go to definition:** <kbd>F12</kbd> jumps to a symbol's definition, and <kbd>Ctrl</kbd>+<kbd>-</kbd> comes back.
@@ -203,6 +203,7 @@ The [root keymap](keys.json) contains all Workbench shortcuts. The bindings use 
 | Close every tab in the space | <kbd>Cmd</kbd>+<kbd>K</kbd>, <kbd>Cmd</kbd>+<kbd>W</kbd> | `cmd-k cmd-w` in `layout:code-files` |
 | Save | <kbd>Cmd</kbd>+<kbd>S</kbd>, <kbd>Ctrl</kbd>+<kbd>S</kbd> | `cmd-s` and `ctrl-s` in `mod:files-code` |
 | Find in file | <kbd>Cmd</kbd>+<kbd>F</kbd>, <kbd>Ctrl</kbd>+<kbd>F</kbd> | `cmd-f` and `ctrl-f` in `mod:files-code` and `mod:files-code > Input` |
+| Replace in file | <kbd>Cmd</kbd>+<kbd>Option</kbd>+<kbd>F</kbd>, <kbd>Ctrl</kbd>+<kbd>H</kbd> | `cmd-alt-f` and `ctrl-h` in `mod:files-code` and `mod:files-code > Input` |
 | Toggle Search and Files | <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> | `cmd-shift-f` in `global`, `mod:files-code` and both `> Input` sections |
 | Next and previous match | <kbd>F4</kbd>, <kbd>Shift</kbd>+<kbd>F4</kbd> | `f4` and `shift-f4` in `global` |
 | Older and newer queries | <kbd>Alt</kbd>+<kbd>↑</kbd>, <kbd>Alt</kbd>+<kbd>↓</kbd> | `alt-up` and `alt-down` in `mod:project-search` |
