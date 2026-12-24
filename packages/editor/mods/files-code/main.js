@@ -12,6 +12,7 @@ import { EditorMenu } from "./editor-menu.js";
 import { FileFind } from "./find.js";
 import { CompletionMenu } from "./completion.js";
 import { SourcePreview } from "./preview.js";
+import { ImagePreview, isRaster } from "./image-preview.js";
 import { fencedTokens, sourceColors } from "./syntax.js";
 import { ReferencePeek } from "./references.js";
 import { DocumentGit } from "./git-lines.js";
@@ -301,7 +302,12 @@ function dropFile(drag, spaceId, index, cx) {
   } else openTab(space, drag, { focus: true, index, kind: "pinned" }, cx);
 }
 
+const isSvg = path => /\.svg$/i.test(path);
+
 async function readDocument(path, on) {
+  // A raster file never goes through the UTF-8 reader. Stage it only when
+  // the pane mounts, so a later tree click can supersede this request.
+  if (isRaster(path)) return { imageOnly: true };
   try { return { raw: await readTextFile(path, { on }) }; }
   catch (error) { return { raw: null, error: String(error) }; }
 }
@@ -454,23 +460,24 @@ export default class Files extends View {
         if (command === "reopen" && this.document && this.selected() && this.file !== this.document.file) {
           this.show(this.document.file, cx);
         }
-        if (command === "markdown" && this.selected()) this.toggleMarkdown(cx);
+        if (command === "markdown" && this.selected() && this.canRenderMarkdown()) this.togglePreview(cx);
         if (command === "save" && this.selected()) this.edit?.save(cx);
         if ((command === "find" || command === "replace") && this.selected()) this.openFind(cx, command === "replace");
         if (command === "definition" && this.selected()) this.jump(cx);
         if (command === "references" && this.selected()) this.jump(cx, "references");
-        if (command === "complete" && this.selected() && !this.markdown) this.completion?.trigger(cx);
+        if (command === "complete" && this.selected() && !this.rendered) this.completion?.trigger(cx);
         if (command === "back" && this.selected()) this.back(cx);
         if ((command === "next_change" || command === "previous_change") && this.selected() && this.rich && !this.plain) {
-          if (this.markdown) this.toggleMarkdown(cx);
+          if (this.rendered) this.togglePreview(cx);
           this.rich.stepPeek(command === "next_change" ? 1 : -1, cx);
         }
         if (command === "search-focus" && this.selected()) {
-          this.edit?.state.focus();
+          if (this.rendered) this.handle.focus();
+          else this.edit?.state.focus();
           cx.notify();
         }
         if (command === "focus") {
-          const panel = this.editorMenu || this.rich?.references || (this.markdown && !this.markdown.active);
+          const panel = this.editorMenu || this.rich?.references || (this.rendered && !this.markdown?.active);
           (panel ? this.handle : this.edit?.state ?? this.handle).focus();
         }
       }
@@ -619,7 +626,7 @@ export default class Files extends View {
     const key = JSON.stringify([space.id, on, path]);
     this.requestedFile = key;
     const existing = filePane(space, path, on);
-    if (existing && [...editors].some(view => view.paneId === existing.pane && (view.edit || view.fileError))) {
+    if (existing && [...editors].some(view => view.paneId === existing.pane && (view.edit || view.picture || view.fileError))) {
       focusTreeFile(space, existing);
       if (pin) markTab(space.id, existing.tab, "pinned");
       return;
@@ -955,14 +962,14 @@ export default class Files extends View {
 
   openFind(cx, replace = false) {
     if (!this.rich) return;
-    this.closeMarkdown();
+    this.closePreview();
     this.cancelReferences();
     this.find ??= new FileFind(this);
     this.find.open(cx, replace);
   }
 
   releaseDocument(keepDraft) {
-    this.closeMarkdown();
+    this.closePreview();
     this.editorMenu = null;
     const { edit, rich, previewKey } = this;
     if (previewKey && rich && !rich.closed && edit && !edit.dirty && !edit.saving && edit.base === rich.source)
@@ -976,10 +983,12 @@ export default class Files extends View {
     // Keep the tab's explicit Source choice across that refresh.
     const refreshing = this.file === path && this.edit && (initial || discard);
     const readingSize = refreshing && this.markdown?.size;
+    const viewingImage = refreshing && this.picture;
     this.find?.release(); this.find = null;
     this.languageReady = false; this.server = null; this.languageError = null;
     this.completion?.dismiss(); this.completion = null;
     this.releaseDocument(!discard); this.plain = false;
+    if (!refreshing) this.imageOptions = null;
     const request = this.openRequest = {};
     this.lookup = null; this.message = null;
     this.file = path; this.fileError = null;
@@ -989,7 +998,7 @@ export default class Files extends View {
     if (!path || !cx) return;
     const context = this.context, root = this.root, on = this.on;
     const key = this.keyFor(path);
-    const display = ({ raw, error }, cx) => {
+    const display = ({ raw, error, imageOnly }, cx) => {
       if (request !== this.openRequest || !this.current(context)) return;
       let draft = readDraft(key);
       if (draft && diskText(draft.raw, draft.value) === raw) {
@@ -998,9 +1007,16 @@ export default class Files extends View {
       } else if (draft && typeof raw === "string" && draft.pendingRaw === raw) {
         draft.raw = raw;
       }
-      if (!draft && (raw === null || raw.includes("\0"))) {
-        this.fileError = error ? "Cannot open this file: " + error
-          : raw === null ? "This file is no longer available" : "Binary file · no text preview";
+      if (!draft && (imageOnly || raw === null || raw.includes("\0"))) {
+        // SVGs above the text editor's 1 MiB limit can still be viewed.
+        if (imageOnly || isSvg(path)) {
+          this.picture = new ImagePreview(absolute(root, path), on, null, cx);
+          if (this.documentJump()) pendingJump = null;
+          if (this.selected()) this.handle.focus();
+        } else {
+          this.fileError = error ? "Cannot open this file: " + error
+            : raw === null ? "This file is no longer available" : "Binary file · no text preview";
+        }
         cx.notify(); return;
       }
       this.edit = new FileEdit(absolute(root, path), on, raw, key, draft,
@@ -1027,11 +1043,13 @@ export default class Files extends View {
       this.rich.git.refresh(cx);
       this.publishBufferMark();
       this.refreshLanguageServer(cx);
-      if (linkedPage || (!jump && (refreshing ? readingSize : !target) && this.canRenderMarkdown())) {
+      if (isSvg(path) && (refreshing ? viewingImage : !target || target.markdown || target.image)) {
+        this.openSvg(cx);
+      } else if (linkedPage || (!jump && (refreshing ? readingSize : !target) && this.canRenderMarkdown())) {
         this.openMarkdown(cx, readingSize);
         if (linkedPage) this.message = this.markdown.goTo(target.markdown, cx);
       } else if (target) this.message = "Line " + (target.line + 1) + ", column " + (target.character + 1);
-      if (this.selected()) (this.markdown ? this.handle : this.edit.state).focus();
+      if (this.selected()) (this.rendered ? this.handle : this.edit.state).focus();
       cx.notify();
     };
     if (initial) display(initial, cx);
@@ -1113,7 +1131,7 @@ export default class Files extends View {
     this.cancelReferences();
     rich.update(value, cx);
     this.find?.refresh(cx, false);
-    if (!this.markdown) this.completion?.changed(previous, cx);
+    if (!this.rendered) this.completion?.changed(previous, cx);
     this.completion?.observeCaret(cx);
     rich.git.changed(cx);
     rich.analysisDelay?.cancel();
@@ -1183,14 +1201,18 @@ export default class Files extends View {
   }
 
   reveal(target, cx) {
+    if (isSvg(this.file) && (target.markdown || target.image)) {
+      if (!this.picture) this.togglePreview(cx);
+      return;
+    }
     if (target.markdown && this.canRenderMarkdown()) {
-      if (!this.markdown) this.toggleMarkdown(cx);
+      if (!this.markdown) this.togglePreview(cx);
       this.message = this.markdown.goTo(target.markdown, cx);
       this.handle.focus();
       cx.notify();
       return;
     }
-    this.closeMarkdown();
+    this.closePreview();
     this.cancelReferences();
     this.completion?.dismiss(cx);
     this.rich.dismiss(cx);
@@ -1230,12 +1252,12 @@ export default class Files extends View {
   receiveJump(cx) {
     const jump = this.documentJump();
     if (!jump || this.scheduledJump === jump) return;
-    if (!this.rich && !this.fileError) return;
+    if (!this.rich && !this.picture && !this.fileError) return;
     // Native selection and focus can only change after render.
     this.scheduledJump = jump;
     cx.timer.after(0, cx => {
       this.scheduledJump = null;
-      if (pendingJump !== jump || !this.selected() || (!this.rich && !this.fileError)) return;
+      if (pendingJump !== jump || !this.selected() || (!this.rich && !this.picture && !this.fileError)) return;
       pendingJump = null;
       if (pathKey(absolute(this.root, this.file)) !== jump.path) {
         // A restored draft from an older version can be showing in this pane.
@@ -1278,7 +1300,7 @@ export default class Files extends View {
   }
 
   jump(cx, mode = "definition") {
-    if (!this.rich || this.markdown || this.lookup?.mode === "definition") return;
+    if (!this.rich || this.rendered || this.lookup?.mode === "definition") return;
     this.cancelReferences();
     const { start, end } = this.edit.state.selected_range();
     this.lookup = { mode, start, end, waiting: !this.languageReady };
@@ -1359,25 +1381,41 @@ export default class Files extends View {
     if (size) this.markdown.size = size;
   }
 
-  closeMarkdown() {
-    this.markdown?.release();
-    this.markdown = null;
+  get rendered() { return this.picture || this.markdown; }
+
+  get previewLabel() {
+    if (!this.edit) return null;
+    if (this.rendered) return "Source";
+    if (isSvg(this.file)) return "Preview";
+    return this.canRenderMarkdown() ? markdownProvider().label(this.file) : null;
   }
 
-  toggleMarkdown(cx) {
-    if (this.markdown) {
-      this.closeMarkdown();
+  openSvg(cx) {
+    this.picture = new ImagePreview(this.edit.path, this.on, this.source, cx, this.imageOptions);
+  }
+
+  closePreview() {
+    if (this.picture) this.imageOptions = { zoom: this.picture.zoom, light: this.picture.light };
+    this.rendered?.release();
+    this.picture = this.markdown = null;
+  }
+
+  togglePreview(cx) {
+    if (this.rendered) {
+      if (!this.edit) return;
+      this.closePreview();
       if (!this.plain) this.rich.followSelection(true);
       this.edit.state.focus();
     } else {
-      if (!this.canRenderMarkdown()) return;
+      if (!this.previewLabel) return;
       this.find?.reset();
       this.lookup = this.message = null;
       this.editorMenu = null;
       this.rich.dismiss(cx);
       this.rich.clearPeek();
       this.completion?.dismiss(cx);
-      this.openMarkdown(cx);
+      if (isSvg(this.file)) this.openSvg(cx);
+      else this.openMarkdown(cx);
       this.handle.focus();
     }
     cx.notify();
@@ -1603,7 +1641,7 @@ export default class Files extends View {
     // Native Text view hides its selection while the query has focus. Use the
     // highlighted preview for Find, leaving the tab's view preference intact.
     const references = this.rich?.references;
-    const semantic = this.rich && !this.markdown && (!this.plain || this.find?.visible || references);
+    const semantic = this.rich && !this.rendered && (!this.plain || this.find?.visible || references);
     const syncSelection = (event, cx) => {
       if (this.markdown?.active && event.key === "escape") return this.markdown.finish(cx);
       this.markdown?.sync(cx);
@@ -1706,9 +1744,9 @@ export default class Files extends View {
         .child(this.target != null ? "Move to " + (this.target || this.root?.split(/[\\/]/).pop() || "the root folder")
           : this.press?.drag?.open ? "Drop on a folder to move, on the tab bar to open" : "Drop on a folder to move")))
       .when(Boolean(this.find?.visible), el => el.child(this.find.render(t)))
-      .when(Boolean(this.rich && !this.find?.visible), el => el.child(h_flex().h(28).flex_none().px(10).gap(8).items_center()
-        .when(Boolean(this.markdown), bar => bar.child(this.markdown.toolbar(t, this.source)))
-        .when(Boolean(!this.markdown && this.rich?.canNavigate), bar => bar
+      .when(Boolean((this.rich || this.picture) && !this.find?.visible), el => el.child(h_flex().h(28).flex_none().px(10).gap(8).items_center()
+        .when(Boolean(this.rendered), bar => bar.child(this.rendered.toolbar(t, this.source)))
+        .when(Boolean(!this.rendered && this.rich?.canNavigate), bar => bar
           .child(div().id("go-definition").cursor_pointer().px(5).rounded(4).text_size(12).text_color(t.accent)
             .hover(s => s.bg(t.hover)).on_click((_e, cx) => this.jump(cx)).child("Go to Definition"))
           .child(div().text_size(11).text_color(t.dim).child("F12"))
@@ -1716,17 +1754,17 @@ export default class Files extends View {
             .hover(s => s.bg(t.hover)).tooltip("Find All References (Shift+F12)")
             .on_click((_e, cx) => this.jump(cx, "references")).child("References"))
           .child(div().text_size(11).text_color(t.dim).child("Shift+F12")))
-        .when(Boolean(!this.markdown && this.completion?.enabled), bar => bar.child(div().id("complete-file").cursor_pointer()
+        .when(Boolean(!this.rendered && this.completion?.enabled), bar => bar.child(div().id("complete-file").cursor_pointer()
           .px(5).rounded(4).text_size(12).text_color(t.accent).hover(s => s.bg(t.hover))
           .tooltip("Show completions (Ctrl+Space)").on_click((_e, cx) => {
             this.edit.state.focus(); this.completion.trigger(cx);
           }).child("Complete")))
-        .when(!this.markdown, bar => bar.child(div().flex_1()))
-        .when(Boolean(this.markdown || this.canRenderMarkdown()), bar => bar.child(div().id("markdown-mode").cursor_pointer()
+        .when(!this.rendered, bar => bar.child(div().flex_1()))
+        .when(Boolean(this.previewLabel), bar => bar.child(div().id("preview-mode").cursor_pointer()
           .flex_none().text_color(t.accent).text_size(12).px(8).py(3).rounded(4).hover(s => s.bg(t.hover))
-          .tooltip(this.markdown ? "Show source" : "Show rendered view")
-          .on_click((_e, cx) => this.toggleMarkdown(cx)).child(this.markdown ? "Source" : markdownProvider().label(this.file))))
-        .when(!this.markdown, bar => bar.child(div().id("source-mode").cursor_pointer()
+          .tooltip(this.rendered ? "Show source" : "Show rendered view")
+          .on_click((_e, cx) => this.togglePreview(cx)).child(this.previewLabel)))
+        .when(!this.rendered, bar => bar.child(div().id("source-mode").cursor_pointer()
           .text_color(t.muted).text_size(11).px(5).tooltip(this.plain ? "Show syntax colors" : "Show native editor and folding")
           .on_click((_e,cx)=>this.toggleSource(cx)).child(this.plain ? "Symbol view" : "Text view")))))
       .when(Boolean(this.edit?.notice), el => el.child(div().px(12).py(3).text_size(12)
@@ -1735,7 +1773,8 @@ export default class Files extends View {
       .when(Boolean(this.completion?.notice), el => el.child(div().px(12).py(2).text_size(11)
         .text_color(t.muted).child(this.completion.notice)))
       .when(Boolean(this.markdown), el => el.child(this.markdown.render(this.source, editor(), t, cx)))
-      .when(Boolean(this.file && !this.markdown), el => el.child(this.edit
+      .when(Boolean(this.picture), el => el.child(this.picture.render(t)))
+      .when(Boolean(this.file && !this.rendered), el => el.child(this.edit
         ? (semantic ? this.rich.render(t, editor()) : v_flex().id("source-view").relative().flex_1().min_h(0)
           .on_size_change((size, cx) => {
             if (!this.completion) return;

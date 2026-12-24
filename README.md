@@ -49,6 +49,7 @@ The `code-files` layout puts them together: the Files panel on the left, the tab
 
 ![The files-code panel: a project tree with planner.py marked as modified, and the editor reviewing that change inline, with the committed line in red and the new lines in green.](docs/screenshots/mod-files-code.png)
 
+- **[Image previews](docs/editor.md#image-previews).** Open PNG, JPEG, GIF, WebP and SVG files in a tab. Zoom in or switch backgrounds to inspect transparency. For SVG, switch between **Source** and **Preview** to see your edits.
 - **[Markdown](docs/editor.md#markdown).** Markdown opens in the formatted view with syntax highlighting in code blocks. Click a line to edit its Markdown, tick a task or edit a table cell. Add rows and columns directly above the table.
 - **[Mermaid](docs/editor.md#mermaid-diagrams).** Preview diagrams in Markdown and standalone `.mmd` or `.mermaid` files. Click to edit and press Esc to redraw. The bundled renderer runs locally with Node.js 20+ and needs no browser.
 - **[Terminal links](docs/editor.md#terminal-links).** Cmd+click a path such as `src/main.py:42:7` in an agent reply to open an editor tab at line 42, column 7. Use Ctrl+click on Linux and Windows.

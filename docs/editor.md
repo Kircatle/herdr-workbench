@@ -22,6 +22,14 @@
 - **Move.** Drag a file onto a folder and confirm.
 - **Limits.** The tree lists up to 500 entries per folder and 5,000 in all.
 
+## Image previews
+
+Click a PNG, JPEG, GIF, WebP or SVG in **Files** to open it in the preview tab. Use **−** and **+** or pinch to zoom. Click the percentage for **100%**, or **Fit** to fit the pane. Scroll to see the rest of an enlarged image. The color swatch switches between light and dark backgrounds for transparent areas. **↻** reloads an image from disk.
+
+For SVG, **Source** opens the XML and **Preview** renders the current buffer, including unsaved changes. Find and search results take you to the source. The editor can open UTF-8 source up to 1 MiB. Larger SVGs open for viewing only.
+
+The Python 3 helper shared with Markdown caches previews in `cache/markdown-editor` under the local profile. It uses `hc exec` and Python 3 to read remote images. The limits are 8 MiB per file, 16,384 pixels per side and 32 megapixels. SVGs with scripts or external references are blocked.
+
 ## Markdown
 
 Markdown files open in the formatted view. Use **Source** and **Markdown** above the page, or choose **Markdown: Toggle Rendered View** in the command palette. The `markdown-editor` mod renders the current buffer, including unsaved edits. Use **A−** and **A+** to change the reading size.
@@ -65,7 +73,7 @@ For example, `src/main.py:42:7` goes to line 42, column 7. Both `src/main.py:42-
 
 In Codex, GigaCode, Cursor Agent and Claude Code, click the visible path, even when it appears in parentheses after a title. When an agent sends a terminal hyperlink (OSC 8), you can also click its title if the destination is a file link. Workbench handles `file://`, `cursor://file/`, `vscode://file/`, `vscode-insiders://file/` and `windsurf://file/` destinations that Herdr recognizes. The position comes from the destination. Links handled entirely inside an agent stay there.
 
-Herdr detects the links. Use `./main.py` for a file in the terminal’s current folder because a bare filename is skipped. The editor reads UTF-8 text up to 1 MiB on the project machine. Folders, binary files and web addresses keep their usual handlers.
+Herdr detects the links. Use `./main.py` for a file in the terminal’s current folder because a bare filename is skipped. The editor reads UTF-8 text up to 1 MiB on the project machine. [Image links](#image-previews) open a preview, and `./icon.svg:12` opens the source at line 12. Folders, other binary files and web addresses keep their usual handlers.
 
 ## Editor menu
 

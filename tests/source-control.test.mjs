@@ -288,6 +288,7 @@ function treeWithComparison() {
     focused: () => ({ space: space.id, pane: space.tabs.find(t => t.active).id }),
     shared: key => state[key], setShared: (key, value) => { state[key] = value; },
     pathKey: p => p, absolute: (base, file) => base + "/" + file, revision: () => "Working Tree",
+    ...functionsFrom(new URL("image-preview.js", folder), {}, ["isRaster"]),
     readDraft: () => null, readTextFile: async () => "contents",
     run(cmd, args) {
       const tabs = space.tabs;

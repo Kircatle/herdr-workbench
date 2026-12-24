@@ -1,5 +1,6 @@
-import { focused, layout, readTextFile, run, setShared, shared } from "herdr";
+import { exec, focused, layout, readTextFile, run, setShared, shared } from "herdr";
 import { pathKey } from "./git-tree.js";
+import { isRaster } from "./image-preview.js";
 
 // Herdr may enable the handler on another personal layout without the
 // always-visible copy that opens files, even when the Files panel is closed.
@@ -61,6 +62,7 @@ function destination({ kind, url, raw, path, line, column }, source) {
   const prefix = root.replace(/\/$/, "") + "/";
   const file = path.startsWith(prefix) ? path.slice(prefix.length) : path;
   const target = { line: (line || 1) - 1, character: (column || 1) - 1 };
+  if (isRaster(path) || (!line && /\.svg$/i.test(path))) target.image = true;
   return { path, doc: { root, file, on }, target };
 }
 
@@ -70,11 +72,16 @@ export async function handleLink({ link, source }) {
   const dest = destination(link, source);
   if (!dest) return "pass";
   const { path, doc, target } = dest;
-  // Leave folders, binary files and documents outside the editor's size
-  // limit to the next handler or the system opener.
+  // Check image paths without reading binary data as UTF-8. A folder or a
+  // missing file still belongs to the next handler.
   try {
-    const text = await readTextFile(path, { on: doc.on });
-    if (text == null || text.includes("\0")) return "pass";
+    if (target.image) {
+      const check = await exec("python3", ["-IBSc", "import os,sys; sys.exit(not os.path.isfile(sys.argv[1]))", path], { on: doc.on });
+      if (check.code !== 0) return "pass";
+    } else {
+      const text = await readTextFile(path, { on: doc.on });
+      if (text == null || text.includes("\0")) return "pass";
+    }
   } catch { return "pass"; }
 
   // Reuse the search navigation command so existing drafts and pinned tabs

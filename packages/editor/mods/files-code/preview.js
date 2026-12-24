@@ -419,7 +419,7 @@ export class SourcePreview {
 
   focusAfterLayout(cx) {
     cx.timer.after(0, () => {
-      if (!this.closed && !this.references && !this.owner.markdown && !this.owner.plain && !this.owner.editorMenu && !this.owner.find?.focused && this.owner.selected()) this.owner.edit.state.focus();
+      if (!this.closed && !this.references && !this.owner.rendered && !this.owner.plain && !this.owner.editorMenu && !this.owner.find?.focused && this.owner.selected()) this.owner.edit.state.focus();
     });
   }
 

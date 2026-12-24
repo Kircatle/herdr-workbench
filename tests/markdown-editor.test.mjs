@@ -47,24 +47,24 @@ function workspace(path, text) {
 
 test("the optional provider enables Markdown and Mermaid document tabs and works across reloads", () => {
   const { files, state, provider, cx } = workspace("README.MD", "# Title");
-  files.toggleMarkdown(cx);
+  files.togglePreview(cx);
   assert.ok(!files.markdown);
   provider.init({}, cx);
   for (const path of ["readme.MARKDOWN", "notes.md", "Notes.mdown", "README.MDX", "map.MMD", "map.mermaid"]) {
     files.file = path;
-    files.toggleMarkdown(cx);
+    files.togglePreview(cx);
     assert.equal(files.markdown.state, state);
-    files.toggleMarkdown(cx);
+    files.togglePreview(cx);
     assert.ok(state.focused);
   }
   for (const path of ["x.md.js", "folder.md/README", "map.mmd.txt", "test.py"]) {
     files.file = path;
-    files.toggleMarkdown(cx);
+    files.togglePreview(cx);
     assert.ok(!files.markdown);
   }
   files.file = "notes.md";
   provider.close();
-  files.toggleMarkdown(cx);
+  files.togglePreview(cx);
   assert.ok(!files.markdown);
 });
 
@@ -72,7 +72,7 @@ test("rendered typing, formatting and switching to source share the original edi
   const initial = "# Поход\n\n🗺️ **утро** и [карта](https://example.org)\n";
   const { files, state, provider, cx, select, history } = workspace("guide.md", initial);
   provider.init({}, cx);
-  files.toggleMarkdown(cx);
+  files.togglePreview(cx);
   const page = files.markdown;
   select("утро");
   assert.ok(state.focused);
@@ -83,7 +83,7 @@ test("rendered typing, formatting and switching to source share the original edi
   page.format("*", cx);
   assert.equal(state.value(), initial.replace("утро", "вечер"));
   assert.equal(history.length, 3);
-  files.toggleMarkdown(cx);
+  files.togglePreview(cx);
   assert.equal(files.edit.state, state);
   assert.equal(state.value().slice(state.range.start, state.range.end), "карта");
   page.append(cx);
@@ -93,7 +93,7 @@ test("rendered typing, formatting and switching to source share the original edi
 test("heading, emphasis and task changes affect only the intended delimiters", () => {
   const { files, state, provider, cx, select } = workspace("todo.md", "## Title\n\n- [ ] **tea**\n\n| one | two |");
   provider.init({}, cx);
-  files.toggleMarkdown(cx);
+  files.togglePreview(cx);
   select("Title");
   files.markdown.format("#", cx);
   assert.ok(state.value().startsWith("# Title\n"));
@@ -114,14 +114,14 @@ test("new paragraphs reuse blank lines and keep search and jumps in the source e
   for (const text of ["", "a", "a\n", "a\n\n"]) {
     const { files, state, provider, cx } = workspace("new.md", text);
     provider.init({}, cx);
-    files.toggleMarkdown(cx);
+    files.togglePreview(cx);
     files.markdown.append(cx);
     state.replace("next");
     assert.equal(state.value(), text ? "a\n\nnext" : "next");
     files.find = { open() {}, reset() {} };
     files.openFind(cx);
     assert.ok(!files.markdown);
-    files.toggleMarkdown(cx);
+    files.togglePreview(cx);
     files.reveal({ line: 0, character: 0 }, cx);
     assert.ok(!files.markdown);
     assert.equal(files.edit.state, state);
@@ -131,7 +131,7 @@ test("new paragraphs reuse blank lines and keep search and jumps in the source e
 function opened(source) {
   const w = workspace("notes.md", source);
   w.provider.init({}, w.cx);
-  w.files.toggleMarkdown(w.cx);
+  w.files.togglePreview(w.cx);
   return { ...w, page: w.files.markdown };
 }
 
@@ -465,7 +465,7 @@ test("ordinary Markdown opens rendered and refresh preserves both zoom and the e
   const pos = { line: 0, character: 2 };
   open("first.md", pos);
   assert.equal(files.markdown.size, 20);
-  files.toggleMarkdown(cx);
+  files.togglePreview(cx);
   open("first.md", pos);
   assert.ok(!files.markdown);
   open("second.md", pos);
@@ -545,7 +545,7 @@ test("editing a diagram and returning to the preview uses the original source an
     const text = standalone ? raw : "Intro\n```mermaid\n" + raw + "```\nEnd";
     const { provider, files, cx, state, history, select } = workspace(path, text);
     provider.init({}, cx);
-    files.toggleMarkdown(cx);
+    files.togglePreview(cx);
     const page = files.markdown;
     assert.equal(page.standalone, standalone);
     const first = page.blocks[standalone ? 0 : 1];
@@ -559,7 +559,7 @@ test("editing a diagram and returning to the preview uses the original source an
     page.finish(cx);
     assert.equal(page.blocks[standalone ? 0 : 1].diagram.text, raw.replace("B", "Готово"));
     assert.ok(!page.active);
-    files.toggleMarkdown(cx);
+    files.togglePreview(cx);
     assert.equal(state.value(), text.replace("B", "Готово"));
     assert.deepEqual(history, [text]);
   }

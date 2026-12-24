@@ -4,6 +4,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
+from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("markdown_media", ROOT / "packages/editor/mods/markdown-editor/media.py")
@@ -12,6 +13,51 @@ SPEC.loader.exec_module(media)
 
 
 class MarkdownImages(unittest.TestCase):
+    def test_file_preview_enlarges_only_the_cached_svg_and_keeps_its_coordinates(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            file = root / "карта #2 %20?.svg"
+            for attrs, box in ((b'width="24px" height="12"', [0, 0, 24, 12]),
+                               (b'viewBox="-5 -2 24 12"', [-5, -2, 24, 12])):
+                svg = b'<svg xmlns="http://www.w3.org/2000/svg" ' + attrs + b'><path fill="url(#blue)"/></svg>'
+                file.write_bytes(svg)
+                with patch.object(media, "CACHE", root / "cache/markdown-editor"):
+                    result = media.preview(file, "")
+                    self.assertEqual((result["width"], result["height"], result["bytes"]), (24, 12, len(svg)))
+                    image = ElementTree.parse(root / result["path"]).getroot()
+                    self.assertGreaterEqual(float(image.get("width")), 1024)
+                    self.assertEqual(float(image.get("height")) * 2, float(image.get("width")))
+                    self.assertEqual(list(map(float, image.get("viewBox").split())), box)
+                    self.assertEqual(image[0].get("fill"), "url(#blue)")
+                    self.assertEqual(file.read_bytes(), svg)
+                    self.assertNotEqual(media.stage(svg)["path"], result["path"])
+
+    def test_preview_does_not_cache_bad_images_or_load_external_resources(self):
+        with TemporaryDirectory() as directory:
+            file = Path(directory) / "broken.svg"
+            with patch.object(media, "CACHE", file.parent / "cache"), patch("urllib.request.urlopen") as web:
+                for content in (b'<svg>', b'<svg><script>alert(1)</script></svg>',
+                                b'<svg onload="alert(1)"/>', b'<svg viewBox="invalid"/>',
+                                b'<svg><image href="https://example.com/test"/></svg>',
+                                b'<svg viewBox="0 0 9000 4000"/>', b'GIF89a', b''):
+                    file.write_bytes(content)
+                    self.assertIn("error", media.preview(file, ""))
+                self.assertFalse(media.CACHE.exists())
+                web.assert_not_called()
+
+    def test_raster_preview_loads_the_same_literal_path_locally_and_remotely(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            file = root / "a #1 %20.png"
+            data = (ROOT / "docs/screenshots/mod-files-code.png").read_bytes()
+            file.write_bytes(data)
+            with patch.object(media, "CACHE", root / "cache/markdown-editor"):
+                local = media.preview(file, "")
+                self.assertEqual((root / local["path"]).read_bytes(), data)
+                with patch.object(media, "remote_images", return_value=iter([data])) as read:
+                    self.assertEqual(media.preview(str(file), "server"), local)
+                    read.assert_called_once_with("server", [file])
+
     def test_local_image_is_relative_to_document_and_staged_once(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)

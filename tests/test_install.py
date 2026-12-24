@@ -111,10 +111,11 @@ class InstallTests(unittest.TestCase):
         self.assertIn("files-code", layout["link_handlers"])
         self.assertEqual(layout["terminal_menu"], "agents-limits")
         editor = profile / "mods/files-code"
-        for entry in ("diagrams.js", "mermaid.cjs", "assets/mermaid/mermaid.min.js.gz",
+        for entry in ("media.py", "diagrams.js", "mermaid.cjs", "assets/mermaid/mermaid.min.js.gz",
                       "assets/mermaid/LICENSE.txt", "assets/mermaid/NOTICE.txt"):
             self.assertTrue((profile / "mods/markdown-editor" / entry).is_file())
         self.assertTrue((editor / "link.js").is_file())
+        self.assertTrue((editor / "image-preview.js").is_file())
         self.assertTrue(any(rule["kind"] == "file" for rule in read_json(editor / "mod.json")["link_handlers"]))
         used = {b["content"]["mod"] for b in blocks(layout) if "mod" in b.get("content", {})}
         # The menus open these dialogs on demand, outside the layout tree.

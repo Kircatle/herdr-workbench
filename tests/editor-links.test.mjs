@@ -7,12 +7,13 @@ const folder = new URL("../packages/editor/mods/files-code/", import.meta.url);
 const layout = JSON.parse(readFileSync(new URL("../layouts/code-files.json", import.meta.url)));
 const { pathKey } = functionsFrom(new URL("git-tree.js", folder), {}, ["pathKey"]);
 const { absolute } = functionsFrom(new URL("navigation.js", folder), {}, ["absolute"]);
+const { isRaster } = functionsFrom(new URL("image-preview.js", folder), {}, ["isRaster"]);
 
 function terminal(overrides = {}) {
   const source = { space: "s", tab: "t", cwd: "/repo", machine: null, ...overrides };
   const data = {}, calls = [], reads = [], focus = { ...source };
   const host = {
-    pathKey, absolute, layout: () => layout, focused: () => focus,
+    pathKey, absolute, isRaster, layout: () => layout, focused: () => focus,
     shared: key => data[key], setShared: (key, value) => { data[key] = structuredClone(value); },
     run: (name, args) => calls.push([name, structuredClone(args)]),
     readTextFile: async (path, { on }) => { reads.push([path, on]); return "source"; },
@@ -74,6 +75,25 @@ test("file URIs, anchors, ranges and literal filenames retain the correct locati
     assert.deepEqual(request.doc, { root: "/repo", file, on: null });
     assert.deepEqual(request.target, { line, character });
   }
+});
+
+test("image paths open previews, while SVG line links open source", async () => {
+  const { host, click, data, reads } = terminal({ machine: "dev" });
+  const files = [];
+  host.exec = async (cmd, args, { on }) => {
+    files.push([cmd, args.at(-1), on]);
+    return { code: args.at(-1).includes("missing") ? 1 : 0 };
+  };
+  for (const raw of ["./photos/a b.JPG", "./img/map.svg"]) {
+    assert.equal(await click(raw), "handled");
+    assert.equal(data["project-search.result"].target.image, true);
+    assert.deepEqual(files.pop(), ["python3", "/repo/" + raw.slice(2), "dev"]);
+  }
+  assert.equal(await click("./missing.png"), "pass");
+  assert.deepEqual(reads, []);
+  assert.equal(await click("./img/map.svg:1:4"), "handled");
+  assert.deepEqual(data["project-search.result"].target, { line: 0, character: 3 });
+  assert.deepEqual(reads, [["/repo/img/map.svg", "dev"]]);
 });
 
 test("agent hyperlinks open file destinations only, independently of the displayed label", async () => {
