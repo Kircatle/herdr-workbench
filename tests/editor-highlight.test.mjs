@@ -31,7 +31,9 @@ test("a screen of code reuses its color layers while only hover and selection ba
   const first = render(), layers = p.screen.layers;
   const numbers = first.find(el => el._text_color === colors.number);
   assert.equal(numbers.nodes[0].replaceAll("\u00a0", " "), " ".repeat(16) + "123\n \n \n        4      5");
-  assert.ok(first[2].nodes.length, "complex glyphs use the original row");
+  assert.equal(first[0]._h, 2 * p.rowHeight);
+  assert.equal(first[1].nodes[0].nodes[0], "//\u00a0🛶", "complex glyphs use the original row");
+  assert.equal(first.filter(el => el._h).reduce((h, el) => h + el._h, 0), 4 * p.rowHeight);
   p.hot = { row: 0, start: 7, end: 10 };
   p.anchor = 1;
   p.end = 9;
@@ -46,6 +48,86 @@ test("a screen of code reuses its color layers while only hover and selection ba
   p.setTokens("tokens", [[[1, 6, "#abc123"]]], p.source);
   render();
   assert.ok(p.screen.layers.has("#abc123"));
+});
+
+test("scrolling formats only exposed groups and editing keeps unaffected syntax layers", () => {
+  const source = Array.from({ length: 96 }, (_, i) => "const v = " + i).join("\n");
+  const p = new SourcePreview({ file: "a.js" }, source);
+  const tokens = p.lines.map(() => [[0, 5, "keyword"]]);
+  p.setTokens("tokens", tokens, source);
+  const format = p.addToLayers.bind(p), formatted = [];
+  p.addToLayers = (i, ...args) => { formatted.push(i); format(i, ...args); };
+  const paint = (start, end) => {
+    formatted.length = 0;
+    const layers = p.colorLayers(start, end, colors);
+    // Compare joined groups with formatting this range from scratch.
+    const expected = new Map();
+    for (let i = start; i < end; i++) format(i, colors, expected);
+    for (const [color, layer] of expected) {
+      assert.equal(layers.get(color)?.first, layer.first);
+      assert.equal(layers.get(color)?.text, layer.text);
+    }
+    assert.equal(layers.size, expected.size);
+  };
+  paint(0, 60);
+  paint(12, 72);
+  assert.deepEqual(formatted, Array.from({ length: 12 }, (_, i) => 60 + i));
+  assert.equal(p.screen.groups.size, 5);
+  p.end = p.lineStart(25);
+  p.update(source.replace("v = 25", "name = 300"));
+  paint(12, 72);
+  assert.deepEqual(formatted, Array.from({ length: 12 }, (_, i) => 24 + i));
+  assert.ok(tokens[25], "the grammar provider still owns its result");
+  const semantic = [];
+  semantic[40] = [[6, 7, "#abcdef"]];
+  p.setTokens("semantic", semantic, p.source);
+  paint(12, 71);
+  assert.equal(p.screen.layers.get("#abcdef").first, 40);
+  paint(0, 59);
+});
+
+test("a changed block comment refreshes local colors across group boundaries", () => {
+  const text = "// note\n" + "const n = 1;\n".repeat(33);
+  const p = new SourcePreview({ file: "a.js" }, text);
+  const paint = () => p.colorLayers(0, p.lines.length, colors);
+  assert.ok(paint().has(colors.keyword));
+  p.update(text.replace("//", "/*"));
+  assert.equal(paint().has(colors.keyword), false);
+  assert.equal(p.runs(29, colors)[0].color, colors.comment);
+  p.update(text);
+  assert.ok(paint().has(colors.keyword));
+  assert.equal(p.runs(29, colors)[0].color, colors.keyword);
+});
+
+test("line offsets and widths match a fresh preview after typing, paste, undo and reopen", () => {
+  const owner = { file: "test.js" };
+  let p = new SourcePreview(owner, "a\nb\nc\n");
+  const check = () => {
+    const fresh = new SourcePreview(owner, p.source);
+    assert.deepEqual(p.lines, fresh.lines);
+    assert.deepEqual(p.widths, fresh.widths);
+    assert.equal(p.widthSample, fresh.widthSample);
+    for (let i = 0; i < p.lines.length; i++) assert.equal(p.lineStart(i), fresh.lineStart(i));
+    for (let i = 0; i <= p.source.length; i++) assert.equal(p.rowAt(i), fresh.rowAt(i));
+  };
+  const edit = (row, text) => {
+    p.end = p.lineStart(row);
+    p.update(text);
+    check();
+  };
+  edit(0, "a\t字\nb\nc\n");
+  edit(0, "a\t字😀\nb\nc\n");
+  edit(2, "a\t字😀\nb\nlonger line\n");
+  edit(2, "a\t字😀\nb\nc\n");
+  edit(1, "a\t字😀\nимя\nc\n");
+  p = new SourcePreview(owner, p.source, null, p.snapshot());
+  check();
+  edit(3, "a\t字😀\nимя\nc\nlast");
+  edit(1, "a\t字😀\nnew\nrows\nc\nlast");
+  edit(4, "a\t字😀\nимя\nc\nlast");
+  edit(0, "a\t字😀\nимя\nc\nend");
+  edit(0, "");
+  edit(0, "x");
 });
 
 test("syntax, search and selection fragments share the caret's column grid", () => {

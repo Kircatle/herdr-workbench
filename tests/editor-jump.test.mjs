@@ -69,6 +69,7 @@ function preview(count, top = 0, height = 42, host = {}) {
   r.rowHeight = 23;
   r.first = Math.floor(top / 12) * 12;
   r.row = i => painted.push(i);
+  r.colorLayers = () => [];
   r.gutterColumn = () => [];
   return {
     r, cx, selection: () => source.slice(selected.start, selected.end),
@@ -276,6 +277,23 @@ test("late layout callbacks do not undo a new destination or touch a closed edit
   p.r.release();
   p.r.scroll.offset = () => assert.fail("released handle");
   p.r.finishJump(p.r.jump, p.cx);
+});
+
+test("short reversals across a scroll boundary reuse the painted rows", () => {
+  const { r, cx, tick } = preview(500, 0, 42);
+  let paints = 0;
+  cx.notify = () => paints++;
+  const scrollTo = row => {
+    r.scroll.offset = () => ({ x: 0, y: row * r.rowHeight });
+    r.syncScroll(cx, true);
+    tick();
+    const { start, end } = r.visibleRows();
+    assert.ok(start <= row && end >= row + 42);
+  };
+  for (const row of [12, 11, 13, 10, 12, 11]) scrollTo(row);
+  assert.equal(paints, 1);
+  scrollTo(0);
+  assert.equal(paints, 2);
 });
 
 test("manual scrolling takes precedence over a pending jump", () => {

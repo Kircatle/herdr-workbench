@@ -18,6 +18,9 @@ function sourceRowHeight({ font_size, zoom = 1 }) {
 const MARK_WIDTH = 12;
 // Keep the caret clear of both overlaid scrollbars.
 const SCROLL_MARGIN = 12;
+// Shift the painted window by whole groups so adjacent screens share text.
+const ROW_GROUP = 12;
+const groupStart = row => Math.floor(row / ROW_GROUP) * ROW_GROUP;
 // Allow a short diagonal crossing from a symbol into its documentation.
 const HOVER_CROSSING_MS = 90;
 // Measure a long sample so rounding its bounds costs very little per cell.
@@ -99,9 +102,10 @@ export class SourcePreview {
   // Transfer just the display data. A new pane owns its input, selection,
   // scroll handle, service and pending work. Bound the cached viewport too.
   snapshot() {
-    const { source, lines, starts, widths, widthSample, tokens, semantic, completed, runColors,
+    this.applyOffset();
+    const { source, lines, starts, widths, widest, widthSample, tokens, semantic, completed, runColors,
       discoveryCache, configKey, selectionKey, pinned, envKey, interpreter } = this;
-    return { source, lines, starts, widths, widthSample, tokens, semantic, completed, runColors,
+    return { source, lines, starts, widths, widest, widthSample, tokens, semantic, completed, runColors,
       discoveryCache: { ...discoveryCache }, configKey, selectionKey, pinned, envKey, interpreter,
       fallback: this.fallback.slice(0, 128), runCache: this.runCache.slice(0, 128) };
   }
@@ -109,7 +113,8 @@ export class SourcePreview {
   setTokens(layer, rows, source) {
     // A bounded analysis can stop in the middle of a line. Use the local
     // lexer there and keep the other layer, whichever one arrived first.
-    this[layer] = source.length === this.source.length ? rows : rows.slice(0, this.rowAt(source.length));
+    // Own the row index so local edits never invalidate the provider's array.
+    this[layer] = rows.slice(0, source.length === this.source.length ? rows.length : this.rowAt(source.length));
     this.runCache = [];
     this.screen = null;
   }
@@ -117,9 +122,68 @@ export class SourcePreview {
   update(source, cx) {
     this.dismiss(cx);
     this.cache.clear();
-    this.screen = null;
     this.completed = {};
     this.hot = null;
+    this.lexer = null; this.nextLexRow = 0;
+    if (!this.lines || !this.updateLine(source)) this.updateLines(source);
+    this.source = source;
+    if (cx && !this.owner.markdown) this.followSelection(true);
+  }
+
+  // The native input gives us the new buffer, not a change range. Try the
+  // previous caret line, checking both sides before touching any cached data.
+  // Undo, paste and edits elsewhere can always use the full comparison.
+  updateLine(source) {
+    const row = this.rowAt(this.end), start = this.lineStart(row);
+    const end = start + this.lines[row].length, delta = source.length - this.source.length;
+    if (end + delta < start || !source.startsWith(this.source.slice(0, start)) ||
+        !source.endsWith(this.source.slice(end))) return false;
+    const line = source.slice(start, end + delta);
+    if (line.includes("\n")) return false;
+
+    this.peek?.shift?.(row, row + 1, 0);
+    // A references pane may still be showing the previous version.
+    this.lines = this.lines.slice();
+    this.lines[row] = line;
+    // A run of keystrokes on the same line shifts every later line equally.
+    // Fold the shift into the index only when the next edit moves elsewhere.
+    if (delta) {
+      if (this.offsetRow !== row) this.applyOffset();
+      this.offsetRow = row;
+      this.offsetDelta += delta;
+    }
+    const previousWidth = this.widths[row];
+    this.widths[row] = widthOf(line);
+    if (row === this.widest || this.widths[row] > this.widths[this.widest] ||
+        (row < this.widest && this.widths[row] === this.widths[this.widest])) {
+      let widest = row;
+      if (row === this.widest && this.widths[row] < previousWidth) {
+        widest = 0;
+        for (let i = 1; i < this.widths.length; i++) if (this.widths[i] > this.widths[widest]) widest = i;
+      }
+      this.widest = widest;
+      this.widthSample = visual(this.lines[widest], 0);
+    }
+    if (this.typeNames) typeNamesIn([line], this.typeNames);
+    if (row < this.tokens.length) this.tokens[row] = undefined;
+    if (row < this.semantic.length) this.semantic[row] = undefined;
+    // A multiline comment or string can change the local lexer below the edit.
+    if (row < this.runCache.length) this.runCache[row] = undefined;
+    for (let i = row + 1; i < this.fallback.length; i++) {
+      if (this.runCache[i]?.fallback) this.runCache[i] = undefined;
+    }
+    if (row < this.fallback.length) this.fallback.length = row;
+    if (this.screen) {
+      this.screen.layers = null;
+      for (const [first, group] of this.screen.groups) {
+        if (group.end > row && (first <= row || group.fallback)) this.screen.groups.delete(first);
+      }
+    }
+    return true;
+  }
+
+  updateLines(source) {
+    this.screen = null;
     const old = this.lines ?? [], lines = source.split("\n");
     const limit = Math.min(old.length, lines.length);
     let same = 0, tail = 0;
@@ -140,7 +204,6 @@ export class SourcePreview {
     // The local lexer runs top to bottom, so only rows above the edit stay valid.
     this.runCache = shift(this.runCache, runs => !runs.fallback);
     this.fallback = this.fallback?.slice(0, same) ?? [];
-    this.lexer = null; this.nextLexRow = 0;
     const widths = shift(this.widths), starts = new Array(lines.length);
     for (let i = same; i < lines.length - tail; i++) widths[i] = widthOf(lines[i]);
     let offset = 0, widest = 0;
@@ -153,12 +216,20 @@ export class SourcePreview {
       if (lines.length > 5000) this.typeNames = null;
       else typeNamesIn(lines.slice(same, lines.length - tail), this.typeNames);
     }
-    this.source = source; this.lines = lines; this.starts = starts; this.widths = widths;
+    this.lines = lines; this.starts = starts; this.widths = widths; this.widest = widest;
+    this.offsetDelta = 0;
     this.widthSample = visual(lines[widest], 0);
-    if (cx && !this.owner.markdown) this.followSelection(true);
   }
 
-  lineStart(row) { return this.starts[row]; }
+  applyOffset() {
+    if (this.offsetDelta)
+      for (let i = this.offsetRow + 1; i < this.starts.length; i++) this.starts[i] += this.offsetDelta;
+    this.offsetDelta = 0;
+  }
+
+  lineStart(row) {
+    return this.starts[row] + (this.offsetDelta && row > this.offsetRow ? this.offsetDelta : 0);
+  }
 
   get references() { return this.peek?.kind === "references" ? this.peek : null; }
 
@@ -242,7 +313,7 @@ export class SourcePreview {
     const top = Math.max(0, peek.first - 1), y = this.scroll.offset().y, boxTop = this.rowTop(top);
     const box = Math.min(height, peek.end * rowHeight + peek.height + rowHeight - boxTop);
     const next = boxTop < y ? boxTop : boxTop + box > y + height ? boxTop + box - height : y;
-    this.first = Math.floor(this.rowFromY(next) / 12) * 12;
+    this.first = groupStart(this.rowFromY(next));
     this.revealEdge = top;
     this.revealHeight = box;
     this.scroll.scroll_to_item(1);
@@ -255,11 +326,10 @@ export class SourcePreview {
   }
 
   rowAt(offset) {
-    const starts = this.starts;
-    let lo = 0, hi = starts.length - 1;
+    let lo = 0, hi = this.lines.length - 1;
     while (lo < hi) {
       const mid = (lo + hi + 1) >>> 1;
-      if (starts[mid] <= offset) lo = mid;
+      if (this.lineStart(mid) <= offset) lo = mid;
       else hi = mid - 1;
     }
     return lo;
@@ -373,7 +443,7 @@ export class SourcePreview {
     this.sync?.cancel();
     this.sync = null;
     this.jump = center ? { id: ++nextJumpId, top, row } : null;
-    this.first = Math.floor(nextTop / 12) * 12;
+    this.first = groupStart(nextTop);
     this.revealEdge = edge;
     this.revealHeight = 0;
     this.scroll.scroll_to_item(1);
@@ -385,7 +455,9 @@ export class SourcePreview {
     this.sync = cx.timer.after(20, cx => {
       this.sync = null;
       const { x, y } = this.scroll.offset(), row = this.rowFromY(y);
-      const first = Math.floor(row / 12) * 12;
+      // A small reversal across a group boundary can use the existing
+      // overscan in either direction without rebuilding the screen.
+      const first = Math.abs(row - this.first) < ROW_GROUP ? this.first : groupStart(row);
       if (first !== this.first || (this.references && this.references.left !== x)) {
         this.first = first; cx.notify();
       }
@@ -405,7 +477,7 @@ export class SourcePreview {
       return;
     }
     this.jump = null;
-    if (visible) this.first = Math.floor(this.rowFromY(y) / 12) * 12;
+    if (visible) this.first = groupStart(this.rowFromY(y));
     // The handle moves after layout. Paint that position immediately even
     // if our prediction was correct and no more input events arrive.
     cx.notify();
@@ -432,23 +504,22 @@ export class SourcePreview {
       if (gap > 0) rows.push(div().h(gap).flex_none());
     };
     for (const { start, end } of ranges) {
-      padTo(start);
-      // A new buffer, syntax layer or theme replaces runCache. Keep at
-      // most one screen of plain strings, never native elements.
       const batch = !peek && !this.jump && !this.owner.find?.visible;
-      const cached = batch && this.screen?.runs === this.runCache &&
-        this.screen.start === start && this.screen.end === end;
-      const layers = cached ? this.screen.layers : new Map();
+      const layers = batch && this.colorLayers(start, end, colors);
       for (let i = start; i < end; i++) {
-        rows.push(this.row(i, colors, batch, cached ? null : layers));
+        const row = this.row(i, colors, batch);
+        if (!row) continue;
+        // Most rows are already drawn by the color layers. A single spacer
+        // covers the gap between selections and individually shaped rows.
+        padTo(i);
+        rows.push(row);
         if (peek && i === peek.end - 1) rows.push(div().id("source-peek-space").h(peek.height).flex_none());
+        last = i + 1;
       }
-      if (batch && !cached) this.screen = { runs: this.runCache, start, end, layers };
-      for (const [color, layer] of layers)
+      if (layers) for (const [color, layer] of layers)
         rows.push(div().absolute().left(gutter).top(this.rowTop(layer.first)).line_height(this.rowHeight + "px")
           .text_color(color).child(layer.text));
       numbers.push(...this.gutterColumn(start, end, colors, gutter));
-      last = end;
     }
     padTo(this.lines.length);
     return rows.concat(numbers);
@@ -806,8 +877,42 @@ export class SourcePreview {
     return out;
   }
 
-  // Like the gutter, draw a screen of monospace text in one block per
-  // color. Spaces in the other layers keep the glyphs on the same grid.
+  batchable(i) {
+    return this.widths[i] <= 512 && !/[^\t -~\u0400-\u045f]/.test(this.lines[i]);
+  }
+
+  // Only format newly exposed or edited groups. Join them into one native
+  // text block per color and retain only the current screen's strings.
+  colorLayers(start, end, colors) {
+    const previous = this.screen?.runs === this.runCache ? this.screen : null;
+    if (previous?.layers && previous.start === start && previous.end === end) return previous.layers;
+    const groups = new Map(), layers = new Map();
+    for (let first = start; first < end; first += ROW_GROUP) {
+      const to = Math.min(first + ROW_GROUP, end);
+      let group = previous?.groups.get(first);
+      if (group?.end !== to) {
+        group = { end: to, layers: new Map(), fallback: false };
+        for (let i = first; i < to; i++) {
+          if (!this.batchable(i)) continue;
+          this.addToLayers(i, colors, group.layers);
+          if (!this.tokens[i]) group.fallback = true;
+        }
+      }
+      groups.set(first, group);
+      for (const [color, part] of group.layers) {
+        const layer = layers.get(color);
+        if (!layer) layers.set(color, { ...part });
+        else {
+          layer.text += "\n" + "\u00a0\n".repeat(part.first - layer.last - 1) + part.text;
+          layer.last = part.last;
+        }
+      }
+    }
+    this.screen = { runs: this.runCache, start, end, layers, groups };
+    return layers;
+  }
+
+  // Spaces in the other layers keep the glyphs on the same grid.
   addToLayers(i, colors, layers) {
     for (const { color, column, text } of this.runs(i, colors)) {
       if (!text.trim()) continue;
@@ -826,25 +931,24 @@ export class SourcePreview {
     }
   }
 
-  row(i, colors, batch, layers) {
+  row(i, colors, batch) {
     const line = this.lines[i];
     // Bound the padding on long lines. Other scripts, combining marks
     // and wide glyphs keep native shaping and selection within each run.
-    if (!batch || this.widths[i] > 512 || /[^\t -~\u0400-\u045f]/.test(line))
+    if (!batch || !this.batchable(i))
       return h_flex().h(this.rowHeight).flex_none().children(this.parts(i, colors));
-    if (layers) this.addToLayers(i, colors, layers);
-    const row = div().h(this.rowHeight).flex_none();
     const lit = this.card?.row === i ? this.card : this.hot?.row === i ? this.hot : null;
+    if (!lit && this.anchor === this.end) return null;
     const { start, end } = this.range(), base = this.lineStart(i);
     const a = Math.max(0, start - base), b = Math.min(end - base, line.length);
-    if (!lit && a >= b) return row;
+    if (!lit && a >= b) return null;
+    const row = div().h(this.rowHeight).flex_none().relative();
     // Selection covers the hover highlight without splitting or reshaping text.
     const highlight = (from, to, color) => {
       const x = n => Math.round((n === line.length ? this.widths[i] : this.cellsBefore(i, n)) * this.cell * this.zoom);
       const left = x(from);
       row.child(div().absolute().top(0).left(left / this.zoom).w((x(to) - left) / this.zoom).h_full().bg(color));
     };
-    row.relative();
     if (lit) highlight(lit.start, lit.end, colors.hover);
     if (a < b) highlight(a, b, colors.selection);
     return row;
