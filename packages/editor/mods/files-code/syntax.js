@@ -93,7 +93,15 @@ export function typeNamesIn(lines, names = new Set()) {
 
 // Keep fences lazy. Embedded code uses the same lexer as a standalone file,
 // without scanning the rest of the Markdown document for Python type hints.
-const fenceLanguages = { python: "py", javascript: "js", typescript: "ts", rust: "rs", shell: "sh" };
+const fenceLanguages = { python: "py", python3: "py", javascript: "js", typescript: "ts", rust: "rs", shell: "sh",
+  shellscript: "sh", golang: "go", ruby: "rb", "c++": "cpp", "c#": "cs", csharp: "cs", kotlin: "kt" };
+
+export function fencedTokens(info, lines, start = 0) {
+  const tag = info.trim().split(/\s/, 1)[0].toLowerCase().replace(/^\{?\./, "").replace(/\}$/, "");
+  const path = "snippet." + (fenceLanguages[tag] ?? (tag || "code"));
+  return initialTokens(path, lines, start, new Set());
+}
+
 function* markdownTokens(lines, startRow) {
   let fence, code;
   for (let row = startRow; row < lines.length; row++) {
@@ -106,8 +114,7 @@ function* markdownTokens(lines, startRow) {
     } else if (marker) {
       fence = marker[1];
       const tag = marker[2].trim().split(/\s/, 1)[0].toLowerCase();
-      const path = "snippet." + (fenceLanguages[tag] ?? tag);
-      if (tag && language(path) !== "md") code = initialTokens(path, lines, row + 1, new Set());
+      if (tag && language("snippet." + tag) !== "md") code = fencedTokens(tag, lines, row + 1);
       yield [[0, line.length, "code", 0]];
     } else if (/^ {0,3}#{1,6}(?:\s|$)/.test(line)) {
       yield [[0, line.length, "heading", 0]];

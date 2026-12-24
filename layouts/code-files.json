@@ -1,6 +1,20 @@
 {
   "id": "root",
   "title": "Herdr Workbench",
+  "options": {
+    "auto_save": {
+      "kind": "choice",
+      "label": "Auto Save",
+      "description": "When to save edits to local and remote files, including Markdown.",
+      "default": "on_focus_change",
+      "choices": [
+        { "value": "after_delay", "label": "After 1 second" },
+        { "value": "on_focus_change", "label": "On focus change" },
+        { "value": "on_window_change", "label": "On window change" },
+        { "value": "off", "label": "Off" }
+      ]
+    }
+  },
   "preview": "mods/code-tabs/workbench.svg",
   "terminal_menu": "agents-limits",
   "link_handlers": ["files-code"],
@@ -269,6 +283,13 @@
             "props": {
               "searchBridge": true
             }
+          }
+        },
+        {
+          "id": "markdown",
+          "type": "block",
+          "content": {
+            "mod": "markdown-editor"
           }
         }
       ]

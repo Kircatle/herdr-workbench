@@ -12,6 +12,7 @@ import { EditorMenu } from "./editor-menu.js";
 import { FileFind } from "./find.js";
 import { CompletionMenu } from "./completion.js";
 import { SourcePreview } from "./preview.js";
+import { fencedTokens, sourceColors } from "./syntax.js";
 import { ReferencePeek } from "./references.js";
 import { DocumentGit } from "./git-lines.js";
 import { GitTree, byName, pathKey, strongerMark } from "./git-tree.js";
@@ -67,6 +68,8 @@ async function repoStatus(root, on, { after, visiting, urgent, allowInactive }, 
 // The pane id survives tab renames, moves and app restarts.
 const fileIndex = () => shared("files-code.documents") ?? {};
 const editors = new Set();
+// The optional renderer is mounted once in the layout's command row.
+const markdownProvider = () => globalThis[Symbol.for("herdr.files-code.markdown")];
 // All editor copies in a space share its jump history. A newly focused pane
 // consumes the requested position once its own buffer is ready.
 const jumpHistories = new Map();
@@ -412,19 +415,25 @@ export default class Files extends View {
         if (command === "reopen" && this.document && this.selected() && this.file !== this.document.file) {
           this.show(this.document.file, cx);
         }
+        if (command === "markdown" && this.selected()) this.toggleMarkdown(cx);
         if (command === "save" && this.selected()) this.edit?.save(cx);
         if ((command === "find" || command === "replace") && this.selected()) this.openFind(cx, command === "replace");
         if (command === "definition" && this.selected()) this.jump(cx);
         if (command === "references" && this.selected()) this.jump(cx, "references");
-        if (command === "complete" && this.selected()) this.completion?.trigger(cx);
+        if (command === "complete" && this.selected() && !this.markdown) this.completion?.trigger(cx);
         if (command === "back" && this.selected()) this.back(cx);
-        if ((command === "next_change" || command === "previous_change") && this.selected() && this.rich && !this.plain)
+        if ((command === "next_change" || command === "previous_change") && this.selected() && this.rich && !this.plain) {
+          if (this.markdown) this.toggleMarkdown(cx);
           this.rich.stepPeek(command === "next_change" ? 1 : -1, cx);
+        }
         if (command === "search-focus" && this.selected()) {
           this.edit?.state.focus();
           cx.notify();
         }
-        if (command === "focus") (this.editorMenu || this.rich?.references ? this.handle : this.edit?.state ?? this.handle).focus();
+        if (command === "focus") {
+          const panel = this.editorMenu || this.rich?.references || (this.markdown && !this.markdown.active);
+          (panel ? this.handle : this.edit?.state ?? this.handle).focus();
+        }
       }
     });
     if (this.document) {
@@ -863,12 +872,14 @@ export default class Files extends View {
 
   openFind(cx, replace = false) {
     if (!this.rich) return;
+    this.closeMarkdown();
     this.cancelReferences();
     this.find ??= new FileFind(this);
     this.find.open(cx, replace);
   }
 
   releaseDocument(keepDraft) {
+    this.closeMarkdown();
     this.editorMenu = null;
     const { edit, rich, previewKey } = this;
     if (previewKey && rich && !rich.closed && edit && !edit.dirty && !edit.saving && edit.base === rich.source)
@@ -878,6 +889,10 @@ export default class Files extends View {
   }
 
   show(path, cx, target = null, discard = false, initial = null) {
+    // A disk refresh carries a caret target even when the page was rendered.
+    // Keep the tab's explicit Source choice across that refresh.
+    const refreshing = this.file === path && this.edit && (initial || discard);
+    const readingSize = refreshing && this.markdown?.size;
     this.find?.release(); this.find = null;
     this.languageReady = false; this.server = null; this.languageError = null;
     this.completion?.dismiss(); this.completion = null;
@@ -920,7 +935,8 @@ export default class Files extends View {
         ? fileIndex()[this.paneId]?.projectFile ?? this.document?.file ?? path : null;
       this.previewKey = JSON.stringify([on, root, path, projectFile, settings().dark]);
       const cached = !draft && takePreview(this.previewKey, this.source);
-      this.rich = new SourcePreview(this, this.source, target, cached);
+      const linkedPage = target?.markdown && this.canRenderMarkdown();
+      this.rich = new SourcePreview(this, this.source, linkedPage ? null : target, cached);
       this.rich.projectFile = projectFile;
       this.completion = new CompletionMenu(this, cx);
       this.rich.watchCaret();
@@ -928,8 +944,11 @@ export default class Files extends View {
       this.rich.git.refresh(cx);
       this.publishBufferMark();
       this.refreshLanguageServer(cx);
-      if (target) this.message = "Line " + (target.line + 1) + ", column " + (target.character + 1);
-      if (this.selected()) this.edit.state.focus();
+      if (linkedPage || (!jump && (refreshing ? readingSize : !target) && this.canRenderMarkdown())) {
+        this.openMarkdown(cx, readingSize);
+        if (linkedPage) this.message = this.markdown.goTo(target.markdown, cx);
+      } else if (target) this.message = "Line " + (target.line + 1) + ", column " + (target.character + 1);
+      if (this.selected()) (this.markdown ? this.handle : this.edit.state).focus();
       cx.notify();
     };
     if (initial) display(initial, cx);
@@ -1002,6 +1021,7 @@ export default class Files extends View {
     this.editorMenu = null;
     const previous = this.source;
     this.source = value;
+    this.markdown?.update(value, cx);
     this.publishBufferMark();
     if (this.edit?.dirty) this.pin();
     this.lookup = null; this.message = null;
@@ -1010,7 +1030,7 @@ export default class Files extends View {
     this.cancelReferences();
     rich.update(value, cx);
     this.find?.refresh(cx, false);
-    this.completion?.changed(previous, cx);
+    if (!this.markdown) this.completion?.changed(previous, cx);
     this.completion?.observeCaret(cx);
     rich.git.changed(cx);
     rich.analysisDelay?.cancel();
@@ -1080,6 +1100,14 @@ export default class Files extends View {
   }
 
   reveal(target, cx) {
+    if (target.markdown && this.canRenderMarkdown()) {
+      if (!this.markdown) this.toggleMarkdown(cx);
+      this.message = this.markdown.goTo(target.markdown, cx);
+      this.handle.focus();
+      cx.notify();
+      return;
+    }
+    this.closeMarkdown();
     this.cancelReferences();
     this.completion?.dismiss(cx);
     this.rich.dismiss(cx);
@@ -1167,7 +1195,7 @@ export default class Files extends View {
   }
 
   jump(cx, mode = "definition") {
-    if (!this.rich || this.lookup?.mode === "definition") return;
+    if (!this.rich || this.markdown || this.lookup?.mode === "definition") return;
     this.cancelReferences();
     const { start, end } = this.edit.state.selected_range();
     this.lookup = { mode, start, end, waiting: !this.languageReady };
@@ -1225,6 +1253,51 @@ export default class Files extends View {
         cx.notify();
       }
     });
+  }
+
+  canRenderMarkdown() {
+    return this.edit && markdownProvider()?.supports(this.file);
+  }
+
+  openMarkdown(cx, size) {
+    this.markdown = markdownProvider().create(this.edit, cx, this.handle, {
+      fencedTokens, sourceColors,
+      openLink: (target, offset, cx) => {
+        if (!target) {
+          this.message = "Unsupported link";
+          cx.notify();
+          return;
+        }
+        const doc = { ...this.document, file: this.file };
+        const from = { ...cursorPosition(this.source, offset), markdown: { offset } };
+        this.openLocation({ doc, pane: this.paneId, target: from }, target, cx);
+      },
+    });
+    if (size) this.markdown.size = size;
+  }
+
+  closeMarkdown() {
+    this.markdown?.release();
+    this.markdown = null;
+  }
+
+  toggleMarkdown(cx) {
+    if (this.markdown) {
+      this.closeMarkdown();
+      if (!this.plain) this.rich.followSelection(true);
+      this.edit.state.focus();
+    } else {
+      if (!this.canRenderMarkdown()) return;
+      this.find?.reset();
+      this.lookup = this.message = null;
+      this.editorMenu = null;
+      this.rich.dismiss(cx);
+      this.rich.clearPeek();
+      this.completion?.dismiss(cx);
+      this.openMarkdown(cx);
+      this.handle.focus();
+    }
+    cx.notify();
   }
 
   toggleSource(cx) {
@@ -1426,6 +1499,7 @@ export default class Files extends View {
     }
     if (this.searchBridge) return div();
     if (this.serverMenu) return this.serverMenu.render(theme());
+    this.edit?.configureSave(cx);
     if (this.rich && languageChanged(this.rich)) this.refreshLanguageServer(cx);
     if (this.document) {
       if (!this.paneId && !checking()) { this.bindDocument(); this.publishFile(); this.publishBufferMark(); this.publishLanguage(); }
@@ -1446,8 +1520,10 @@ export default class Files extends View {
     // Native Text view hides its selection while the query has focus. Use the
     // highlighted preview for Find, leaving the tab's view preference intact.
     const references = this.rich?.references;
-    const semantic = this.rich && (!this.plain || this.find?.visible || references);
-    const syncSelection = (_event, cx) => {
+    const semantic = this.rich && !this.markdown && (!this.plain || this.find?.visible || references);
+    const syncSelection = (event, cx) => {
+      if (this.markdown?.active && event.key === "escape") return this.markdown.finish(cx);
+      this.markdown?.sync(cx);
       if (semantic) this.rich?.followSelection(false, cx);
       this.completion?.observeCaret(cx);
     };
@@ -1492,6 +1568,14 @@ export default class Files extends View {
         .on_window_mouse_up("left", (_e, cx) => this.dragEnd(cx, true)))
       .on_key_down((e, cx) => {
         if (this.editorMenu) return this.editorMenu.key(e, cx);
+        if (this.markdown?.active && e.key === "escape") {
+          cx.stop_propagation();
+          return this.markdown.finish(cx);
+        }
+        if (this.markdown && e.key.toLowerCase() === "a" && (window()?.platform === "macos" ? e.modifiers.platform : e.modifiers.control)) {
+          cx.stop_propagation();
+          return this.markdown.selectAll(cx);
+        }
         if (this.find?.visible && e.key === "escape" && (this.find.focused || !this.completion?.items)) {
           cx.stop_propagation();
           return this.find.close(cx);
@@ -1539,7 +1623,8 @@ export default class Files extends View {
           : this.press?.drag?.open ? "Drop on a folder to move, on the tab bar to open" : "Drop on a folder to move")))
       .when(Boolean(this.find?.visible), el => el.child(this.find.render(t)))
       .when(Boolean(this.rich && !this.find?.visible), el => el.child(h_flex().h(28).flex_none().px(10).gap(8).items_center()
-        .when(Boolean(this.rich?.canNavigate), bar => bar
+        .when(Boolean(this.markdown), bar => bar.child(this.markdown.toolbar(t, this.source)))
+        .when(Boolean(!this.markdown && this.rich?.canNavigate), bar => bar
           .child(div().id("go-definition").cursor_pointer().px(5).rounded(4).text_size(12).text_color(t.accent)
             .hover(s => s.bg(t.hover)).on_click((_e, cx) => this.jump(cx)).child("Go to Definition"))
           .child(div().text_size(11).text_color(t.dim).child("F12"))
@@ -1547,20 +1632,26 @@ export default class Files extends View {
             .hover(s => s.bg(t.hover)).tooltip("Find All References (Shift+F12)")
             .on_click((_e, cx) => this.jump(cx, "references")).child("References"))
           .child(div().text_size(11).text_color(t.dim).child("Shift+F12")))
-        .when(Boolean(this.completion?.enabled), bar => bar.child(div().id("complete-file").cursor_pointer()
+        .when(Boolean(!this.markdown && this.completion?.enabled), bar => bar.child(div().id("complete-file").cursor_pointer()
           .px(5).rounded(4).text_size(12).text_color(t.accent).hover(s => s.bg(t.hover))
           .tooltip("Show completions (Ctrl+Space)").on_click((_e, cx) => {
             this.edit.state.focus(); this.completion.trigger(cx);
           }).child("Complete")))
-        .child(div().flex_1()).child(div().id("source-mode").cursor_pointer()
+        .when(!this.markdown, bar => bar.child(div().flex_1()))
+        .when(Boolean(this.markdown || this.canRenderMarkdown()), bar => bar.child(div().id("markdown-mode").cursor_pointer()
+          .flex_none().text_color(t.accent).text_size(12).px(8).py(3).rounded(4).hover(s => s.bg(t.hover))
+          .tooltip(this.markdown ? "Show Markdown source" : "Read and edit rendered Markdown")
+          .on_click((_e, cx) => this.toggleMarkdown(cx)).child(this.markdown ? "Source" : "Markdown")))
+        .when(!this.markdown, bar => bar.child(div().id("source-mode").cursor_pointer()
           .text_color(t.muted).text_size(11).px(5).tooltip(this.plain ? "Show syntax colors" : "Show native editor and folding")
-          .on_click((_e,cx)=>this.toggleSource(cx)).child(this.plain ? "Symbol view" : "Text view"))))
+          .on_click((_e,cx)=>this.toggleSource(cx)).child(this.plain ? "Symbol view" : "Text view")))))
       .when(Boolean(this.edit?.notice), el => el.child(div().px(12).py(3).text_size(12)
         .text_color(this.edit.error ? t.ansi1 : t.muted).child(this.edit.notice)))
       .when(Boolean(this.message), el => el.child(div().px(12).py(2).text_size(11).text_color(t.muted).child(this.message ?? "")))
       .when(Boolean(this.completion?.notice), el => el.child(div().px(12).py(2).text_size(11)
         .text_color(t.muted).child(this.completion.notice)))
-      .when(Boolean(this.file), el => el.child(this.edit
+      .when(Boolean(this.markdown), el => el.child(this.markdown.render(this.source, editor(), t)))
+      .when(Boolean(this.file && !this.markdown), el => el.child(this.edit
         ? (semantic ? this.rich.render(t, editor()) : v_flex().id("source-view").relative().flex_1().min_h(0)
           .on_size_change((size, cx) => {
             if (!this.completion) return;

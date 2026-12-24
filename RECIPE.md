@@ -16,9 +16,10 @@ Use Herdr’s theme and fonts. In the dark theme, charcoal panes sit on a darker
 
 ## How it behaves
 
-- Click a file to reuse one dim, italic preview tab. Double-click, edit or drag it to the tab bar to keep it. Right-click tree entries for file operations. Confirm moves and deletions. Save with Cmd+S or Ctrl+S. Restore unsaved drafts when files reopen and refuse a save if the disk copy changed.
+- Click a file to reuse one dim, italic preview tab. Double-click, edit or drag it to the tab bar to keep it. Right-click tree entries for file operations. Confirm moves and deletions. Save local and remote files when the editor loses focus by default. Add **Auto Save** to the layout options in Settings → Look, with choices for a one-second delay, focus change, window change and Off. Cmd+S or Ctrl+S saves immediately. Restore unsaved drafts when files reopen and refuse a save if the disk copy changed.
+- Open Markdown in the rendered view with syntax highlighting in fenced code blocks. Click a line to edit its Markdown, toggle tasks and edit tables in place. Show local images automatically and load web images on request. **Source** returns to the same buffer.
 - Right-click a terminal or editor to copy, paste, select all or find text. Keep pane controls in the terminal menu. In the editor, also offer Cut, Copy Path, Save and available symbol navigation commands.
-- In the editor, Cmd+F or Ctrl+F searches the current buffer. Expand the arrow or press Cmd+Option+F or Ctrl+H to replace one match or all matches. Support case, whole words and regex captures. Keep replacements undoable and write only on Save.
+- In the editor, Cmd+F or Ctrl+F searches the current buffer. Expand the arrow or press Cmd+Option+F or Ctrl+H to replace one match or all matches. Support case, whole words and regex captures. Keep replacements undoable and respect Auto Save.
 - Cmd+click a terminal path like `src/main.py:42:7` to open the file at that line and column. Use Ctrl+click on Linux and Windows. Pin the tab and reuse it on the next jump to the same file.
 - Click the Files magnifier to search the tree’s project on its machine. Cmd+Shift+F toggles Search and Files and can start with a single line of selected text. Click a result or press F4 or Shift+F4 to select a match in the editor. Preview replacements, confirm Replace All and offer Undo. Press Esc in Search or click **×** to clear the query and return to Files.
 - Hover over a symbol for documentation. Ctrl+Space requests completions, F12 jumps to a definition and Ctrl+Minus or Alt+Left returns. Click a gutter mark or use Alt+F3 and Shift+Alt+F3 to review changes. Show committed lines in red and edits in green. Reverting a change is undoable. Esc closes the review.
@@ -38,7 +39,7 @@ Use Herdr’s theme and fonts. In the dark theme, charcoal panes sit on a darker
 1. Follow the active Herdr profile’s `AGENTS.md`. Review the files and explain program, file and network access below before copying. If a name is taken, rename the incoming layout or mod and update all references, paths and bindings.
 2. Copy each folder matching `packages/*/mods/*` directly into the profile’s `mods/`. The four packages are [Editor](packages/editor/RECIPE.md), [Spaces](packages/spaces/RECIPE.md), [Agent Usage](packages/agent-usage/RECIPE.md) and [Skillshare](packages/skillshare/RECIPE.md). Keep `files-code/assets/` inside its mod.
 3. Copy `layouts/code-files.json` into the profile’s `layouts/`. Merge the repository’s root `keys.json` by section, keeping existing shortcuts unless the user approves a replacement. Leave settings, hooks and optional integrations alone.
-4. Run `herdr-app check` on each installed mod folder. After all eleven pass, run `herdr-app do layout.switch --name code-files` using the chosen layout name. Check `herdr-app status` for errors.
+4. Run `herdr-app check` on each installed mod folder. After all twelve pass, run `herdr-app do layout.switch --name code-files` using the chosen layout name. Check `herdr-app status` for errors.
 
 After review, [the installer](install.py) can perform steps 2 and 3 with `python3 install.py --add`. It reports occupied shortcuts and stops on name conflicts. Keep the recipe and gallery PNG in the repository. Settings shows the separate illustration at `mods/code-tabs/workbench.svg`.
 
@@ -71,10 +72,12 @@ root
   search-commands (row, 0 px)
     search-keys       project-search (keys true)
     search-editor     files-code (searchBridge true)
+    markdown          markdown-editor
 ```
 
 - Use GPUI views, `theme()`, `settings()`, `layout()`, `spaces()`, `panes()` and `focused()`. Route keys via `nextCommand()`. Use `run()` for tab and space commands and `layout.select`, `layout.show`, `layout.hide`, `layout.toggle` and `layout.resize`. Share document and tab state via `shared()` and `setShared()`.
 - `files-code` renders the tree by default, an editor with `{root, on, file}` or the server picker with `{serverPicker}`. Use `tab.new`, `pane.focus`, `watchFolder`, `readTextFile` and `writeTextFile` with expected contents. `code-status` opens the Python picker with `{pythonProject}`. Include the Python environment helper, vscode-icons for files, Codicons for symbols and Herdr’s program icons.
+- Mount `markdown-editor` in the zero-height row to provide the rendered view inside `files-code` tabs. Keep edits in the tab’s existing native editor state.
 - Keep both command listeners visible even when the panel is closed. `search-keys` shows Search and `search-editor` opens matches and terminal links in file tabs. Set `"link_handlers": ["files-code"]` on the layout root. Use the [Editor recipe](packages/editor/RECIPE.md#built-from) for the listener props and keep the file icons in `mods/files-code/assets/vscode-icons/`.
 - Use `openOverlay()` for `code-tabs` menus and confirmations, `new-menu-code` with `knownAgents()`, `space-new` and `remote`. The latter accepts `{machine, there}` from `spaces-sidebar`. Keep folder membership in `space.folders` and match navigation order with `space.move`. Use Herdr’s `worktree` and `machine-add` dialogs.
 - Set `"terminal_menu": "agents-limits"` on the layout root. Pass the clicked terminal and pane to its menu. Check focus before running clipboard and search commands.
@@ -93,7 +96,7 @@ root
 
 ## Done when
 
-- All eleven mods pass Herdr’s checks. Switch to Workbench and back with `layout.switch` without losing terminals.
+- All twelve mods pass Herdr’s checks. Switch to Workbench and back with `layout.switch` without losing terminals.
 - Preview two files, keep the second, edit and save it. Review its change, split a terminal below it and run a test. An external edit blocks a stale save.
 - Open Search from Files and with the panel hidden. Step through two matches in the editor. Check that **×** restores Files even with an empty query.
 - Switching spaces restores each left panel. Folding **Agent usage** keeps Spaces usable. The Skillshare button toggles only its own column.

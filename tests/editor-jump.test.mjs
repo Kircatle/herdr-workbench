@@ -109,6 +109,7 @@ test("Cmd+A selects the whole buffer on press and keeps the current viewport", (
   const files = view(new URL("main.js", folder), host);
   Object.assign(files, r.owner, { document: {}, paneId: "file", rich: r });
   files.edit.controls = element;
+  files.edit.configureSave = () => {};
   files.edit.comment = { open: "#" };
   let comments = 0;
   files.edit.toggleComment = () => comments++;

@@ -10,7 +10,7 @@ Start Herdr Desktop once. Paste this line into your coding agent on the same com
 Read ~/.config/herdr-app/AGENTS.md, then add this layout: https://github.com/Kircatle/herdr-workbench/tree/main
 ```
 
-The [recipe](RECIPE.md) covers all eleven mods and the `code-files` layout. If your Herdr profile lives elsewhere, use its path in the prompt. The agent can install from a plain clone without fetching the optional GigaCode submodule.
+The [recipe](RECIPE.md) covers all twelve mods and the `code-files` layout. If your Herdr profile lives elsewhere, use its path in the prompt. The agent can install from a plain clone without fetching the optional GigaCode submodule.
 
 **Access.** The mods read and edit projects, run local and remote commands, and read agent usage history. For eligible local Cursor sessions, the Agents panel uses macOS Keychain to query Cursor’s API. Spaces checks for Docker Compose and DDEV projects on connected machines. Skillshare checks for updates. The dashboard’s own online checks are opt-in. [Details](RECIPE.md#watch-out)
 
@@ -28,7 +28,7 @@ Each feature has a page with everything it does.
 
 | Feature | In short | Mod IDs |
 |---|---|---|
-| [Editor](docs/editor.md) | A file tree, project search and replace, language tools and inline Git change review | `files-code`, `project-search` |
+| [Editor](docs/editor.md) | A file tree, Markdown editor, project search and replace, language tools and inline Git change review | `files-code`, `markdown-editor`, `project-search` |
 | [Tab Bar](docs/tab-bar.md) | Files, terminals and agents in one row, closing in bulk, and the **+** menu | `code-tabs`, `new-menu-code` |
 | [Spaces](docs/spaces.md) | Project folders, worktrees, agent counts and container controls | `spaces-sidebar` |
 | [New Space and Remote Machines](docs/remote.md) | Open a folder on this computer or on an SSH machine | `space-new`, `remote` |
@@ -45,10 +45,11 @@ The `code-files` layout puts them together: the Files panel on the left, the tab
 
 ### Editor
 
-**Read, fix and review code beside the terminal.** Click a file in the Files panel to preview it in a tab that the next click reuses, and double-click it or start typing to keep it. <kbd>Cmd</kbd>+<kbd>S</kbd> or <kbd>Ctrl</kbd>+<kbd>S</kbd> saves.
+**Read, fix and review code beside the terminal.** Click a file in the Files panel to preview it in a tab that the next click reuses, and double-click it or start typing to keep it. Files save automatically when the editor loses focus. Change **Auto Save** in **Settings → Look** under the active layout, or save immediately with <kbd>Cmd</kbd>+<kbd>S</kbd> or <kbd>Ctrl</kbd>+<kbd>S</kbd>.
 
 ![The files-code panel: a project tree with planner.py marked as modified, and the editor reviewing that change inline, with the committed line in red and the new lines in green.](docs/screenshots/mod-files-code.png)
 
+- **[Markdown](docs/editor.md#markdown).** Markdown opens in the formatted view with syntax highlighting in code blocks. Click a line to edit its Markdown, tick a task or edit a table cell. Add rows and columns directly above the table.
 - **[Terminal links](docs/editor.md#terminal-links).** Cmd+click a path such as `src/main.py:42:7` in an agent reply to open an editor tab at line 42, column 7. Use Ctrl+click on Linux and Windows.
 - **[Find and replace in a file](docs/editor.md#find-in-file)** searches the open buffer, including unsaved edits. Use the magnifier beside **Save**, **Cmd+F** or **Ctrl+F**. Expand the arrow to replace one match or all matches in a single undo step.
 - **Project Search.** Click the magnifier in **Files** to search the project shown in the tree. Click a match to select it in the editor. Expand **Replace** to preview changes before writing them. Press **Esc** in Search or click **×** in its header to clear the query and return to Files.
@@ -247,7 +248,7 @@ herdr-app do layout.switch --name code-files
 herdr-app status
 ```
 
-This installs eleven Workbench mods, the GigaCode mod, display and sound preferences, shortcuts and both sets of CLI hooks. The layout opens Skillshare beside the editor. Click **Skillshare** to hide it on a smaller screen.
+This installs twelve Workbench mods, the GigaCode mod, display and sound preferences, shortcuts and both sets of CLI hooks. The layout opens Skillshare beside the editor. Click **Skillshare** to hide it on a smaller screen.
 
 - `--codex-tasks` enables `update_plan` for new Codex sessions launched from Herdr. It keeps custom launch commands and leaves the global Codex configuration unchanged.
 - Omit `--usage-online` to leave periodic online checks off in a new Agent Usage profile. The flag enables Codex checks on this computer and connected machines, and Cursor checks on this Mac. Existing choices in **Agent Usage → Settings → Subscriptions** take priority.
@@ -329,7 +330,7 @@ The default profile is `~/.config/herdr-app` on macOS and Linux, and `%USERPROFI
 
 **2. Merge the shortcuts.** Open your profile’s `keys.json` alongside the [Workbench key bindings](keys.json). Copy the individual bindings into the matching sections, including both `> Input` sections for Project Search. Add any missing section once. Keep existing assignments unless you want to replace them. [Keys](#keys) lists what each binding does.
 
-**3. Check all eleven installed mods.** Run `herdr-app check` on each folder you copied. For example, on macOS or Linux from the checkout, run
+**3. Check all twelve installed mods.** Run `herdr-app check` on each folder you copied. For example, on macOS or Linux from the checkout, run
 
 ```sh
 sh -c '
@@ -387,7 +388,7 @@ Choose a package to add its features to another layout. Each recipe describes th
 
 | Package | Included mods |
 |---|---|
-| [Editor](packages/editor/RECIPE.md) | `files-code`, `project-search`, `code-tabs`, `new-menu-code`, `code-status` |
+| [Editor](packages/editor/RECIPE.md) | `files-code`, `markdown-editor`, `project-search`, `code-tabs`, `new-menu-code`, `code-status` |
 | [Spaces](packages/spaces/RECIPE.md) | `spaces-sidebar`, `space-new`, `remote` |
 | [Agent Usage](packages/agent-usage/RECIPE.md) | `agent-usage`, `agents-limits` |
 | [Skillshare](packages/skillshare/RECIPE.md) | `skillshare` |
@@ -408,6 +409,7 @@ sh -c '
 | Mod | Copy with it | Place it | Keys |
 |---|---|---|---|
 | `files-code` | `space-new` for the local home icon, `project-search` for the magnifier | the `files` block | the `mod:files-code` section |
+| `markdown-editor` | `files-code` for the document buffer | the `markdown` block in the zero-height `search-commands` row | |
 | `project-search` | `files-code` for opening matches and file icons | `search` in `panel-body` and the [`search-commands` row](packages/editor/RECIPE.md#built-from) | the search bindings in [Editor’s keymap](packages/editor/keys.json) |
 | `code-tabs` | `new-menu-code`, `files-code` for icons | the `tabs` block | the `layout:code-files` section, under your layout's name |
 | `new-menu-code` | `code-tabs`, `space-new` | none: the tab bar's **+** opens it | |

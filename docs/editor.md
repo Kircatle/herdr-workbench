@@ -21,6 +21,26 @@
 - **Move.** Drag a file onto a folder and confirm.
 - **Limits.** The tree lists up to 500 entries per folder and 5,000 in all.
 
+## Markdown
+
+Markdown files open in the formatted view. Use **Source** and **Markdown** above the page, or choose **Markdown: Toggle Rendered View** in the command palette. The `markdown-editor` mod renders the current buffer, including unsaved edits. Use **A−** and **A+** to change the reading size.
+
+![A rendered field notebook with a route table, equipment checklist and photo archive instructions.](screenshots/mod-markdown-editor.png)
+
+- Click any line to show its Markdown and edit it. Click another line to render the first one again. Press **Esc**, click **Done** or click an empty margin to return to reading. Your edits stay in the document. **+ Paragraph** adds space at the end of the page.
+- Click a link to open a web page in the browser or a text file in Herdr. Relative paths start in the document’s folder on the same machine. A link such as `guide.md#installation` jumps to the heading, while `app.py#L42` opens line 42. Use **←** in the editor header to return. **Option-click** on macOS or **Alt-click** elsewhere to edit the link.
+- Double-click a word or drag across text, lines and tables. Use **Select all** or **Cmd+A** (**Ctrl+A** off macOS) for the entire file. Copying uses the underlying Markdown, including table separators.
+- Format selected text with **B**, **I**, **</>**, **H1** or **H2**. **Cmd+B** and **Cmd+I** work on macOS, **Ctrl+B** and **Ctrl+I** elsewhere.
+- Fenced code blocks use the editor’s syntax colors while reading and editing. Put the language name, such as `python`, `javascript` or `sql`, after the opening backticks.
+- Click a task checkbox to mark it complete or open. Click the label to edit the task.
+- In a pipe table, click a cell to edit it. **Tab** and **Shift+Tab** move between cells. **Enter** moves down and adds a row at the bottom. Use **+ Row**, **+ Column** or **Select table** above the grid.
+- Scroll with the wheel, trackpad or scrollbar. Wide tables also scroll sideways.
+- **Source** shows the whole file as Markdown. Both modes share undo, drafts and **Save**. Find and Replace and jumps to search results also show source.
+
+Inline image links such as `![Map](images/route.png)` resolve relative to the document. When you reopen a page, the editor shows recently cached file images while it checks the originals for changes. **Load image** fetches an HTTP or HTTPS image on request.
+
+A Python 3 helper reads images in batches locally or runs Python 3 via `hc exec` on the project machine for remote files. It stores copies in `cache/markdown-editor` under the local Herdr profile. Images are limited to 8 MiB and 32 megapixels. Embedded HTML appears as text. The renderer treats `.mdx` as Markdown and never runs JSX.
+
 ## Terminal links
 
 **Cmd+click** a path in a terminal or agent reply (**Ctrl+click** on Linux and Windows). Workbench opens a pinned editor tab and moves the cursor to the indicated position. If that file is already open in the space, the editor uses its existing tab and keeps unsaved edits.
@@ -49,7 +69,7 @@ Use **Aa** to match case, **ab** to match whole words and `.*` for JavaScript re
 
 Expand the arrow beside Find or press **Cmd+Option+F** or **Ctrl+H** to open Replace. **Tab** and **Shift+Tab** switch fields. In the Replace field, **Enter** replaces the selected match and selects the next one. **Cmd+Enter** or **Ctrl+Enter** replaces all matches. Leave the field empty to delete matches. With `.*` enabled, use `$1` for the first capture, `$&` for the whole match and `$$` for a literal dollar sign.
 
-**Esc** or **×** returns focus to the editor and restores the previous view. Each replacement, including **Replace All**, is one undo step. Changes stay in the buffer until you save.
+**Esc** or **×** returns focus to the editor and restores the previous view. Each replacement, including **Replace All**, is one undo step. Replacements follow the same Auto Save setting as typing.
 
 ## Project search
 
@@ -73,8 +93,17 @@ Results depend on the [language tools](#language-servers) selected for **F12**. 
 
 ## Editing
 
-- **Save** with **Save**, **Ctrl+S** or **Cmd+S**. A save is refused when the file changed on disk after you opened it, so nothing written elsewhere is lost.
-- **Drafts.** Closing a tab keeps its unsaved text, and the editor restores it the next time you open the file.
+Local and remote files, including rendered Markdown, save when the editor loses focus. Switching tabs, clicking a terminal or pressing **Esc** to finish a Markdown edit triggers a save. To change the timing, open **Settings → Look** and find **Auto Save** in the active layout’s card. The setting applies to open tabs too.
+
+| Auto Save | When the editor writes to disk |
+| --- | --- |
+| **After 1 second** | One second after the most recent edit |
+| **On focus change** (default) | When the editor loses focus, including when you leave the Herdr window |
+| **On window change** | When you switch away from the Herdr window |
+| **Off** | Only when you save manually |
+
+- **Save immediately** with **Save**, **Ctrl+S** or **Cmd+S** in any mode. If another program changed the file, the editor keeps your buffer and reports the conflict. Resolve the conflict before saving again.
+- **Drafts.** Closing a tab keeps its unsaved text, and the editor restores it the next time you open the file. Restoring a draft alone does not trigger Auto Save.
 - **Highlighting.** Symbol view colors the visible lines as the file opens. TextMate or the Python helper refines those colors in the background, independently of the language server. TextMate uses Node.js and grammars from a local VS Code or Cursor installation. The helper searches macOS application bundles and `/usr/share/{code,cursor}/resources/app` on Linux. Native Windows editor folders are outside its search paths.
 - **Go to definition.** Put the cursor on a symbol and press **F12** or click **Go to Definition**. A definition in another file opens in its own tab, or selects that file's tab if it is open. **Ctrl+Minus** or **Alt+Left** returns to the previous position. Repeat to retrace earlier jumps.
 - **Hover.** In **Symbol view**, hover over a symbol to see its highlighted signature and documentation. Scroll inside the card to read long parameter descriptions. **Text view** switches to plain text.

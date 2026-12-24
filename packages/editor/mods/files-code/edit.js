@@ -1,9 +1,11 @@
 import { div } from "gpui-kit";
 import { EditorState, h_flex } from "gpui-base";
-import { settings, theme, window, writeTextFile } from "herdr";
+import { focused, layoutOptions, settings, theme, window, writeTextFile } from "herdr";
 import { helperCall, withInput } from "./input.js";
 import { commentStyle } from "./syntax.js";
 import { toggleComment } from "./comment.js";
+
+const saveMode = () => layoutOptions().auto_save ?? "on_focus_change";
 
 export const editorText = raw => raw.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
 
@@ -69,8 +71,57 @@ export class FileEdit {
       changed(value, cx);
       this.confirmDiscard = false;
       if (!this.error) this.notice = "";
+      this.edited = true;
+      this.scheduleSave(cx);
       cx.notify();
     });
+    this.state.on("blur", (_e, cx) => this.focusLost(cx));
+  }
+
+  focusLost(cx) {
+    if (this.autoSave === "on_focus_change") this.tryAutoSave(cx);
+  }
+
+  // Reading the layout option during render subscribes this tab to changes.
+  // A restored draft stays a draft until the user actually edits the buffer.
+  configureSave(cx) {
+    const mode = saveMode();
+    if (mode === this.autoSave) return;
+    this.autoSave = mode;
+    this.scheduleSave(cx);
+  }
+
+  cancelAutoSave() {
+    this.saveTimer?.cancel();
+    this.saveTimer = null;
+    if (this.queuedSave === "auto") this.queuedSave = null;
+  }
+
+  scheduleSave(cx) {
+    this.cancelAutoSave();
+    if (!this.edited || this.closed || this.error || this.confirmDiscard || (!this.dirty && !this.saving)) return;
+    if (this.autoSave === "after_delay") {
+      this.saveTimer = cx.timer.after(1000, cx => {
+        this.saveTimer = null;
+        this.tryAutoSave(cx);
+      });
+    } else if (this.autoSave === "on_window_change" || this.autoSave === "on_focus_change") {
+      // Switching tabs or deactivating Herdr can hide the editor without
+      // sending a blur event to its input.
+      const pane = this.autoSave === "on_focus_change" && focused()?.pane;
+      let active = window()?.active;
+      this.saveTimer = cx.timer.every(200, cx => {
+        const current = window()?.active;
+        if ((active && current === false) || (pane && focused()?.pane !== pane)) this.tryAutoSave(cx);
+        active = current;
+      });
+    }
+  }
+
+  tryAutoSave(cx) {
+    if (this.closed || !this.edited || this.error || this.confirmDiscard) return;
+    if (this.autoSave !== saveMode()) return this.configureSave(cx);
+    if (this.autoSave !== "off") this.save(cx, "auto");
   }
 
   toggleComment() {
@@ -89,8 +140,13 @@ export class FileEdit {
     if (!e.is_held) this.toggleComment();
   }
 
-  save(cx) {
-    if (this.saving) return;
+  save(cx, reason = "manual") {
+    if (this.closed) return;
+    this.cancelAutoSave();
+    if (this.saving) {
+      if (this.queuedSave !== "manual") this.queuedSave = reason;
+      return;
+    }
     const value = this.state.value();
     if (value === this.base) return;
     const expected = this.raw, text = diskText(expected, value);
@@ -103,11 +159,24 @@ export class FileEdit {
         if (this.closed) return;
         this.dirty = this.state.value() !== value;
         this.clearDraft();
-        this.notice = this.dirty ? "" : "Saved";
+        if (!this.dirty) this.edited = false;
+        this.notice = this.dirty || reason === "auto" ? "" : "Saved";
         this.saved(cx);
       } catch (error) {
+        this.cancelAutoSave();
         this.error = true; this.notice = "Save failed · " + (error?.message ?? String(error));
-      } finally { this.pendingRaw = undefined; this.saving = false; cx.notify(); }
+      } finally {
+        this.pendingRaw = undefined;
+        this.saving = false;
+        const queued = this.queuedSave;
+        this.queuedSave = null;
+        if (!this.closed) {
+          if (!this.error && this.dirty && queued === "manual") this.save(cx);
+          else if (!this.error && this.dirty && queued === "auto") this.tryAutoSave(cx);
+          if (!this.dirty) this.cancelAutoSave();
+          cx.notify();
+        }
+      }
     });
   }
 
@@ -118,10 +187,11 @@ export class FileEdit {
   }
 
   release(keepDraft) {
+    this.cancelAutoSave();
     // The host can close a tab directly. Recover its unsaved buffer when
     // that file tab opens again, without writing anything to the project.
     const value = this.state.value();
-    if (keepDraft && value !== this.base)
+    if (keepDraft && (value !== this.base || this.saving))
       localStorage.setItem(this.key, JSON.stringify({ file: this.file, raw: this.raw, value, pendingRaw: this.pendingRaw }));
     else this.clearDraft();
     this.closed = true;
@@ -134,7 +204,7 @@ export class FileEdit {
     return h_flex().flex_none().items_center().gap(5)
       .when(this.confirmDiscard, el => el
         .child(button("edit-keep", "Keep editing", cx => {
-          this.confirmDiscard = false; this.state.focus(); cx.notify();
+          this.confirmDiscard = false; this.scheduleSave(cx); this.state.focus(); cx.notify();
         }))
         .child(button("edit-discard", "Discard changes", reload)))
       .when(!this.confirmDiscard, el => el
@@ -142,7 +212,7 @@ export class FileEdit {
         .child(button("edit-save", this.saving ? "Saving…" : "Save", cx => this.save(cx), true)
           .tooltip("Save (" + shortcut + ")"))
         .when(this.dirty && !this.saving, row => row.child(button("edit-revert", "Discard…", cx => {
-          this.confirmDiscard = true; cx.notify();
+          this.cancelAutoSave(); this.confirmDiscard = true; cx.notify();
         }))));
   }
 }

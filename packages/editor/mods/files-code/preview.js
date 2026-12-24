@@ -153,7 +153,7 @@ export class SourcePreview {
     }
     this.source = source; this.lines = lines; this.starts = starts; this.widths = widths;
     this.widthSample = visual(lines[widest], 0);
-    if (cx) this.followSelection(true);
+    if (cx && !this.owner.markdown) this.followSelection(true);
   }
 
   lineStart(row) { return this.starts[row]; }
@@ -272,8 +272,9 @@ export class SourcePreview {
       this.stopWatching();
       const sample = cx => {
         if (this.closed) return;
-        const active = (!this.owner.plain || this.owner.find?.visible) && window()?.active && this.owner.selected();
-        if (active && this.followSelection(false, cx)) this.owner.completion?.observeCaret(cx);
+        const active = (this.owner.markdown || !this.owner.plain || this.owner.find?.visible) && window()?.active && this.owner.selected();
+        if (active && this.owner.markdown) this.owner.markdown.sync(cx);
+        else if (active && this.followSelection(false, cx)) this.owner.completion?.observeCaret(cx);
         const delay = !active ? 300 : Date.now() < this.movingUntil ? 16 : 80;
         this.watch = cx.timer.after(delay, sample);
       };
@@ -346,7 +347,7 @@ export class SourcePreview {
 
   focusAfterLayout(cx) {
     cx.timer.after(0, () => {
-      if (!this.closed && !this.references && !this.owner.plain && !this.owner.editorMenu && !this.owner.find?.focused && this.owner.selected()) this.owner.edit.state.focus();
+      if (!this.closed && !this.references && !this.owner.markdown && !this.owner.plain && !this.owner.editorMenu && !this.owner.find?.focused && this.owner.selected()) this.owner.edit.state.focus();
     });
   }
 

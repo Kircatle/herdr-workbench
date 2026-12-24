@@ -17,7 +17,7 @@ in its app home. Read that profile’s `AGENTS.md` and, if present, its
    replacements there. It uses Herdr’s connection for remote projects.
    Spaces runs Git, shell commands, Docker and DDEV discovery on project
    machines. Starting containers can download images and run project code.
-2. Copy the eleven mod directories from `packages/*/mods/*` directly into
+2. Copy the twelve mod directories from `packages/*/mods/*` directly into
    the profile’s `mods/`. Keep their contents together, including
    `files-code/assets/`. Add `layouts/code-files.json`, then merge the
    root `keys.json` once. Leave existing shortcuts in place unless the
