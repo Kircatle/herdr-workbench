@@ -19,7 +19,8 @@ function workspace(path, text) {
   const cx = { notify() {}, spawn() {}, bind_keys() {}, timer: { after: () => ({ cancel() {} }) } };
   const host = { globalThis, ...document, ...syntax, formatEdit, Media, Diagrams, renderMermaid() {},
     checking: () => false, settings: () => ({ dark: true }), window: () => ({ platform: "macos" }),
-    ScrollHandle: { new: () => ({ release() {}, scroll_to_item() {} }) } };
+    ScrollHandle: { new: () => ({ release() {}, scroll_to_item() {}, offset: () => ({ y: 0 }) }) },
+    div: () => ({ h(height) { this.height = height; return this; }, flex_none() { return this; } }) };
   const provider = view(mod("markdown-editor/main.js"), host);
   const files = view(mod("files-code/main.js"), host);
   const state = {
@@ -133,6 +134,55 @@ function opened(source) {
   w.files.toggleMarkdown(w.cx);
   return { ...w, page: w.files.markdown };
 }
+
+test("a long page builds only nearby blocks and maps distant scroll targets past the spacer", () => {
+  const text = Array.from({ length: 5000 }, (_, i) => "line " + i).join("\n");
+  const { page, cx } = opened(text);
+  let child;
+  page.scroll.scroll_to_item = i => { child = i; };
+  page.block = item => ({ item, id() { return this; }, on_size_change(fn) { this.measure = fn; } });
+  const rows = page.visibleBlocks();
+  assert.ok(rows.length < 120);
+  assert.equal(rows[0].item.text, "line 0");
+  const initialHeight = page.viewport.offsets()[5000];
+  rows[0].measure({ height: 122 }, cx);
+  for (const i of [3500, 4999, 0]) {
+    page.goTo({ offset: page.blocks[i].start }, cx);
+    const next = page.visibleBlocks();
+    assert.ok(next.length < 120);
+    assert.equal(next[child].item.text, "line " + i);
+    assert.equal(page.viewport.offsets()[5000], initialHeight + 100);
+    if (i) assert.equal(next[0].height, page.viewport.offsets()[page.viewport.first]);
+  }
+});
+
+test("scrolling coalesces, respects a newer jump and never accesses a released handle", () => {
+  const { page, cx } = opened("line\n".repeat(3000));
+  let pending = new Set(), offset = 22000, paints = 0;
+  page.scroll.offset = () => ({ y: offset });
+  cx.notify = () => paints++;
+  cx.timer.after = (_delay, fn) => {
+    pending.add(fn);
+    return { cancel() { pending.delete(fn); } };
+  };
+  const tick = () => { for (const fn of pending) fn(cx); pending.clear(); };
+  page.syncScroll(cx);
+  page.syncScroll(cx);
+  assert.equal(pending.size, 1);
+  tick();
+  assert.ok(page.viewport.first < 1000 && page.viewport.end > 1040);
+  offset += 30;
+  page.syncScroll(cx);
+  tick();
+  assert.equal(paints, 1);
+  page.syncScroll(cx);
+  page.goTo({ offset: 0 }, cx);
+  tick();
+  assert.equal(page.viewport.first, 0);
+  page.syncScroll(cx);
+  page.release();
+  assert.equal(pending.size, 0);
+});
 
 test("one click exposes a single source line and a second click still selects its original word", () => {
   const text = "# Поход\n\n🛶 **река** и лес";
@@ -386,7 +436,7 @@ test("ordinary Markdown opens rendered and refresh preserves both zoom and the e
   const host = { globalThis, ...syntax, ...document, formatEdit, Media, Diagrams, renderMermaid() {}, checking: () => false,
     window: () => ({ platform: "macos" }), settings: () => ({}), shared: () => ({}),
     readDraft: () => null, absolute: (dir, file) => dir + "/" + file,
-    ScrollHandle: { new: () => ({ release() {}, scroll_to_item() {} }) },
+    ScrollHandle: { new: () => ({ release() {}, scroll_to_item() {}, offset: () => ({ y: 0 }) }) },
     FileEdit: class {
       constructor(path, on, raw) {
         this.path = path;

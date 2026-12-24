@@ -12,6 +12,42 @@ const { SourcePreview } = load("preview", ["SourcePreview"], {
 const colors = syntax.sourceColors("#181818");
 const colorAt = (preview, offset) => preview.runs(0, colors).find(run => offset < run.end)?.color;
 
+test("a screen of code reuses its color layers while only hover and selection backgrounds move", () => {
+  function element() {
+    const children = [];
+    const el = { nodes: children, child(value) { children.push(value); return this; },
+      children(values) { children.push(...values); return this; } };
+    for (const attr of ["left", "top", "w", "h", "absolute", "relative", "h_full", "bg",
+      "flex_none", "line_height", "text_color"]) el[attr] = value => { el["_" + attr] = value; return el; };
+    return el;
+  }
+  const { SourcePreview } = load("preview", ["SourcePreview"], {
+    ...syntax, canResolve, div: element, h_flex: element, ScrollHandle: { new: () => ({}) },
+  });
+  const text = "\tconst имя = 123;\n\n// 🛶\nlet a = 4, b = 5;";
+  const p = new SourcePreview({ file: "app.js" }, text);
+  Object.assign(p, { cell: 8.4, zoom: .8, rowHeight: 22.5, gutterColumn: () => [] });
+  const render = () => p.visibleContent(colors, 40);
+  const first = render(), layers = p.screen.layers;
+  const numbers = first.find(el => el._text_color === colors.number);
+  assert.equal(numbers.nodes[0].replaceAll("\u00a0", " "), " ".repeat(16) + "123\n \n \n        4      5");
+  assert.ok(first[2].nodes.length, "complex glyphs use the original row");
+  p.hot = { row: 0, start: 7, end: 10 };
+  p.anchor = 1;
+  p.end = 9;
+  const next = render();
+  assert.equal(p.screen.layers, layers);
+  assert.deepEqual(next[0].nodes.map(el => el._bg), [colors.hover, colors.selection]);
+  assert.equal(next[0].nodes[1]._left, Math.round(4 * p.cell * p.zoom) / p.zoom);
+  p.update(text.replace("123", "999"));
+  render();
+  assert.notEqual(p.screen.layers, layers);
+  assert.ok(p.screen.layers.get(colors.number).text.includes("999"));
+  p.setTokens("tokens", [[[1, 6, "#abc123"]]], p.source);
+  render();
+  assert.ok(p.screen.layers.has("#abc123"));
+});
+
 test("syntax, search and selection fragments share the caret's column grid", () => {
   const { SourcePreview } = load("preview", ["SourcePreview"], {
     canResolve, ScrollHandle: { new: () => ({}) },

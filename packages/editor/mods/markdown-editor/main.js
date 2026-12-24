@@ -56,6 +56,89 @@ function button(t, id, label, hint, act) {
 const clamp = (n, min, max) => Math.min(max, Math.max(min, n));
 const covers = (range, run) => range && range.start !== range.end && range.start <= run.start && range.end >= run.end;
 
+// Herdr's native lazy lists don't allow handlers in rows. Keep a normal
+// scroll area for links, selections and tables, with a spacer at either end.
+// Measure visible blocks once laid out. Only unseen blocks need estimates.
+class PageWindow {
+  constructor() {
+    this.first = this.end = 0;
+    this.heights = [];
+  }
+
+  reset(blocks, width, size, zoom) {
+    const resized = width !== this.width || size !== this.size || zoom !== this.zoom;
+    if (this.blocks === blocks && !resized) return;
+    if (resized) this.heights = [];
+    else if (this.blocks.length !== blocks.length) {
+      // Keep measurements above an edit, including large images and tables.
+      let i = 0;
+      while (i < this.blocks.length && i < blocks.length && this.blocks[i].start === blocks[i].start &&
+          this.blocks[i].end === blocks[i].end && this.blocks[i].type === blocks[i].type) i++;
+      this.heights.length = Math.min(i, this.heights.length);
+    }
+    this.width = width;
+    this.size = size;
+    this.zoom = zoom;
+    this.blocks = blocks;
+    // An ordinary keystroke leaves the indices intact. The visible edited
+    // block will report its actual height if it wraps onto another line.
+    if (resized || this.tops?.length !== blocks.length + 1) this.dirty = true;
+  }
+
+  estimate(block) {
+    const h = this.size + 6;
+    if (block.rows) return 30 + block.rows.length * (h + 12);
+    if (block.diagram) return block.start === block.diagram.start ? 230 : 0;
+    if (block.type === "open" || block.type === "close") return block.lang ? 24 : 9;
+    if (block.runs) return 180;
+    const lines = Math.max(1, Math.ceil(block.text.length * this.size * .52 / this.width));
+    return lines * h + (block.type === "code" ? 3 : block.task ? 6 : /^#/.test(block.text) ? 12 : 0);
+  }
+
+  measure(i, height) {
+    if (this.heights[i] === height) return;
+    this.heights[i] = height;
+    this.dirty = true;
+  }
+
+  offsets() {
+    if (this.dirty) {
+      const tops = this.tops = [0];
+      for (let i = 0; i < this.blocks.length; i++)
+        tops.push(tops[i] + (this.heights[i] ??= this.estimate(this.blocks[i])));
+      this.dirty = false;
+    }
+    return this.tops;
+  }
+
+  // Rebuild only when scrolling into the reserve. A programmatic reveal
+  // must mount its destination before GPUI consumes scroll_to_item.
+  move(y, height, target) {
+    const count = this.blocks.length, tops = this.offsets();
+    const margin = Math.max(450, height * .65);
+    if (target != null) {
+      if (target >= this.first && target < this.end) return false;
+      y = tops[Math.min(target, count)] - height / 2;
+    } else if ((this.first === 0 || y >= tops[this.first] + margin / 2) &&
+               (this.end === count || y + height <= tops[this.end] - margin / 2)) return false;
+    const at = offset => {
+      let lo = 0, hi = count;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (tops[mid] < offset) lo = mid + 1;
+        else hi = mid;
+      }
+      return lo;
+    };
+    const first = Math.max(0, at(y - margin) - 1);
+    const end = Math.max(first + 1, at(y + height + margin));
+    if (first === this.first && end === this.end) return false;
+    this.first = first;
+    this.end = end;
+    return true;
+  }
+}
+
 export class MarkdownView {
   constructor(edit, cx, focus, options = {}) {
     const { state, path, on } = edit;
@@ -65,7 +148,10 @@ export class MarkdownView {
     this.state = state;
     this.size = 16;
     this.width = 760;
+    this.height = 900;
+    this.zoom = settings().zoom || 1;
     this.scroll = ScrollHandle.new();
+    this.viewport = new PageWindow();
     this.columns = ScrollHandle.new();
     this.media = new Media(path, on);
     this.standalone = isDiagram(path);
@@ -79,6 +165,8 @@ export class MarkdownView {
     this.press = this.firstClick = null;
     this.keepTask = false;
     this.blocks = parseDocument(source, this.options.fencedTokens, this.standalone);
+    this.viewport.reset(this.blocks, this.width, this.size, this.zoom);
+    this.viewport.move(this.scroll.offset().y, this.height);
     // Start during file loading so cached diagrams are ready for first paint.
     if (!this.active) this.diagrams.update(this.blocks, null, settings().dark, cx);
     this.media.update(this.blocks, cx);
@@ -88,6 +176,7 @@ export class MarkdownView {
   release() {
     this.closed = true;
     this.edgeTimer?.cancel();
+    this.scrollTimer?.cancel();
     this.flashTimer?.cancel();
     this.media.close();
     this.diagrams.close();
@@ -126,19 +215,36 @@ export class MarkdownView {
     if (!this.closed) this.select(0, this.state.value().length, cx);
   }
 
+  scrollBlock(index) {
+    this.scrollTimer?.cancel();
+    this.scrollTimer = null;
+    this.viewport.move(0, this.height, index);
+    const first = this.viewport.first;
+    this.scroll.scroll_to_item(index - first + Number(first > 0));
+  }
+
+  syncScroll(cx) {
+    if (this.closed || this.scrollTimer || (!this.viewport.first && this.viewport.end === this.blocks.length)) return;
+    this.scrollTimer = cx.timer.after(12, cx => {
+      this.scrollTimer = null;
+      if (!this.closed && this.viewport.move(this.scroll.offset().y, this.height)) cx.notify();
+    });
+  }
+
   reveal() {
     const { start, end } = this.state.selected_range();
     const index = blockAt(this.blocks, end === this.anchor ? start : end);
     // Revealing the entire grid would jump back to its header on each
     // keystroke in a table taller than the viewport.
-    if (this.blocks[index].type !== "table") this.scroll.scroll_to_item(index);
+    if (this.blocks[index].type !== "table" || index < this.viewport.first || index >= this.viewport.end)
+      this.scrollBlock(index);
   }
 
   goTo({ anchor, offset }, cx) {
     this.finish(cx);
     const index = offset != null ? blockAt(this.blocks, offset) : headingIndex(this.blocks, anchor);
     if (index < 0) return "Heading not found · #" + anchor;
-    this.scroll.scroll_to_item(index);
+    this.scrollBlock(index);
     this.flashTimer?.cancel();
     this.flash = anchor ? this.blocks[index] : null;
     if (this.flash) this.flashTimer = cx.timer.after(1400, cx => { this.flash = null; cx.notify(); });
@@ -189,7 +295,7 @@ export class MarkdownView {
     const index = this.blocks.indexOf(table);
     this.edit(tableEdit(table, action, col), cx);
     // Reveal the bottom edge of a tall table, or its new header cell.
-    this.scroll.scroll_to_item(index + Number(action === "row"));
+    this.scrollBlock(index + Number(action === "row"));
     this.columns.scroll_to_item(1);
   }
 
@@ -255,7 +361,7 @@ export class MarkdownView {
       if (!block) return;
       p.tail = direction < 0 ? block.start : block.end;
       p.target = block;
-      this.scroll.scroll_to_item(index);
+      this.scrollBlock(index);
       cx.notify();
       this.edgeTimer = cx.timer.after(75, advance);
     };
@@ -519,6 +625,32 @@ export class MarkdownView {
     return wrap.child(this.content(block, this.width, t));
   }
 
+  visibleBlocks(t, active, cell, editing) {
+    const page = this.viewport;
+    page.reset(this.blocks, this.width, this.size, this.zoom);
+    const { first, end } = page, tops = page.offsets(), rows = [];
+    const spacer = height => div().h(height).flex_none();
+    if (first) rows.push(spacer(tops[first]));
+    const partial = first > 0 || end < this.blocks.length;
+    for (let i = first; i < end; i++) {
+      const item = this.blocks[i];
+      let block = this.block(item, t, active === item, cell, editing);
+      if (partial) block.id("md-block-" + i).on_size_change((size, cx) => {
+        if (this.closed || this.blocks[i] !== item) return;
+        page.measure(i, size.height / this.zoom);
+        this.syncScroll(cx);
+      });
+      if (this.flash === item) {
+        // Reveal a little of the section along with the heading.
+        const space = Math.min(240, (this.scroll.viewport_size().height || 400) / 2);
+        block = v_flex().w_full().max_w(760).flex_none().pb(space).mb(-space).child(block);
+      }
+      rows.push(block);
+    }
+    if (end < this.blocks.length) rows.push(spacer(tops[this.blocks.length] - tops[end]));
+    return rows;
+  }
+
   render(source, editor, t, cx) {
     const { start, end } = this.range = this.state.selected_range();
     const p = this.press;
@@ -561,22 +693,21 @@ export class MarkdownView {
     return div().id("markdown-page").relative().flex_1().min_h(0).overflow_hidden()
       .on_size_change((size, cx) => {
         const width = clamp(Math.floor(size.width / this.zoom - 48), 60, this.standalone ? 1624 : 760);
+        this.height = size.height / this.zoom;
         if (width !== this.width) { this.width = width; cx.notify(); }
+        this.syncScroll(cx);
       })
-      .on_window_mouse_move((e, cx) => this.dragEdge(e, cx))
-      .on_window_mouse_up("left", (_e, cx) => this.releasePointer(cx))
+      .on_window_mouse_move((e, cx) => {
+        if (e.pressed_button === "left") this.syncScroll(cx);
+        this.dragEdge(e, cx);
+      })
+      .on_window_mouse_up("left", (_e, cx) => { this.releasePointer(cx); this.syncScroll(cx); })
       .child(input.child(host))
       .child(v_flex().id("markdown-scroll").absolute().inset_0().overflow_y_scroll().track_scroll(this.scroll)
+        .on_scroll_wheel((_e, cx) => this.syncScroll(cx))
         .on_mouse_down("left", (_e, cx) => { if (!this.press) this.finish(cx); })
         .items_center().bg(t.background).text_size(this.size).px(24).py(22)
-        .children(this.blocks.map(item => {
-          const block = this.block(item, t, active === item, cell, editing);
-          if (this.flash !== item) return block;
-          // Include the start of the section in the scroll target without
-          // changing the spacing between the heading and the following text.
-          const space = Math.min(240, (this.scroll.viewport_size().height || 400) / 2);
-          return v_flex().w_full().max_w(760).flex_none().pb(space).mb(-space).child(block);
-        }))
+        .children(this.visibleBlocks(t, active, cell, editing))
         .when(!this.standalone, page => page.child(h_flex().w_full().max_w(760).flex_none().mt(12)
           .child(button(t, "append", source ? "+ Paragraph" : "Start writing…",
             "Add a paragraph at the end", cx => this.append(cx))))))

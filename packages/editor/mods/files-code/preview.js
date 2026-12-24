@@ -111,11 +111,13 @@ export class SourcePreview {
     // lexer there and keep the other layer, whichever one arrived first.
     this[layer] = source.length === this.source.length ? rows : rows.slice(0, this.rowAt(source.length));
     this.runCache = [];
+    this.screen = null;
   }
 
   update(source, cx) {
     this.dismiss(cx);
     this.cache.clear();
+    this.screen = null;
     this.completed = {};
     this.hot = null;
     const old = this.lines ?? [], lines = source.split("\n");
@@ -431,10 +433,20 @@ export class SourcePreview {
     };
     for (const { start, end } of ranges) {
       padTo(start);
+      // A new buffer, syntax layer or theme replaces runCache. Keep at
+      // most one screen of plain strings, never native elements.
+      const batch = !peek && !this.jump && !this.owner.find?.visible;
+      const cached = batch && this.screen?.runs === this.runCache &&
+        this.screen.start === start && this.screen.end === end;
+      const layers = cached ? this.screen.layers : new Map();
       for (let i = start; i < end; i++) {
-        rows.push(this.row(i, colors));
+        rows.push(this.row(i, colors, batch, cached ? null : layers));
         if (peek && i === peek.end - 1) rows.push(div().id("source-peek-space").h(peek.height).flex_none());
       }
+      if (batch && !cached) this.screen = { runs: this.runCache, start, end, layers };
+      for (const [color, layer] of layers)
+        rows.push(div().absolute().left(gutter).top(this.rowTop(layer.first)).line_height(this.rowHeight + "px")
+          .text_color(color).child(layer.text));
       numbers.push(...this.gutterColumn(start, end, colors, gutter));
       last = end;
     }
@@ -794,8 +806,48 @@ export class SourcePreview {
     return out;
   }
 
-  row(i, colors) {
-    return h_flex().h(this.rowHeight).flex_none().children(this.parts(i, colors));
+  // Like the gutter, draw a screen of monospace text in one block per
+  // color. Spaces in the other layers keep the glyphs on the same grid.
+  addToLayers(i, colors, layers) {
+    for (const { color, column, text } of this.runs(i, colors)) {
+      if (!text.trim()) continue;
+      let layer = layers.get(color);
+      if (!layer) {
+        layer = { first: i, last: i, column: 0, text: "" };
+        layers.set(color, layer);
+      }
+      if (layer.last !== i) {
+        layer.text += "\n" + "\u00a0\n".repeat(i - layer.last - 1);
+        layer.last = i;
+        layer.column = 0;
+      }
+      layer.text += "\u00a0".repeat(column - layer.column) + text;
+      layer.column = column + text.length;
+    }
+  }
+
+  row(i, colors, batch, layers) {
+    const line = this.lines[i];
+    // Bound the padding on long lines. Other scripts, combining marks
+    // and wide glyphs keep native shaping and selection within each run.
+    if (!batch || this.widths[i] > 512 || /[^\t -~\u0400-\u045f]/.test(line))
+      return h_flex().h(this.rowHeight).flex_none().children(this.parts(i, colors));
+    if (layers) this.addToLayers(i, colors, layers);
+    const row = div().h(this.rowHeight).flex_none();
+    const lit = this.card?.row === i ? this.card : this.hot?.row === i ? this.hot : null;
+    const { start, end } = this.range(), base = this.lineStart(i);
+    const a = Math.max(0, start - base), b = Math.min(end - base, line.length);
+    if (!lit && a >= b) return row;
+    // Selection covers the hover highlight without splitting or reshaping text.
+    const highlight = (from, to, color) => {
+      const x = n => Math.round((n === line.length ? this.widths[i] : this.cellsBefore(i, n)) * this.cell * this.zoom);
+      const left = x(from);
+      row.child(div().absolute().top(0).left(left / this.zoom).w((x(to) - left) / this.zoom).h_full().bg(color));
+    };
+    row.relative();
+    if (lit) highlight(lit.start, lit.end, colors.hover);
+    if (a < b) highlight(a, b, colors.selection);
+    return row;
   }
 
   render(t, editor) {
