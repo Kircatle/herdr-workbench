@@ -1,13 +1,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { events, functionsFrom, view } from "./mod-view.mjs";
 
 const mod = name => new URL("../packages/editor/mods/files-code/" + name, import.meta.url);
 const { isRaster } = functionsFrom(mod("image-preview.js"), {}, ["isRaster"]);
+const { editorText } = functionsFrom(mod("edit.js"), {}, ["editorText"]);
 
-function workspace({ raw, draft, on = null, load } = {}) {
+function workspace({ raw, draft, on = null, load, cached = async () => "<svg/>" } = {}) {
   const { cx, settle } = events(), reads = [], snapshots = [], calls = [];
-  const { ImagePreview } = functionsFrom(mod("image-preview.js"), {
+  const { ImagePreview, primeImage } = functionsFrom(mod("image-preview.js"), {
+    createHash, editorText,
+    readTextFile: path => path.startsWith("/profile/") ? cached(path) : Promise.resolve(raw),
     appHome: () => "/profile",
     async exec(cmd, args, options) {
       calls.push({ cmd, args: [...args], on: options.on });
@@ -15,16 +19,17 @@ function workspace({ raw, draft, on = null, load } = {}) {
       return { code: 0, stdout: JSON.stringify({ path: "cache/image.png", width: 800, height: 400, bytes: 4096 }) };
     },
     withInput(text, action) { snapshots.push(text); return action("/tmp/payload"); },
-  }, ["ImagePreview"]);
+  }, ["ImagePreview", "primeImage"]);
   const host = {
-    isRaster, ImagePreview, settings: () => ({}), shared: () => ({}),
+    isRaster, ImagePreview, primeImage, settings: () => ({}), shared: () => ({}),
     absolute: (root, file) => root + "/" + file, readDraft: () => draft, diskText: (_, text) => text,
     readTextFile: async (path, { on }) => { reads.push([path, on]); return raw; },
     FileEdit: class {
       constructor(path, on, raw, key, draft) {
         this.path = path;
-        this.base = raw;
-        this.state = { value: () => draft?.value ?? raw, focus() {} };
+        this.base = editorText(raw);
+        this.dirty = Boolean(draft);
+        this.state = { value: () => draft?.value ?? this.base, focus() {} };
       }
       release() {}
     },
@@ -59,6 +64,89 @@ test("bitmap tabs bypass text reads and stage a literal path on the document's m
   assert.ok(!files.edit && !files.rich && !files.previewLabel);
   files.openFind(cx);
   assert.equal(files.rendered, files.picture);
+});
+
+test("a local press prepares a preview once and source analysis waits for Source", async () => {
+  const raw = "\uFEFF<svg>\r\n</svg>";
+  const { files, cx, settle, calls, snapshots } = workspace({ raw });
+  const spawn = cx.spawn;
+  cx.spawn = fn => {
+    let done = false;
+    spawn(task => fn(task).finally(() => { done = true; }));
+    return { is_done: () => done };
+  };
+  let starts = 0;
+  files.refreshLanguageServer = () => starts++;
+  const press = (modifiers = {}, dir = false) => files.pressEntry("a.svg", dir, { click_count: 1, modifiers }, cx);
+  files.context = { cwd: "/repo", on: "remote" };
+  press();
+  files.context.on = null;
+  press({ shift: true });
+  press({}, true);
+  await settle();
+  assert.equal(calls.length, 0);
+  press();
+  await settle();
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].args.slice(-3), ["/repo/a.svg", "", createHash("sha256").update(editorText(raw)).digest("hex")]);
+  files.show("a.svg", cx);
+  await settle();
+  assert.equal(files.picture.item.width, 800);
+  assert.equal(calls.length, 1);
+  assert.equal(starts, 0);
+  assert.deepEqual(snapshots, []);
+  files.togglePreview(cx);
+  assert.equal(starts, 1);
+});
+
+test("SVG cache hits are synchronous, missing cache files and edited buffers are restaged", async () => {
+  let exists = true;
+  const { files, cx, settle, calls } = workspace({ cached: async () => exists ? "<svg/>" : null });
+  const show = (raw = "<svg/>") => files.show("a.svg", cx, null, false, { raw });
+  show();
+  await settle();
+  const item = files.picture.item;
+  show();
+  assert.equal(files.picture.item, item);
+  await settle();
+  assert.equal(calls.length, 1);
+  exists = false;
+  show();
+  await settle();
+  assert.equal(calls.length, 2);
+  show("<svg> </svg>");
+  assert.equal(files.picture.item, undefined);
+  await settle();
+  assert.equal(calls.length, 3);
+});
+
+test("a disk race falls back to the SVG text already in the editor", async () => {
+  const raw = "<svg/>";
+  let n = 0;
+  const { files, cx, settle, snapshots } = workspace({ raw, load: () =>
+    ({ code: 0, stdout: n++ ? '{"path":"cache/a.svg"}' : '{"changed":true}' }) });
+  files.show("a.svg", cx);
+  await settle();
+  assert.deepEqual(snapshots, [raw]);
+  assert.equal(files.picture.item.path, "cache/a.svg");
+});
+
+test("bitmaps show the last result while refreshing and never reuse another machine's path", async () => {
+  let n = 0;
+  const { files, cx, settle } = workspace({ load: () =>
+    ({ code: 0, stdout: JSON.stringify({ path: "cache/" + ++n + ".png" }) }) });
+  const show = () => files.show("a.png", cx, null, false, { imageOnly: true });
+  show();
+  await settle();
+  show();
+  assert.equal(files.picture.item.path, "cache/1.png");
+  await settle();
+  assert.equal(files.picture.item.path, "cache/2.png");
+  files.on = "remote";
+  show();
+  assert.equal(files.picture.item, undefined);
+  await settle();
+  assert.equal(files.picture.item.path, "cache/3.png");
 });
 
 test("SVG previews render drafts and unsaved edits locally, retaining the buffer and display options", async () => {

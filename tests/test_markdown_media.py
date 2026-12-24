@@ -1,3 +1,4 @@
+import hashlib
 import importlib.util
 from pathlib import Path
 import subprocess
@@ -13,6 +14,23 @@ SPEC.loader.exec_module(media)
 
 
 class MarkdownImages(unittest.TestCase):
+    def test_saved_svg_must_match_the_normalized_editor_buffer(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            file = root / "icon.svg"
+            file.write_bytes(b"\xef\xbb\xbf<svg>\r\n</svg>\r")
+            text = b"<svg>\n</svg>\n"
+            expected = hashlib.sha256(text).hexdigest()
+            with patch.object(media, "CACHE", root / "cache/markdown-editor"):
+                result = media.preview(file, "", expected)
+                self.assertEqual(result["bytes"], len(text))
+                self.assertEqual(result["path"], media.stage(text, standalone=True)["path"])
+                file.write_bytes(b'<svg viewBox="0 0 42 42"/>')
+                self.assertEqual(media.preview(file, "", expected), {"changed": True})
+                file.unlink()
+                self.assertEqual(media.preview(file, "", expected), {"changed": True})
+                self.assertEqual(len(list(media.CACHE.iterdir())), 1)
+
     def test_file_preview_enlarges_only_the_cached_svg_and_keeps_its_coordinates(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)

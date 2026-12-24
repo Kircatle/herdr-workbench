@@ -12,7 +12,7 @@ import { EditorMenu } from "./editor-menu.js";
 import { FileFind } from "./find.js";
 import { CompletionMenu } from "./completion.js";
 import { SourcePreview } from "./preview.js";
-import { ImagePreview, isRaster } from "./image-preview.js";
+import { ImagePreview, isRaster, primeImage } from "./image-preview.js";
 import { fencedTokens, sourceColors } from "./syntax.js";
 import { ReferencePeek } from "./references.js";
 import { DocumentGit } from "./git-lines.js";
@@ -305,8 +305,7 @@ function dropFile(drag, spaceId, index, cx) {
 const isSvg = path => /\.svg$/i.test(path);
 
 async function readDocument(path, on) {
-  // A raster file never goes through the UTF-8 reader. Stage it only when
-  // the pane mounts, so a later tree click can supersede this request.
+  // Raster files bypass the UTF-8 reader. ImagePreview handles loading.
   if (isRaster(path)) return { imageOnly: true };
   try { return { raw: await readTextFile(path, { on }) }; }
   catch (error) { return { raw: null, error: String(error) }; }
@@ -510,7 +509,7 @@ export default class Files extends View {
       this.show(first, cx, null, false, initial);
       cx.timer.every(5000, cx => {
         if (!this.selected() || !this.rich) return;
-        this.refreshLanguageServer(cx);
+        if (!this.picture) this.refreshLanguageServer(cx);
         if (window()?.active !== false) this.refreshDocument(cx);
       });
       return;
@@ -554,7 +553,7 @@ export default class Files extends View {
   refreshDocument(cx) {
     const rich = this.rich, edit = this.edit;
     if (!rich || this.checkingDisk) return;
-    rich.git.refresh(cx);
+    if (!this.picture) rich.git.refresh(cx);
     if (edit.dirty || edit.saving) return;
     this.checkingDisk = true;
     cx.spawn(async cx => {
@@ -682,6 +681,10 @@ export default class Files extends View {
 
   pressEntry(path, dir, e, cx) {
     this.press = { path, dir, at: e.position, moved: 0, clicks: e.click_count, modifiers: e.modifiers };
+    const mod = e.modifiers;
+    if (!dir && this.context?.cwd && !this.context.on && e.click_count === 1 &&
+        !mod?.shift && !mod?.platform && !mod?.control && !mod?.alt && (isRaster(path) || isSvg(path)))
+      primeImage(absolute(this.context.cwd, path), cx);
     cx.notify(); // Attaches the window listeners that follow the drag.
   }
 
@@ -962,7 +965,7 @@ export default class Files extends View {
 
   openFind(cx, replace = false) {
     if (!this.rich) return;
-    this.closePreview();
+    this.closePreview(cx);
     this.cancelReferences();
     this.find ??= new FileFind(this);
     this.find.open(cx, replace);
@@ -1040,15 +1043,17 @@ export default class Files extends View {
       this.completion = new CompletionMenu(this, cx);
       this.rich.watchCaret();
       this.rich.git = new DocumentGit(this.rich, this.edit.path, on);
-      this.rich.git.refresh(cx);
       this.publishBufferMark();
-      this.refreshLanguageServer(cx);
       if (isSvg(path) && (refreshing ? viewingImage : !target || target.markdown || target.image)) {
         this.openSvg(cx);
-      } else if (linkedPage || (!jump && (refreshing ? readingSize : !target) && this.canRenderMarkdown())) {
+      } else {
+        this.rich.git.refresh(cx);
+        this.refreshLanguageServer(cx);
+      }
+      if (linkedPage || (!jump && (refreshing ? readingSize : !target) && this.canRenderMarkdown())) {
         this.openMarkdown(cx, readingSize);
         if (linkedPage) this.message = this.markdown.goTo(target.markdown, cx);
-      } else if (target) this.message = "Line " + (target.line + 1) + ", column " + (target.character + 1);
+      } else if (target && !this.picture) this.message = "Line " + (target.line + 1) + ", column " + (target.character + 1);
       if (this.selected()) (this.rendered ? this.handle : this.edit.state).focus();
       cx.notify();
     };
@@ -1212,7 +1217,7 @@ export default class Files extends View {
       cx.notify();
       return;
     }
-    this.closePreview();
+    this.closePreview(cx);
     this.cancelReferences();
     this.completion?.dismiss(cx);
     this.rich.dismiss(cx);
@@ -1391,19 +1396,27 @@ export default class Files extends View {
   }
 
   openSvg(cx) {
-    this.picture = new ImagePreview(this.edit.path, this.on, this.source, cx, this.imageOptions);
+    this.picture = new ImagePreview(this.edit.path, this.on, this.source, cx,
+      { ...this.imageOptions, fromDisk: !this.edit.dirty });
   }
 
-  closePreview() {
-    if (this.picture) this.imageOptions = { zoom: this.picture.zoom, light: this.picture.light };
+  closePreview(cx) {
+    const picture = this.picture;
+    if (picture) this.imageOptions = { zoom: picture.zoom, light: picture.light };
     this.rendered?.release();
     this.picture = this.markdown = null;
+    // Opening source, Find or a line link needs the analyses that were
+    // deferred while viewing the SVG. Closing the document does not.
+    if (cx && picture && this.rich) {
+      this.rich.git.refresh(cx);
+      this.refreshLanguageServer(cx);
+    }
   }
 
   togglePreview(cx) {
     if (this.rendered) {
       if (!this.edit) return;
-      this.closePreview();
+      this.closePreview(cx);
       if (!this.plain) this.rich.followSelection(true);
       this.edit.state.focus();
     } else {

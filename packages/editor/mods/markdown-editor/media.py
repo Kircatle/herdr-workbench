@@ -173,10 +173,25 @@ def stage(data, *, standalone=False):
     return {"path": "cache/markdown-editor/" + dest.name, "width": w, "height": h}
 
 
-def preview(path, machine):
+def preview(path, machine, expected=None):
     # Files supplies an actual filename. Characters like #, % and ? are literal.
     try:
-        data = read_file(Path(path), machine)
+        try:
+            data = read_file(Path(path), machine)
+        except (OSError, ValueError):
+            if expected:
+                return {"changed": True}
+            raise
+        if expected:
+            # Match editorText in files-code/edit.js before using the saved
+            # file in place of the editor buffer. Stage those same bytes.
+            if len(data) > LIMIT:
+                return {"changed": True}
+            if data.startswith(b"\xef\xbb\xbf"):
+                data = data[3:]
+            data = data.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+            if hashlib.sha256(data).hexdigest() != expected:
+                return {"changed": True}
         if not data:
             return {"error": "Image is empty, unavailable or exceeds 8 MiB"}
         return {**stage(data, standalone=True), "bytes": len(data)}

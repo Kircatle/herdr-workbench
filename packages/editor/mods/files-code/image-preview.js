@@ -1,17 +1,65 @@
 import { div, image } from "gpui-kit";
 import { h_flex, v_flex, Scrollbar } from "gpui-base";
-import { appHome, exec, settings } from "herdr";
+import { appHome, exec, readTextFile, settings } from "herdr";
+import { createHash } from "crypto";
+import { editorText } from "./edit.js";
 import { withInput } from "./input.js";
 
 export const isRaster = path => /\.(?:png|jpe?g|jfif|gif|webp)$/i.test(path);
 const darkBackground = "#454851", lightBackground = "#ffffff";
 let nextId = 0;
+let lastViewport;
 
-async function load(path, on) {
+// GPUI owns the pixels. Keep just the validated path and dimensions across
+// preview tab replacements. A buffer is identified by its exact contents.
+const recent = new Map();
+const digestOf = text => createHash("sha256").update(text).digest("hex");
+const imageKey = (path, on, digest) => digest ?? JSON.stringify([on || null, path]);
+let pressed;
+
+async function load(path, on, digest) {
   const args = ["-IBS", appHome() + "/mods/markdown-editor/media.py", "--preview", path, on || ""];
+  if (digest) args.push(digest);
   const result = await exec("python3", args, { timeout: 12000 });
   if (result.code !== 0) throw new Error("Image unavailable");
   return JSON.parse(result.stdout);
+}
+
+// Use the interval between mouse down and click for a cold local read.
+// A drag or a long press must not leave a reusable file snapshot behind.
+export function primeImage(path, cx) {
+  const job = pressed = { path, digest: null, until: Date.now() + 500 };
+  job.task = cx.spawn(async () => {
+    try {
+      if (!isRaster(path)) {
+        const raw = await readTextFile(path);
+        if (raw == null || raw.includes("\0")) return;
+        job.digest = digestOf(editorText(raw));
+      }
+      if (pressed !== job || recent.has(imageKey(path, null, job.digest))) return;
+      job.item = await load(path, null, job.digest);
+    } catch { /* A real open still has its ordinary read and error handling. */ }
+  });
+}
+
+async function prepare(view, cx) {
+  const job = pressed;
+  if (job && !view.on && job.path === view.path && (view.fromDisk || view.source == null)) {
+    pressed = null;
+    // The tree and the tab have independent task lifetimes. Never wait on a
+    // promise belonging to a tree that may have been closed or reloaded.
+    while (!job.task.is_done() && Date.now() < job.until && !view.closed) await cx.sleep(5);
+    if (job.item?.path && job.digest === view.digest && Date.now() < job.until) return job.item;
+  }
+  if (view.closed) return;
+  if (view.source == null) return load(view.path, view.on);
+  // Skip staging and cleaning a temporary file on a normal local open.
+  // If the disk changed since the editor read it, render its snapshot.
+  if (view.fromDisk) {
+    const item = await load(view.path, null, view.digest);
+    if (!item.changed || view.closed) return item;
+  }
+  return withInput(view.source, file => load(file, null));
 }
 
 function button(t, id, label, hint, click, active = false) {
@@ -34,6 +82,14 @@ export class ImagePreview {
     this.path = path;
     this.on = on;
     this.source = source;
+    this.fromDisk = source != null && !on && options?.fromDisk;
+    this.digest = source == null ? null : digestOf(source);
+    this.key = imageKey(path, on, this.digest);
+    this.item = recent.get(this.key);
+    // A replacement usually occupies the same pane. Correct the estimate
+    // after layout if this copy actually opened in a different split.
+    this.width = lastViewport?.width;
+    this.height = lastViewport?.height;
     this.zoom = options?.zoom;
     this.light = options?.light;
     this.load(cx);
@@ -45,16 +101,26 @@ export class ImagePreview {
     if (this.loading) return;
     this.loading = true;
     cx.spawn(async cx => {
+      const previous = this.item;
       try {
-        // Use the editor snapshot even for an SSH tab. No second download,
-        // and a draft or an unsaved edit renders exactly as it appears in Source.
-        this.item = this.source == null ? await load(this.path, this.on)
-          : await withInput(this.source, file => load(file, null));
+        // An exact SVG hit needs no helper. For path hits, show the previous
+        // image immediately while we recheck the original on its machine.
+        if (this.digest && previous?.path) {
+          // The profile may live outside the home readable by fs/promises.
+          const cached = await readTextFile(appHome() + "/" + previous.path).catch(() => null);
+          if (cached || this.closed) return;
+        }
+        this.item = await prepare(this, cx);
       } catch {
         this.item = { error: "Cannot load image · Check Python 3 and the project connection" };
+      } finally {
+        this.loading = false;
       }
-      this.loading = false;
-      if (!this.closed) cx.notify();
+      if (this.closed) return;
+      recent.delete(this.key);
+      if (this.item.path) recent.set(this.key, this.item);
+      if (recent.size > 128) recent.delete(recent.keys().next().value);
+      if (this.digest || !this.item.path || this.item.path !== previous?.path || this.item.bytes !== previous?.bytes) cx.notify();
     });
   }
 
@@ -92,8 +158,11 @@ export class ImagePreview {
     const frame = v_flex().id(this.id).flex_1().min_h(0).relative().overflow_hidden()
       .on_size_change((size, cx) => {
         const z = settings().zoom || 1;
-        this.width = size.width / z;
-        this.height = size.height / z;
+        const width = size.width / z, height = size.height / z;
+        if (!width || !height || (width === this.width && height === this.height)) return;
+        lastViewport = { width, height };
+        this.width = width;
+        this.height = height;
         cx.notify();
       });
     if (!this.item?.path) {
