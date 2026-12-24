@@ -18,6 +18,8 @@ function sourceRowHeight({ font_size, zoom = 1 }) {
 const MARK_WIDTH = 12;
 // Keep the caret clear of both overlaid scrollbars.
 const SCROLL_MARGIN = 12;
+// Allow a short diagonal crossing from a symbol into its documentation.
+const HOVER_CROSSING_MS = 90;
 // Measure a long sample so rounding its bounds costs very little per cell.
 const CELL_SAMPLE = "0".repeat(512);
 // The same pane can replace its preview without resizing the scroll target.
@@ -495,8 +497,8 @@ export class SourcePreview {
 
   dismiss(cx) {
     this.delay?.cancel(); this.delay = null;
-    this.hoverWatch?.cancel(); this.hoverWatch = null;
-    this.active = null; this.inCard = false;
+    this.card?.exit?.cancel();
+    this.active = null;
     if (this.card) { this.card = null; cx?.notify(); }
   }
 
@@ -513,12 +515,16 @@ export class SourcePreview {
     this.scroll.release();
   }
 
-  hover(row, token, cx, delay = 280) {
-    const key = row + "/" + token[0];
-    if (this.closed || this.references || !this.owner.languageReady || this.owner.languageError || this.owner.completion?.items || this.active?.key === key) return;
-    this.dismiss(cx);
-    const active = this.active = { key, row, start: token[0], end: token[1] };
-    this.delay = cx.timer.after(delay, cx => {
+  hover(hit, cx) {
+    const row = hit?.row, token = hit && this.symbolAt(row, hit.offset);
+    const key = token ? row + "/" + token[0] : null;
+    if (this.closed || key === (this.hot?.key ?? null)) return;
+    this.dismiss();
+    this.hot = token ? { key, row, start: token[0], end: token[1] } : null;
+    cx.notify();
+    if (!token || this.references || !this.owner.languageReady || this.owner.languageError || this.owner.completion?.items) return;
+    const active = this.active = this.hot;
+    this.delay = cx.timer.after(280, cx => {
       this.delay = null;
       cx.spawn(async cx => {
         const source = this.source, configKey = this.configKey;
@@ -534,21 +540,16 @@ export class SourcePreview {
           this.cache.set(key, blocks);
         }
         if (this.active === active && blocks.length && !this.owner.plain) {
-          const card = this.card = { ...active, blocks };
-          // Native Markdown and the scrollbar can consume pointer events. The
-          // visible card uses the window pointer regardless of the hit target.
-          this.hoverWatch = cx.timer.every(75, cx => this.trackCard(card, cx));
+          this.card = { ...active, blocks };
           cx.notify();
         }
       });
     });
   }
 
-  cardContains(point) {
+  cardContains(x, y) {
     const card = this.card, box = card?.box;
-    if (!box || !this.viewOrigin) return false;
-    const zoom = settings().zoom || 1;
-    const x = (point.x - this.viewOrigin.x) / zoom, y = (point.y - this.viewOrigin.y) / zoom;
+    if (!box) return false;
     const height = Math.min(card.measuredHeight ?? box.height, box.height);
     // Include the rounding seam between the source row and the popup.
     return x >= box.x && x <= box.x + box.width && (box.above
@@ -556,40 +557,36 @@ export class SourcePreview {
       : y >= box.edge - 2 && y <= box.edge + height);
   }
 
-  trackCard(card, cx) {
-    if (this.card !== card || !this.viewOrigin || !card.box) return;
-    const p = globalThis.window.mouse_position(), zoom = settings().zoom || 1;
-    this.inCard = card.hovered || this.cardContains(p);
-    const x = (p.x - this.viewOrigin.x) / zoom, y = (p.y - this.viewOrigin.y) / zoom;
-    if (this.inCard) { card.exit = null; return; }
-    const scroll = this.scroll.offset();
-    let row, token;
-    if (x >= 0 && x < this.viewSize.width && y >= 0 && y < this.viewSize.height &&
-        y + scroll.y < this.rowTop(this.lines.length) && !this.inPeek(y + scroll.y)) {
-      const hit = this.pointAt(x + scroll.x, y + scroll.y, false);
-      row = hit.row;
-      if (row === card.row && hit.offset >= card.start && hit.offset < card.end) {
-        card.exit = null; return;
-      }
-      token = this.symbolAt(row, hit.offset);
-    }
-    // A diagonal path to the popup can cross other names on the same line.
-    // Change the target only after the pointer settles there.
-    const key = token ? row + "/" + token[0] : null;
-    if (!card.exit || key !== card.exit.key || (row === card.row && (card.exit.x !== x || card.exit.y !== y))) {
-      card.exit = { key, x, y, since: Date.now() };
-    } else if (Date.now() - card.exit.since >= 300) {
-      this.dismiss(cx);
-      this.hot = token ? { key, row, start: token[0], end: token[1] } : null;
-      if (token) this.hover(row, token, cx, 0);
-    }
+  hoverHit(left, top) {
+    // Unlike caret placement, hovering below the file must not snap to its last line.
+    if (top >= this.rowTop(this.lines.length) || this.inPeek(top)) return null;
+    return this.pointAt(left, top, false);
   }
 
-  unhover(cx) {
-    if (this.card || !this.hot) return;
-    this.hot = null;
-    this.dismiss(cx);
-    cx.notify();
+  // Window moves also reach us over native Markdown, scrollbars and other panes.
+  trackCard(e, cx) {
+    const { card, zoom, viewSize: view } = this;
+    const x = e.local_position.x / zoom, y = e.local_position.y / zoom;
+    const inside = this.cardContains(x, y);
+    let hit = null;
+    if (!inside && !e.pressed_button && view && x >= 0 && x < view.width && y >= 0 && y < view.height) {
+      const scroll = this.scroll.offset();
+      hit = this.hoverHit(x + scroll.x, y + scroll.y);
+    }
+    if (inside || (hit?.row === card.row && hit.offset >= card.start && hit.offset < card.end)) {
+      card.exit?.cancel(); card.exit = null;
+      return;
+    }
+    // Only the strip between the name and the popup needs grace. Crossing
+    // more names changes the next target without extending the deadline.
+    if (hit?.row === card.row && card.box && x >= card.box.x && x <= card.box.x + card.box.width) {
+      card.next = hit;
+      card.exit ??= cx.timer.after(HOVER_CROSSING_MS, cx => {
+        if (this.card === card) this.hover(card.next, cx);
+      });
+      return;
+    }
+    this.hover(hit, cx);
   }
 
   // Rows have no hit boxes of their own. The content maps the pointer onto
@@ -665,22 +662,13 @@ export class SourcePreview {
   }
 
   pointerMove(e, cx) {
-    const scroll = this.scroll.offset(), zoom = settings().zoom || 1;
-    this.viewOrigin = { x: e.bounds.x + scroll.x * zoom, y: e.bounds.y + scroll.y * zoom };
     if (this.drag && e.pressed_button === "left") {
       const { row, offset } = this.point(e), next = this.lineStart(row) + offset;
       if (next !== this.end) { this.end = next; this.select(cx); this.dismiss(cx); cx.notify(); }
       return;
     }
     if (this.card || this.owner.editorMenu || e.pressed_button) return;
-    const { row, offset } = this.point(e, false);
-    const symbol = this.inPeek(e.local_position.y / zoom) ? null : this.symbolAt(row, offset);
-    const key = symbol ? row + "/" + symbol[0] : null;
-    if (key === (this.hot?.key ?? null)) return;
-    this.hot = symbol ? { key, row, start: symbol[0], end: symbol[1] } : null;
-    if (symbol) this.hover(row, symbol, cx);
-    else this.dismiss(cx);
-    cx.notify();
+    this.hover(this.hoverHit(e.local_position.x / this.zoom, e.local_position.y / this.zoom), cx);
   }
 
   pointerUp(e, cx) {
@@ -851,7 +839,10 @@ export class SourcePreview {
         // The pane can keep the same size when navigation replaces the preview.
         if (h !== this.owner.previewHeight) { this.owner.previewHeight = h; this.syncScroll(cx); cx.notify(); }
       })
-      .on_window_mouse_move((e,cx)=>{ if (e.pressed_button === "left") this.syncScroll(cx, true); })
+      .on_window_mouse_move((e, cx) => {
+        if (this.card) this.trackCard(e, cx);
+        if (e.pressed_button === "left") this.syncScroll(cx, true);
+      })
       .on_window_mouse_up("left", (_e, cx) => {
         if (this.drag) {
           this.drag = false;
@@ -868,7 +859,6 @@ export class SourcePreview {
         .child(editor.size_full()))
       .child(h_flex().id("source-lines").absolute().inset_0().items_start().overflow_scroll()
         .bg(colors.background).font_family(font.font_family).text_size(this.size).track_scroll(this.scroll)
-        .on_hover((over, cx) => { if (!over) this.unhover(cx); })
         // Shape the prefix in the code font. The target includes the gutter
         // so returning to the start of a line brings its number back into view.
         .child(div().flex_none().h(0).whitespace_nowrap().invisible().child(position.prefix))
@@ -878,12 +868,16 @@ export class SourcePreview {
             .on_size_change((_size, cx) => this.finishJump(jump, cx))))
         .child(v_flex().id("source-content").absolute().top(0).left(0).min_w_full().pl(gutter).pb(SCROLL_MARGIN)
           .whitespace_nowrap().text_color(colors.foreground).cursor_text()
+          .on_hover((over, cx) => { if (!over && !this.card) this.hover(null, cx); })
           .on_mouse_down("left", (e, cx) => this.pointerDown(e, cx))
           .on_mouse_move((e, cx) => this.pointerMove(e, cx))
           .on_mouse_up("left", (e, cx) => this.pointerUp(e, cx))
           .on_scroll_wheel((e, cx) => {
-            if (this.cardContains(e.position)) {
-              cx.stop_propagation(); return;
+            if (this.card && e.local_position) {
+              const scroll = this.scroll.offset();
+              if (this.cardContains(e.local_position.x / this.zoom - scroll.x, e.local_position.y / this.zoom - scroll.y)) {
+                cx.stop_propagation(); return;
+              }
             }
             this.owner.completion?.dismiss(cx); this.dismiss(cx); this.syncScroll(cx, true);
           })

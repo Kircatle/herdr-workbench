@@ -145,7 +145,6 @@ export function hoverPopup(preview, colors, theme, font) {
     .on_scroll_wheel((_event, cx) => cx.stop_propagation())
     .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
     .on_mouse_up("left", (_event, cx) => cx.stop_propagation())
-    .on_hover(over => { card.hovered = over; if (over) card.exit = null; })
     .on_size_change(size => { card.measuredHeight = size.height / (font.zoom || 1); })
     .child(v_flex().id("symbol-documentation-scroll-" + key).max_h(Math.max(1, height - 2)).min_h(0)
       .overflow_y_scroll().py(4).text_size(font.font_size).text_color(theme.foreground)
