@@ -197,6 +197,22 @@ export function complete(service, pos, buffer, context) {
   return service.query({ mode: "completion", ...pos, text: buffer, context });
 }
 
+// Herdr's GUI can have a shorter PATH than the login shell.
+const nodeLauncher = 'import os,sys,shutil; from pathlib import Path; nodes=sorted((Path.home()/".nvm/versions/node").glob("*/bin/node"),key=lambda p:p.stat().st_mtime,reverse=True); node=shutil.which("node") or (str(nodes[0]) if nodes else "node"); os.execvp(node,[node,*sys.argv[1:]])';
+
+export async function renderMermaid(payload, local, ranges) {
+  const folder = appHome() + "/mods/markdown-editor";
+  const args = ["-IB", "-c", nodeLauncher, folder + "/mermaid.cjs"];
+  // A clean local file needs no private buffer transfer. The helper checks
+  // each range against the open buffer's digest before rendering anything.
+  if (local) {
+    const query = JSON.stringify({ dark: payload.dark, ranges });
+    const result = await analyze([...args, local, query], folder, null, 22000);
+    if (result) return result;
+  }
+  return analyze(args, folder, null, 22000, JSON.stringify(payload));
+}
+
 export async function grammarTokens(root, on, path, source, dark, dirty, server) {
   // The stock ignore grammar paints globs as plain text. Keep the local
   // pattern colors instead of launching Node and losing them a frame later.
@@ -213,9 +229,7 @@ export async function grammarTokens(root, on, path, source, dark, dirty, server)
   } else if (py) {
     args = [folder + "/python_colors.py", file, server?.pythonProject ?? root, size];
   } else {
-    // Herdr's GUI can have a shorter PATH than the login shell.
-    const launcher = 'import os,sys,shutil; from pathlib import Path; nodes=sorted((Path.home()/".nvm/versions/node").glob("*/bin/node"),key=lambda p:p.stat().st_mtime,reverse=True); node=shutil.which("node") or (str(nodes[0]) if nodes else "node"); os.execvp(node,[node,*sys.argv[1:]])';
-    args = ["-c", launcher, folder + "/textmate.cjs", file, size, dark ? "dark" : "light"];
+    args = ["-c", nodeLauncher, folder + "/textmate.cjs", file, size, dark ? "dark" : "light"];
     // The grammars live with the desktop app. A remote file is already in the editor buffer.
     if (on) return analyze(["-IB", ...args, "--buffer"], folder, null, 12000, source);
   }

@@ -103,14 +103,21 @@ function images(line) {
   return runs;
 }
 
-export function parseDocument(source, fencedTokens) {
-  let start = 0, fence, lexer;
+export function parseDocument(source, fencedTokens, standalone = false) {
+  let start = 0, fence, lexer, opener;
   const textLines = source.split("\n");
   const lines = textLines.map(text => {
     const line = span(text, start);
     start = line.end + 1;
     return line;
   });
+  // Keep the individual lines for hit testing, scroll targets and native
+  // editing. They share one preview when the caret is outside the diagram.
+  if (standalone) {
+    const diagram = { start: 0, end: source.length, at: 0, text: source };
+    const tokens = fencedTokens?.("mermaid", textLines);
+    return lines.map(line => ({ ...line, type: "code", diagram, tokens: tokens?.next().value }));
+  }
   const blocks = [];
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
@@ -119,12 +126,19 @@ export function parseDocument(source, fencedTokens) {
       if (mark && mark[1].startsWith(fence) && !mark[2].trim()) {
         fence = null;
         line.type = "close";
+        const first = lines[opener];
+        if (/^(?:mermaid|mmd)(?:\s|$)/i.test(first.lang)) {
+          const at = first.end + 1;
+          const diagram = { start: first.start, end: line.end, at, text: source.slice(at, line.start) };
+          for (let j = opener; j <= i; j++) lines[j].diagram = diagram;
+        }
       } else {
         line.type = "code";
         line.tokens = lexer?.next().value;
       }
     } else if (mark) {
       fence = mark[1];
+      opener = i;
       line.type = "open";
       line.lang = mark[2].trim();
       lexer = fencedTokens?.(line.lang, textLines, i + 1);

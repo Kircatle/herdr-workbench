@@ -41,6 +41,21 @@ Inline image links such as `![Map](images/route.png)` resolve relative to the do
 
 A Python 3 helper reads images in batches locally or runs Python 3 via `hc exec` on the project machine for remote files. It stores copies in `cache/markdown-editor` under the local Herdr profile. Images are limited to 8 MiB and 32 megapixels. Embedded HTML appears as text. The renderer treats `.mdx` as Markdown and never runs JSX.
 
+### Mermaid diagrams
+
+Open a `.mmd` or `.mermaid` file to see its diagram. In Markdown, wrap the diagram in a fenced block like this one.
+
+````markdown
+```mermaid
+flowchart LR
+  Draft --> Review --> Published
+```
+````
+
+Click a diagram or **Edit** to change the code. Press **Esc** or move to another paragraph to redraw it. **Source** opens the entire file. In standalone files **Diagram** returns to the preview. For wide diagrams use **1:1** to scroll horizontally and **Fit** to see the full width. A syntax error leaves the code visible for correction.
+
+The editor runs the bundled Mermaid 13 library locally using Python 3 and Node.js 20+. It works offline without a browser, including for documents opened over SSH. Herdr displays static SVGs cached by content and theme in `cache/markdown-editor/mermaid` under the local profile. Each diagram can contain up to 50,000 characters.
+
 ## Terminal links
 
 **Cmd+click** a path in a terminal or agent reply (**Ctrl+click** on Linux and Windows). Workbench opens a pinned editor tab and moves the cursor to the indicated position. If that file is already open in the space, the editor uses its existing tab and keeps unsaved edits.

@@ -4,10 +4,12 @@ import { checking, settings, nextCommand, run, theme, window } from "herdr";
 import { formatEdit } from "./format.js";
 import { parseDocument, tableEdit, cellAt, blockAt, wordAt, fragments, linkTarget, headingIndex } from "./document.js";
 import { Media } from "./media.js";
+import { Diagrams } from "./diagrams.js";
 
 // Herdr loads the layout's mods in one JS runtime. Register the view factory
 // only while mounted. File contents and native handles stay in their own tab.
 const slot = Symbol.for("herdr.files-code.markdown");
+const isDiagram = path => /\.(?:mmd|mermaid)$/i.test(path);
 
 export default class MarkdownEditor extends View {
   init(_props, cx) {
@@ -24,7 +26,8 @@ export default class MarkdownEditor extends View {
     cx.bind_keys([["escape", "done"], [mod + "-a", "all"], [mod + "-b", "bold"], [mod + "-i", "italic"]]
       .map(([keystroke, name]) => ({ keystroke, action: "markdown_" + name, context: "MarkdownEdit > Input" })));
     this.provider = globalThis[slot] = {
-      supports: path => /\.(?:md|markdown|mdown|mkd|mkdn|mdx)$/i.test(path),
+      supports: path => isDiagram(path) || /\.(?:md|markdown|mdown|mkd|mkdn|mdx)$/i.test(path),
+      label: path => isDiagram(path) ? "Diagram" : "Markdown",
       create: (edit, cx, focus, options) => new MarkdownView(edit, cx, focus, options),
     };
     cx.spawn(async () => {
@@ -65,6 +68,8 @@ export class MarkdownView {
     this.scroll = ScrollHandle.new();
     this.columns = ScrollHandle.new();
     this.media = new Media(path, on);
+    this.standalone = isDiagram(path);
+    this.diagrams = new Diagrams(options.renderMermaid, edit);
     this.update(state.value(), cx);
   }
 
@@ -73,7 +78,9 @@ export class MarkdownView {
     this.source = source;
     this.press = this.firstClick = null;
     this.keepTask = false;
-    this.blocks = parseDocument(source, this.options.fencedTokens);
+    this.blocks = parseDocument(source, this.options.fencedTokens, this.standalone);
+    // Start during file loading so cached diagrams are ready for first paint.
+    if (!this.active) this.diagrams.update(this.blocks, null, settings().dark, cx);
     this.media.update(this.blocks, cx);
     if (this.active) this.reveal();
   }
@@ -83,6 +90,7 @@ export class MarkdownView {
     this.edgeTimer?.cancel();
     this.flashTimer?.cancel();
     this.media.close();
+    this.diagrams.close();
     this.scroll.release();
     this.columns.release();
   }
@@ -90,6 +98,7 @@ export class MarkdownView {
   finish(cx) {
     if (this.closed || !this.active) return;
     this.active = false;
+    this.diagrams.update(this.blocks, null, settings().dark, cx);
     this.press = this.firstClick = this.highlight = null;
     this.edgeTimer?.cancel();
     const { start, end } = this.state.selected_range();
@@ -155,7 +164,7 @@ export class MarkdownView {
   }
 
   format(action, cx) {
-    if (!this.active || this.closed) return;
+    if (!this.active || this.closed || this.blocks[blockAt(this.blocks, this.state.selected_range().start)].diagram) return;
     this.edit(formatEdit(this.source, this.state.selected_range(), action), cx);
   }
 
@@ -290,7 +299,8 @@ export class MarkdownView {
 
   toolbar(t, source) {
     const range = this.state.selected_range();
-    const selected = this.active && range.start !== range.end && !source.slice(range.start, range.end).includes("\n");
+    const selected = this.active && range.start !== range.end && !this.blocks[blockAt(this.blocks, range.start)].diagram
+      && !source.slice(range.start, range.end).includes("\n");
     const task = selected && formatEdit(source, range, "task");
     return h_flex().flex_1().min_w(0).items_center().gap(2).overflow_hidden()
       .when(selected, bar => bar
@@ -307,7 +317,7 @@ export class MarkdownView {
       .child(button(t, "all", "Select all", "Select the whole document", cx => this.selectAll(cx)))
       .when(this.active, bar => bar.child(button(t, "done", "Done  Esc", "Return to reading (Esc)", cx => this.finish(cx))
         .text_color(t.accent)))
-      .when(!this.active, bar => bar
+      .when(!this.active && !this.standalone, bar => bar
         .child(button(t, "smaller", "A−", "Smaller text", cx => { this.size = Math.max(12, this.size - 2); cx.notify(); }))
         .child(button(t, "larger", "A+", "Larger text", cx => { this.size = Math.min(26, this.size + 2); cx.notify(); })));
   }
@@ -450,8 +460,42 @@ export class MarkdownView {
           .child(div().absolute().left(current.col * cellWidth).w(cellWidth).h(1))));
   }
 
-  block(block, t, active, current) {
-    const wrap = v_flex().w_full().max_w(760).flex_none()
+  diagram(block, t) {
+    const d = block.diagram, media = this.diagrams.items.get(d.text);
+    const id = "diagram-" + d.start;
+    const expand = this.expanded === d.start;
+    const wide = media?.width > this.width;
+    const frame = v_flex().w_full().flex_none().gap(4).pb(8)
+      .when(covers(this.highlight, d), el => el.bg(t.selection))
+      .child(h_flex().items_center().gap(3).h(25)
+        .child(div().text_size(12).text_color(t.muted).child("Mermaid"))
+        .when(!media, row => row.child(div().text_size(12).text_color(t.muted).child(" · Rendering…")))
+        .child(div().flex_1())
+        .when(wide, row => row.child(button(t, id + "-size", expand ? "Fit" : "1:1", "Toggle original size",
+          cx => { this.expanded = expand ? null : d.start; cx.notify(); })))
+        .child(button(t, id + "-edit", "Edit", "Edit diagram source", cx => {
+          if (!this.standalone && !d.text) {
+            this.edit({ from: d.at, to: d.at, text: "\n", start: d.at, end: d.at }, cx);
+          } else this.select(d.at, d.at, cx);
+        })));
+    if (media?.error) return frame.pb(0).child(div().text_size(13).text_color(t.ansi1).child(media.error))
+      .when(this.standalone, el => el.child(this.raw(block, this.width - 24, t, false).px(12).bg(t.hover)));
+    if (!media) return frame;
+    const width = expand ? media.width : Math.min(media.width, this.width);
+    const picture = image(media.path).w(width).h(width * media.height / media.width).flex_none();
+    const view = this.pointer(v_flex().w(width).flex_none().child(picture), block, () => d.at);
+    return frame.child(h_flex().id(id).w_full()
+      .when(wide && expand, row => row.overflow_x_scrollbar())
+      .when(!wide || !expand, row => row.justify_center()).child(view));
+  }
+
+  block(block, t, active, current, editing) {
+    if (block.diagram && block.diagram !== editing) {
+      if (block.start === block.diagram.start) return this.diagram(block, t).max_w(this.width);
+      // Keep one scroll target per line as the preview opens and closes.
+      if (!this.diagrams.items.get(block.diagram.text)?.error) return div().h(0).flex_none();
+    }
+    const wrap = v_flex().w_full().max_w(this.width).flex_none()
       .when(this.flash === block || (covers(this.highlight, block) && block.type !== "table"), el => el.bg(t.selection));
     if (block.type === "table") return wrap.child(this.table(block, t, current));
     if (block.type === "code") return wrap.px(12).bg(t.hover)
@@ -475,13 +519,15 @@ export class MarkdownView {
     return wrap.child(this.content(block, this.width, t));
   }
 
-  render(source, editor, t) {
+  render(source, editor, t, cx) {
     const { start, end } = this.range = this.state.selected_range();
     const p = this.press;
     this.highlight = p?.tail != null ? { start: Math.min(p.anchor, p.tail), end: Math.max(p.anchor, p.tail) }
       : this.active ? this.range : null;
     const block = this.active && this.blocks[blockAt(this.blocks, start)];
     const active = block && end <= block.end ? block : null;
+    const editing = block?.diagram && end <= block.diagram.end ? block.diagram : null;
+    this.diagrams.update(this.blocks, editing, settings().dark, cx);
     const current = active?.type === "table" && cellAt(active, start);
     const cell = current && end <= current.cell.right ? current : null;
     this.zoom = settings().zoom || 1;
@@ -514,7 +560,7 @@ export class MarkdownView {
     // editing and undo. The page owns all visible hit targets and scrolling.
     return div().id("markdown-page").relative().flex_1().min_h(0).overflow_hidden()
       .on_size_change((size, cx) => {
-        const width = clamp(Math.floor(size.width / this.zoom - 48), 60, 760);
+        const width = clamp(Math.floor(size.width / this.zoom - 48), 60, this.standalone ? 1624 : 760);
         if (width !== this.width) { this.width = width; cx.notify(); }
       })
       .on_window_mouse_move((e, cx) => this.dragEdge(e, cx))
@@ -524,16 +570,16 @@ export class MarkdownView {
         .on_mouse_down("left", (_e, cx) => { if (!this.press) this.finish(cx); })
         .items_center().bg(t.background).text_size(this.size).px(24).py(22)
         .children(this.blocks.map(item => {
-          const block = this.block(item, t, active === item, cell);
+          const block = this.block(item, t, active === item, cell, editing);
           if (this.flash !== item) return block;
           // Include the start of the section in the scroll target without
           // changing the spacing between the heading and the following text.
           const space = Math.min(240, (this.scroll.viewport_size().height || 400) / 2);
           return v_flex().w_full().max_w(760).flex_none().pb(space).mb(-space).child(block);
         }))
-        .child(h_flex().w_full().max_w(760).flex_none().mt(12)
+        .when(!this.standalone, page => page.child(h_flex().w_full().max_w(760).flex_none().mt(12)
           .child(button(t, "append", source ? "+ Paragraph" : "Start writing…",
-            "Add a paragraph at the end", cx => this.append(cx)))))
+            "Add a paragraph at the end", cx => this.append(cx))))))
       .child(div().id("markdown-cell").absolute().top(0).left(0).invisible().whitespace_nowrap()
         .font_family(settings().font_family).text_size(this.size).child("0".repeat(64))
         .on_size_change((size, cx) => {

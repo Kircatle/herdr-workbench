@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { functionsFrom, view } from "./mod-view.mjs";
 
 const mod = file => new URL("../packages/editor/mods/" + file, import.meta.url);
@@ -9,11 +10,15 @@ const document = functionsFrom(mod("markdown-editor/document.js"), {}, [
 ]);
 const syntax = functionsFrom(mod("files-code/syntax.js"), {}, ["fencedTokens", "sourceColors"]);
 const { Media } = functionsFrom(mod("markdown-editor/media.js"), {}, ["Media"]);
+const diagramModule = readTextFile => functionsFrom(mod("markdown-editor/diagrams.js"),
+  { createHash, readTextFile, appHome: () => "/profile" }, ["Diagrams", "keyFor"]);
+const { Diagrams } = diagramModule(async () => null);
 
 function workspace(path, text) {
   const globalThis = {}, history = [];
   const cx = { notify() {}, spawn() {}, bind_keys() {}, timer: { after: () => ({ cancel() {} }) } };
-  const host = { globalThis, ...document, ...syntax, formatEdit, Media, checking: () => false, window: () => ({ platform: "macos" }),
+  const host = { globalThis, ...document, ...syntax, formatEdit, Media, Diagrams, renderMermaid() {},
+    checking: () => false, settings: () => ({ dark: true }), window: () => ({ platform: "macos" }),
     ScrollHandle: { new: () => ({ release() {}, scroll_to_item() {} }) } };
   const provider = view(mod("markdown-editor/main.js"), host);
   const files = view(mod("files-code/main.js"), host);
@@ -28,7 +33,7 @@ function workspace(path, text) {
       this.range = { start: start + value.length, end: start + value.length };
     },
   };
-  Object.assign(files, { file: path, edit: { state }, handle: { focus: () => state.blur() },
+  Object.assign(files, { file: path, edit: { path, state }, handle: { focus: () => state.blur() },
     rich: { dismiss() {}, clearPeek() {}, followSelection() {}, reveal() {} } });
   const select = word => {
     const start = text.indexOf(word);
@@ -39,19 +44,19 @@ function workspace(path, text) {
   return { files, state, cx, provider, select, history };
 }
 
-test("the optional provider enables only Markdown document tabs and works across reloads", () => {
+test("the optional provider enables Markdown and Mermaid document tabs and works across reloads", () => {
   const { files, state, provider, cx } = workspace("README.MD", "# Title");
   files.toggleMarkdown(cx);
   assert.ok(!files.markdown);
   provider.init({}, cx);
-  for (const path of ["readme.MARKDOWN", "notes.md", "Notes.mdown", "README.MDX"]) {
+  for (const path of ["readme.MARKDOWN", "notes.md", "Notes.mdown", "README.MDX", "map.MMD", "map.mermaid"]) {
     files.file = path;
     files.toggleMarkdown(cx);
     assert.equal(files.markdown.state, state);
     files.toggleMarkdown(cx);
     assert.ok(state.focused);
   }
-  for (const path of ["x.md.js", "folder.md/README", "test.py"]) {
+  for (const path of ["x.md.js", "folder.md/README", "map.mmd.txt", "test.py"]) {
     files.file = path;
     files.toggleMarkdown(cx);
     assert.ok(!files.markdown);
@@ -378,7 +383,7 @@ test("clicking a checkbox changes only its marker without requiring a selection"
 
 test("ordinary Markdown opens rendered and refresh preserves both zoom and the explicit Source choice", () => {
   const globalThis = {};
-  const host = { globalThis, ...syntax, ...document, formatEdit, Media, checking: () => false,
+  const host = { globalThis, ...syntax, ...document, formatEdit, Media, Diagrams, renderMermaid() {}, checking: () => false,
     window: () => ({ platform: "macos" }), settings: () => ({}), shared: () => ({}),
     readDraft: () => null, absolute: (dir, file) => dir + "/" + file,
     ScrollHandle: { new: () => ({ release() {}, scroll_to_item() {} }) },
@@ -419,6 +424,11 @@ test("ordinary Markdown opens rendered and refresh preserves both zoom and the e
   assert.ok(!files.markdown);
   open("README.markdown");
   assert.equal(files.markdown.size, 16);
+  for (const file of ["standalone.mmd", "diagram.mermaid"]) {
+    open(file);
+    assert.equal(files.markdown.standalone, true);
+    assert.equal(files.markdown.blocks[0].diagram.text, "# text");
+  }
 });
 
 test("Esc dismisses the active cell, cancels delayed mouse-up and keeps edits in Markdown", () => {
@@ -457,4 +467,155 @@ test("code uses the file lexer through edits, multi-line comments, wrapped rows 
   assert.equal(text(parts.filter(p => p.selected)), "nst a ");
   assert.equal(text(parts.filter(p => p.kind === "keyword")), "const");
   assert.notEqual(syntax.sourceColors("#101010").keyword, syntax.sourceColors("#fafafa").keyword);
+});
+
+test("closed Mermaid fences group only their own lines and keep the editor offsets", () => {
+  const diagram = "flowchart LR\n  A[🛶] --> B\n";
+  const source = "🔍\n```Mermaid\n" + diagram + "```\ntext\n~~~mmd\n" + diagram + "~~~~\n";
+  const blocks = document.parseDocument(source);
+  for (const i of [1, 6]) {
+    const d = blocks[i].diagram;
+    assert.equal(d.text, diagram);
+    assert.equal(d.at, source.indexOf(diagram, d.start));
+    assert.equal(d.end, blocks[i + 3].end);
+    assert.equal(document.blockAt(blocks, d.at), i + 1);
+    assert.ok(blocks.slice(i, i + 4).every(line => line.diagram === d));
+    assert.equal(blocks[i + 4].diagram, undefined);
+  }
+  for (const raw of ["```mermaid\n" + diagram, "```mermaidx\n" + diagram + "```",
+    "~~~~md\n```mermaid\n" + diagram + "```\n~~~~"]) {
+    assert.ok(document.parseDocument(raw).every(line => !line.diagram));
+  }
+});
+
+test("editing a diagram and returning to the preview uses the original source and undo state", () => {
+  const raw = "flowchart LR\n A --> B\n";
+  for (const path of ["doc.md", "doc.mmd", "doc.MERMAID"]) {
+    const standalone = path !== "doc.md";
+    const text = standalone ? raw : "Intro\n```mermaid\n" + raw + "```\nEnd";
+    const { provider, files, cx, state, history, select } = workspace(path, text);
+    provider.init({}, cx);
+    files.toggleMarkdown(cx);
+    const page = files.markdown;
+    assert.equal(page.standalone, standalone);
+    const first = page.blocks[standalone ? 0 : 1];
+    page.press = { run: first, pos: first.diagram.at, count: 1 };
+    page.releasePointer(cx);
+    assert.ok(page.active && state.focused);
+    assert.equal(state.range.start, text.indexOf(raw));
+    select("B");
+    state.replace("Готово");
+    page.update(state.value(), cx);
+    page.finish(cx);
+    assert.equal(page.blocks[standalone ? 0 : 1].diagram.text, raw.replace("B", "Готово"));
+    assert.ok(!page.active);
+    files.toggleMarkdown(cx);
+    assert.equal(state.value(), text.replace("B", "Готово"));
+    assert.deepEqual(history, [text]);
+  }
+});
+
+test("diagrams are batched once per theme and ignore obsolete results", async () => {
+  const jobs = [], requests = [];
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  const cx = { spawn(fn) { jobs.push(fn(cx)); }, notify() {}, timer: { after() {} } };
+  const diagrams = new Diagrams(payload => new Promise(resolve => requests.push({ ...payload, resolve })));
+  const doc = code => document.parseDocument("~~~mermaid\n" + code + "\n~~~\n" +
+    "~~~mermaid\n" + code + "\n~~~\n~~~mermaid\nbroken\n~~~");
+  const a = doc("first"), b = doc("second");
+  diagrams.update(a, null, true, cx);
+  await tick();
+  assert.deepEqual([...requests[0].sources], ["first\n", "broken\n"]);
+  diagrams.update(b, b[0].diagram, true, cx);
+  // The second copy is also changing. Only the active diagram remains.
+  const single = b.slice(0, 3);
+  diagrams.update(single, single[0].diagram, true, cx);
+  requests[0].resolve([{ path: "stale" }, { error: "Syntax" }]);
+  await jobs.shift();
+  assert.equal(diagrams.items.size, 0);
+  assert.equal(requests.length, 1);
+  diagrams.update(single, null, true, cx);
+  await tick();
+  assert.deepEqual([...requests[1].sources], ["second\n"]);
+  diagrams.update(single, null, false, cx);
+  requests[1].resolve([{ path: "dark" }]);
+  await jobs.shift();
+  await tick();
+  assert.equal(diagrams.items.size, 0);
+  assert.equal(requests[2].dark, false);
+  requests[2].resolve([{ path: "light" }]);
+  await jobs.shift();
+  diagrams.update(b, null, false, cx);
+  await tick();
+  assert.deepEqual([...requests[3].sources], ["broken\n"]);
+  requests[3].resolve([{ error: "Syntax" }]);
+  await jobs.shift();
+  assert.equal(diagrams.items.get("second\n").path, "light");
+  assert.equal(diagrams.items.get("broken\n").error, "Syntax");
+  diagrams.update(a, null, false, cx);
+  await tick();
+  diagrams.close();
+  requests[4].resolve([{ path: "too late" }]);
+  await jobs.shift();
+  assert.equal(diagrams.items.size, 0);
+});
+
+test("a warm Mermaid preview skips helper startup and reopens synchronously across views", async () => {
+  const calls = [], jobs = [];
+  const cx = { spawn(fn) { jobs.push(fn(cx)); }, notify() {} };
+  const { Diagrams } = diagramModule(async path => {
+    calls.push(path);
+    return '<svg width="240" height="100"></svg>';
+  });
+  const source = "flowchart LR\nА --> Б\n";
+  const blocks = document.parseDocument("~~~mermaid\n" + source + "~~~");
+  let renders = 0;
+  const page = new Diagrams(() => { renders++; });
+  page.update(blocks, null, true, cx);
+  await jobs.shift();
+  const key = createHash("sha256").update("13.0.0:1:true:" + source).digest("hex");
+  const path = "cache/markdown-editor/mermaid/" + key + ".svg";
+  assert.deepEqual(calls, ["/profile/" + path]);
+  assert.deepEqual({ ...page.items.get(source) }, { path, width: 240, height: 100 });
+  page.close();
+  const next = new Diagrams(() => { renders++; });
+  next.update(document.parseDocument(source, null, true), null, true, cx);
+  assert.equal(next.items.get(source)?.path, path);
+  assert.equal(jobs.length, 0);
+  assert.equal(renders, 0);
+});
+
+test("a typing pause prepares the current diagram once, and Esc never waits for the timer", async () => {
+  const jobs = [], calls = [], timers = new Set();
+  const cx = { spawn(fn) { jobs.push(fn(cx)); }, notify() {},
+    timer: { after(ms, fn) { timers.add(fn); return { cancel() { timers.delete(fn); } }; } } };
+  const { Diagrams } = diagramModule(async () => null);
+  const page = new Diagrams(({ sources }, path, ranges) => {
+    calls.push([sources[0], path, ranges[0][0]]);
+    return [{ path: "result.svg", width: 120, height: 66 }];
+  }, { path: "/project/local.mmd", dirty: true });
+  const edit = code => {
+    const blocks = document.parseDocument(code, null, true);
+    page.update(blocks, blocks[0].diagram, true, cx);
+    return blocks;
+  };
+  edit("a");
+  const b = edit("ab");
+  assert.equal(timers.size, 1);
+  assert.equal(jobs.length, 0);
+  for (const timer of timers) timer(cx);
+  page.update(b, null, true, cx);
+  await jobs.shift();
+  assert.equal(timers.size, 0);
+  assert.deepEqual(calls, [["ab", false, 0]]);
+  assert.equal(jobs.length, 0);
+  const c = edit("abc");
+  page.file.dirty = false;
+  page.update(c, null, true, cx);
+  assert.equal(timers.size, 0);
+  await jobs.shift();
+  assert.deepEqual(calls[1], ["abc", "/project/local.mmd", 0]);
+  edit("abcd");
+  page.close();
+  assert.equal(timers.size, 0);
 });

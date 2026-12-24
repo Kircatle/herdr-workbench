@@ -1,0 +1,5 @@
+Mermaid 13.0.0 (MIT)
+https://www.npmjs.com/package/mermaid/v/13.0.0
+Unmodified package/dist/mermaid.min.js from mermaid-13.0.0.tgz, compressed with gzip -n -9
+Uncompressed SHA-256 bf855332d909c8a5ec994c173e012110dea009ff1fc5d562cd736a76d4971bc5
+See LICENSE.txt and the third-party notices at the start of the bundle.

@@ -4,7 +4,7 @@
     {
       "title": "Markdown: Toggle Rendered View",
       "command": "markdown-editor.toggle",
-      "words": "preview edit read source"
+      "words": "preview edit read source mermaid diagram mmd"
     }
   ]
 }

@@ -71,7 +71,9 @@ def build_plan(profile, cursor, args):
         for src in folder.rglob("*"):
             if src.name.endswith(".test.mjs") or src.match("test_*.py"):
                 continue
-            if src.suffix in {".js", ".cjs", ".mjs", ".py", ".svg", ".json", ".txt"} and src.is_file():
+            if not src.is_file():
+                continue
+            if src.suffix in {".js", ".cjs", ".mjs", ".py", ".svg", ".json", ".txt"} or src.name == "mermaid.min.js.gz":
                 files[profile / "mods" / name / src.relative_to(folder)] = src.read_bytes()
     files[profile / LAYOUT] = usage_layout() if args.usage_online else (REPO / LAYOUT).read_bytes()
     keys = load(keys_path)

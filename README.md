@@ -50,6 +50,7 @@ The `code-files` layout puts them together: the Files panel on the left, the tab
 ![The files-code panel: a project tree with planner.py marked as modified, and the editor reviewing that change inline, with the committed line in red and the new lines in green.](docs/screenshots/mod-files-code.png)
 
 - **[Markdown](docs/editor.md#markdown).** Markdown opens in the formatted view with syntax highlighting in code blocks. Click a line to edit its Markdown, tick a task or edit a table cell. Add rows and columns directly above the table.
+- **[Mermaid](docs/editor.md#mermaid-diagrams).** Preview diagrams in Markdown and standalone `.mmd` or `.mermaid` files. Click to edit and press Esc to redraw. The bundled renderer runs locally with Node.js 20+ and needs no browser.
 - **[Terminal links](docs/editor.md#terminal-links).** Cmd+click a path such as `src/main.py:42:7` in an agent reply to open an editor tab at line 42, column 7. Use Ctrl+click on Linux and Windows.
 - **[Find and replace in a file](docs/editor.md#find-in-file)** searches the open buffer, including unsaved edits. Use the magnifier beside **Save**, **Cmd+F** or **Ctrl+F**. Expand the arrow to replace one match or all matches in a single undo step.
 - **Project Search.** Click the magnifier in **Files** to search the project shown in the tree. Click a match to select it in the editor. Expand **Replace** to preview changes before writing them. Press **Esc** in Search or click **×** in its header to clear the query and return to Files.

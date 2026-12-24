@@ -4,7 +4,7 @@ import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, Editor } from "gpui-base";
 import { spaces, panes, focused, exec, home, pickFolder, readTextFile, watchFolder, theme, settings, window, checking, nextCommand, props, run, shared, setShared } from "herdr";
 
-import { absolute, canResolve, cursorPosition, definition, grammarTokens, LanguageService, pythonProject } from "./navigation.js";
+import { absolute, canResolve, cursorPosition, definition, grammarTokens, LanguageService, pythonProject, renderMermaid } from "./navigation.js";
 
 import { languageOptions, pinnedServer, ServerPicker } from "./server-picker.js";
 import { FileEdit, diskText, editorText, readDraft } from "./edit.js";
@@ -1261,7 +1261,7 @@ export default class Files extends View {
 
   openMarkdown(cx, size) {
     this.markdown = markdownProvider().create(this.edit, cx, this.handle, {
-      fencedTokens, sourceColors,
+      fencedTokens, sourceColors, renderMermaid,
       openLink: (target, offset, cx) => {
         if (!target) {
           this.message = "Unsupported link";
@@ -1640,8 +1640,8 @@ export default class Files extends View {
         .when(!this.markdown, bar => bar.child(div().flex_1()))
         .when(Boolean(this.markdown || this.canRenderMarkdown()), bar => bar.child(div().id("markdown-mode").cursor_pointer()
           .flex_none().text_color(t.accent).text_size(12).px(8).py(3).rounded(4).hover(s => s.bg(t.hover))
-          .tooltip(this.markdown ? "Show Markdown source" : "Read and edit rendered Markdown")
-          .on_click((_e, cx) => this.toggleMarkdown(cx)).child(this.markdown ? "Source" : "Markdown")))
+          .tooltip(this.markdown ? "Show source" : "Show rendered view")
+          .on_click((_e, cx) => this.toggleMarkdown(cx)).child(this.markdown ? "Source" : markdownProvider().label(this.file))))
         .when(!this.markdown, bar => bar.child(div().id("source-mode").cursor_pointer()
           .text_color(t.muted).text_size(11).px(5).tooltip(this.plain ? "Show syntax colors" : "Show native editor and folding")
           .on_click((_e,cx)=>this.toggleSource(cx)).child(this.plain ? "Symbol view" : "Text view")))))
@@ -1650,7 +1650,7 @@ export default class Files extends View {
       .when(Boolean(this.message), el => el.child(div().px(12).py(2).text_size(11).text_color(t.muted).child(this.message ?? "")))
       .when(Boolean(this.completion?.notice), el => el.child(div().px(12).py(2).text_size(11)
         .text_color(t.muted).child(this.completion.notice)))
-      .when(Boolean(this.markdown), el => el.child(this.markdown.render(this.source, editor(), t)))
+      .when(Boolean(this.markdown), el => el.child(this.markdown.render(this.source, editor(), t, cx)))
       .when(Boolean(this.file && !this.markdown), el => el.child(this.edit
         ? (semantic ? this.rich.render(t, editor()) : v_flex().id("source-view").relative().flex_1().min_h(0)
           .on_size_change((size, cx) => {
