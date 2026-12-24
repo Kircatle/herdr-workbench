@@ -8,6 +8,7 @@
 
 ## Files panel
 
+- **Loading projects.** You can open files as soon as the root folder appears. Git marks follow as the scan finishes. Files keeps the last five trees in memory so you can return to an expanded folder while it checks for changes.
 - **Git marks.** Modified files show an amber **M**. Untracked files show a green **U**, which changes to **A** when you stage them. Deleted files show a red **D** and conflicts show a red **!**. Git-ignored names appear dimmed.
 - **Folders.** A colored name and a dot on the right show changes inside a folder, even when collapsed. Red takes priority over green, then amber. The tree keeps the VS Code icons and shows the current branch above the files.
 - **Preview or keep.** A click opens the file in a preview tab, in italics, which the next click reuses. Double-click it, start editing, or drag it to the tab bar to keep its tab. A file that is already open gets its tab selected instead.

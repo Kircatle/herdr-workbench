@@ -307,6 +307,7 @@ async function readDocument(path, on) {
 }
 
 const PER_FOLDER = 500, TOTAL = 5000;
+const RECENT_TREES = 5, FOLDER_BATCH = 4;
 
 function treeColor(mark, t, dark) {
   if (mark === "D" || mark === "!") return t.ansi1;
@@ -328,7 +329,42 @@ async function directory(path, on) {
     return JSON.parse(r.stdout);
   };
   if (!on && window()?.platform === "windows" && !settings()?.wsl) return windowsDirectory();
-  const script = '[ -d "$1" ] || exit 3; if [ -e "$1/.git" ]; then printf "1\\0"; else printf "0\\0"; fi; n=0; for p in "$1"/* "$1"/.[!.]* "$1"/..?*; do [ -e "$p" ] || [ -L "$p" ] || continue; name=${p##*/}; [ "$name" = .git ] && continue; if [ -d "$p" ]; then kind=d; else kind=f; fi; printf "%s\\0%s\\0" "$kind" "$name"; if [ -L "$p" ] && [ -f "$p" ]; then realpath "$p" 2>/dev/null; fi; printf "\\0"; n=$((n+1)); [ "$n" -gt 500 ] && break; done; test -d "$1"';
+  // Emit kind/name pairs followed by the file links' targets in the same
+  // order. Running realpath once per link can dominate a large directory.
+  const script = `
+    dir=$1
+    [ -d "$dir" ] || exit 3
+    if [ -e "$dir/.git" ]; then printf '1\\0'; else printf '0\\0'; fi
+    n=0
+    links=
+    for p in "$dir"/* "$dir"/.[!.]* "$dir"/..?*; do
+      [ -e "$p" ] || [ -L "$p" ] || continue
+      name=\${p##*/}
+      [ "$name" = .git ] && continue
+      if [ -d "$p" ]; then kind=d
+      elif [ -L "$p" ] && [ -f "$p" ]; then kind=l; links="$links$name/"
+      else kind=f; fi
+      printf '%s\\0%s\\0' "$kind" "$name"
+      n=$((n+1))
+      [ "$n" -gt ${PER_FOLDER} ] && break
+    done
+    [ -d "$dir" ] || exit 3
+    printf '\\0'
+    [ -n "$links" ] && command -v realpath >/dev/null || exit 0
+    # Only slash separates names. Disable globbing and build argv once.
+    cd "$dir" || exit 3
+    set -f
+    IFS=/
+    set -- $links
+    unset IFS
+    # Keep trailing newlines with a sentinel. Fall back to individual NUL
+    # records for multiline targets and realpath versions taking one path.
+    if [ "$#" -gt 1 ] && targets=$(realpath -- "$@" 2>/dev/null && printf .) &&
+       [ "$(printf %s "$targets" | wc -l)" -eq "$#" ]; then
+      printf %s "\${targets%.}" | LC_ALL=C tr '\\n' '\\000'
+    else
+      for p do realpath "./$p" 2>/dev/null; printf '\\0'; done
+    fi`;
   let r;
   try { r = await exec("sh", ["-c", script, "files", path], { on }); }
   catch (e) {
@@ -338,8 +374,10 @@ async function directory(path, on) {
   if (r.code === 3) return null;
   if (r.code !== 0) throw new Error(r.stderr || "Cannot list this folder");
   const fields = r.stdout.split("\0"), out = [];
-  for (let i = 1; i + 2 < fields.length; i += 3) {
-    out.push({ name: fields[i + 1], dir: fields[i] === "d", target: fields[i + 2].replace(/\n$/, "") });
+  let target = fields.indexOf("", 1) + 1;
+  for (let i = 1; fields[i]; i += 2) {
+    out.push({ name: fields[i + 1], dir: fields[i] === "d",
+      target: fields[i] === "l" ? (fields[target++] ?? "").replace(/\n$/, "") : "" });
   }
   return { repo: fields[0] === "1", entries: out };
 }
@@ -404,6 +442,7 @@ export default class Files extends View {
     }
     if (props()?.serverPicker && !checking()) { this.serverMenu = new ServerPicker(props().serverPicker, cx); return; }
     this.saved = new Map();
+    this.recentTrees = new Map();
     this.entries = new Map(); this.folders = new Set(); this.pending = new Set(); this.gitTree = new GitTree();
     this.handle = cx.focus_handle();
     this.document = props()?.file ? props() : null;
@@ -739,17 +778,36 @@ export default class Files extends View {
     return this.context === context && (this.document || JSON.stringify(location(context)) === context.key);
   }
 
-  async loadFolder(path, context) {
-    const { on, cwd: root } = context;
-    const listing = await directory(path ? absolute(root, path) : root, on);
-    if (!this.current(context) || (path && !this.folders.has(path))) return;
+  setListing(path, listing, context) {
+    if (path && !this.folders.has(path)) return false;
     if (!listing && !path) throw new Error("Folder is no longer available");
     const entries = listing?.entries ?? [];
     if (listing?.repo) context.repositories.add(path);
     else context.repositories.delete(path);
-    const used = [...this.entries.entries()].filter(([p]) => p !== path).reduce((n, [, e]) => n + e.length, 0);
-    this.entries.set(path, entries.slice(0, Math.max(0, Math.min(PER_FOLDER, TOTAL - used))).sort(byName));
+    let used = 0;
+    for (const [key, items] of this.entries) if (key !== path) used += items.length;
+    const next = entries.slice(0, Math.min(PER_FOLDER, TOTAL - used)).sort(byName);
     if (entries.length > PER_FOLDER || used + entries.length > TOTAL) this.limited = true;
+    const old = this.entries.get(path);
+    if (old?.length === next.length && next.every((item, i) => item.name === old[i].name
+        && item.dir === old[i].dir && item.target === old[i].target)) return false;
+    this.entries.set(path, next);
+    return true;
+  }
+
+  async loadFolders(paths, context) {
+    const { cwd, on } = context;
+    const previous = paths.map(path => this.entries.get(path));
+    const listings = await Promise.all(paths.map(path => directory(path ? absolute(cwd, path) : cwd, on)));
+    if (!this.current(context)) return false;
+    // Apply in expansion order so the total limit doesn't depend on I/O timing.
+    let changed = false;
+    for (const [i, path] of paths.entries()) {
+      // A collapse and re-open may already have supplied a newer listing.
+      if (this.entries.get(path) !== previous[i]) continue;
+      if (this.setListing(path, listings[i], context)) changed = true;
+    }
+    return changed;
   }
 
   refresh(cx) {
@@ -760,13 +818,24 @@ export default class Files extends View {
       this.actions?.clearSelection();
       if (this.press?.drag && this.press.drag === globalThis[DRAG]) globalThis[DRAG] = null;
       this.press = this.lastPress = this.target = null;
+      const cached = this.recentTrees.get(next);
+      this.recentTrees.delete(next);
       if (this.context) {
         this.saved.set(this.context.key, this.folders);
         this.context.watch?.pending?.cancel();
+        // Keep listings and Git marks for a few recent locations. Never reuse
+        // a watch or an in-flight request, even on a quick round trip.
+        if (this.entries.has("") && !this.error) {
+          this.recentTrees.set(this.context.key, { entries: this.entries, gitTree: this.gitTree });
+          if (this.recentTrees.size > RECENT_TREES) this.recentTrees.delete(this.recentTrees.keys().next().value);
+        }
       }
-      const saved = this.saved.get(next);
-      this.context = { ...place, key: next, dirtyAt: 0, repositories: new Set() }; this.root = cwd; this.on = on; this.entries = new Map(); this.folders = new Set(saved);
-      this.pending = new Set(); this.gitTree = new GitTree(); this.error = null; this.limited = false;
+      this.context = { ...place, key: next, dirtyAt: 0, repositories: new Set() };
+      this.root = cwd; this.on = on;
+      this.entries = cached?.entries ?? new Map();
+      this.gitTree = cached?.gitTree ?? new GitTree();
+      this.folders = new Set(this.saved.get(next));
+      this.pending = new Set(); this.error = null; this.limited = false;
       this.loading = false;
     }
     const context = this.context;
@@ -791,12 +860,21 @@ export default class Files extends View {
     this.limited = false;
     cx.spawn(async cx => {
       try {
+        if (!this.current(context)) return;
         this.watch(cwd, context, cx);
-        const dirtyAtListing = context.dirtyAt;
-        for (const path of ["", ...this.folders]) {
+        const dirtyAtListing = context.dirtyAt, folders = [...this.folders];
+        // Make the root usable before waiting for expanded folders or Git.
+        const rootChanged = await this.loadFolders([""], context);
+        if (!this.current(context)) return;
+        context.listed = true;
+        if (rootChanged || this.error) { this.error = null; cx.notify(); }
+        let changed = false;
+        for (let i = 0; i < folders.length; i += FOLDER_BATCH) {
+          const batch = folders.slice(i, i + FOLDER_BATCH).filter(path => this.folders.has(path) && !this.pending.has(path));
+          if (await this.loadFolders(batch, context)) changed = true;
           if (!this.current(context)) return;
-          await this.loadFolder(path, context);
         }
+        if (changed) cx.notify();
         const tree = new GitTree();
         let covered = dirtyAtListing, nextPoll = Infinity, nextWatch = 0;
         // Include checkouts expanded from a parent workspace, and nested worktrees/submodules.
@@ -831,10 +909,15 @@ export default class Files extends View {
         context.watchAt = nextWatch;
         if (context.dirtyAt <= covered) context.dirtyAt = 0;
         this.gitTree = tree; this.error = null;
-      } catch (e) { if (this.current(context)) this.error = String(e); }
-      finally {
-        if (this.context === context) this.loading = false;
-        cx.notify();
+      } catch (e) {
+        if (!this.current(context)) return;
+        if (!context.listed) {
+          this.entries.clear();
+          this.gitTree = new GitTree();
+        }
+        this.error = String(e);
+      } finally {
+        if (this.context === context) { this.loading = false; cx.notify(); }
       }
     });
   }
@@ -852,7 +935,7 @@ export default class Files extends View {
         this.pending.add(path);
         cx.spawn(async cx => {
           try {
-            await this.loadFolder(path, context);
+            await this.loadFolders([path], context);
             if (this.current(context) && context.repositories.has(path)) {
               context.catchUp = true;
               this.refresh(cx);
@@ -1615,7 +1698,8 @@ export default class Files extends View {
           this.treeBox = e.bounds;
           if (this.rowMove?.x !== e.position.x || this.rowMove?.y !== e.position.y) this.dragOver("", cx);
         })
-        .when(Boolean(this.error) || (!this.entries.get("")?.length && !this.gitTree.deleted.get("")?.size), el => el.child(div().p(8).text_size(12).text_color(t.dim).child(this.error || (this.loading ? "Loading files…" : this.root ? "No files" : "No folder"))))
+        .when(Boolean(this.error) || (!this.entries.get("")?.length && !this.gitTree.deleted.get("")?.size), el => el.child(div().p(8).text_size(12).text_color(t.dim)
+          .child(this.error || (this.loading && !this.entries.has("") ? "Loading files…" : this.root ? "No files" : "No folder"))))
         .when(this.limited, el => el.child(div().p(8).text_size(11).text_color(t.dim).child("File list limited to 500 entries per folder and 5,000 total")))))
       .when(!this.file && Boolean(this.press?.drag), el => el.child(div().flex_none().px(10).py(5).border_t(1).border_color(t.border)
         .text_size(11).text_color(this.target != null ? t.foreground : t.dim).truncate()

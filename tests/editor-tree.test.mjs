@@ -1,10 +1,152 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { functionsFrom, view } from "./mod-view.mjs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { events, functionsFrom, view } from "./mod-view.mjs";
 
 const folder = new URL("../packages/editor/mods/files-code/", import.meta.url);
-const git = functionsFrom(new URL("git-tree.js", folder), {}, ["GitTree", "strongerMark", "pathKey"]);
+const git = functionsFrom(new URL("git-tree.js", folder), {}, ["GitTree", "strongerMark", "pathKey", "byName"]);
 const { absolute } = functionsFrom(new URL("navigation.js", folder), {}, ["absolute"]);
+
+function browser(list, gitCommand = () => ({ code: 1 })) {
+  const { cx, settle } = events();
+  let cwd, terminal;
+  const files = view(new URL("main.js", folder), {
+    ...git, absolute, props: () => null, checking: () => true, window: () => ({}),
+    spaces: () => [{ active: true, id: "s", folder: cwd }], shared: () => null,
+    focused: () => ({ pane: null, cwd, terminal }),
+    TreeActions: class { reset() {} clearSelection() {} },
+    exec: async (command, args, { on }) => {
+      if (command === "git") return gitCommand(args);
+      const names = await list(args.at(-1), on);
+      if (!names) return { code: 3 };
+      return { code: 0, stdout: ["0", ...names.flatMap(name => ["d", name]), "", ""].join("\0") };
+    },
+  });
+  files.init({}, { focus_handle() {} });
+  files.watch = () => {};
+  const visit = (path, on = null) => {
+    cwd = path;
+    terminal = on ? on + "/t1" : "t1";
+    files.refresh(cx);
+  };
+  return { files, visit, cx, settle };
+}
+
+test("root is painted before Git and recent trees are refreshed without an empty frame", async () => {
+  const order = [];
+  let child = "old";
+  const { files, visit, cx, settle } = browser(
+    path => path === "/repo" ? ["src"] : [child],
+    () => { order.push("git"); return { code: 1 }; });
+  cx.notify = () => order.push(files.entries.get("")?.[0]?.name);
+  visit("/repo");
+  await settle();
+  assert.deepEqual(order.slice(0, 2), ["src", "git"]);
+  files.toggle("src", cx);
+  await settle();
+  visit("/repo", "remote");
+  assert.equal(files.entries.size, 0);
+  await settle();
+  child = "new";
+  visit("/repo");
+  assert.equal(files.entries.get("src")[0].name, "old");
+  await settle();
+  assert.equal(files.entries.get("src")[0].name, "new");
+});
+
+test("an old request cannot overwrite a newer visit and unavailable roots lose cached rows", async () => {
+  let release, current = ["initial"];
+  const { files, visit, settle } = browser(() => current);
+  visit("/repo");
+  await settle();
+  current = new Promise(resolve => { release = resolve; });
+  visit("/repo");
+  current = ["updated"];
+  visit("/other");
+  visit("/repo");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(files.entries.get("")[0].name, "updated");
+  release(["late"]);
+  await settle();
+  assert.equal(files.entries.get("")[0].name, "updated");
+  visit("/other");
+  current = null;
+  visit("/repo");
+  await settle();
+  assert.equal(files.entries.size, 0);
+  assert.match(files.error, /no longer available/);
+});
+
+test("only five inactive trees stay cached, with expansion state retained after eviction", async () => {
+  const { files, visit, cx, settle } = browser(() => ["src"]);
+  visit("/repo");
+  await settle();
+  files.toggle("src", cx);
+  await settle();
+  for (let i = 0; i < 6; i++) {
+    visit("/other" + i);
+    await settle();
+  }
+  visit("/other1");
+  assert.ok(files.entries.has(""));
+  await settle();
+  visit("/repo");
+  assert.equal(files.entries.size, 0);
+  await settle();
+  assert.ok(files.entries.has("src"));
+});
+
+test("expanded folders refresh in bounded batches and a collapsed folder stays closed", async () => {
+  const names = ["a", "b", "c", "d", "e", "f"];
+  let active = 0, peak = 0;
+  const { files, visit, cx, settle } = browser(async path => {
+    if (path === "/repo") return names;
+    peak = Math.max(peak, ++active);
+    if (path === "/repo/b") files.toggle("a", cx);
+    await Promise.resolve();
+    active--;
+    return ["child"];
+  });
+  visit("/repo");
+  await settle();
+  for (const name of names) files.folders.add(name);
+  visit("/repo");
+  await settle();
+  assert.equal(peak, 4);
+  assert.ok(!files.entries.has("a"));
+  assert.equal(files.entries.get("f")[0].name, "child");
+});
+
+test("Unix listings preserve link targets, unusual names and directory links", { skip: process.platform === "win32" }, async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "tree links ")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const { directory } = functionsFrom(new URL("main.js", folder), {
+    View: class {}, window: () => ({}),
+    exec(command, args) {
+      const result = spawnSync(command, args, { encoding: "utf8" });
+      return { ...result, code: result.status };
+    },
+  }, ["directory"]);
+  mkdirSync(join(root, ".git"));
+  mkdirSync(join(root, "dir"));
+  symlinkSync("dir", join(root, "folder"));
+  symlinkSync("gone", join(root, "broken"));
+  const links = [["-flag", "one"], ["*.js", "two words"], ["имя\nс пробелом", "three\n"]];
+  for (const [name, target] of links) {
+    writeFileSync(join(root, target), "");
+    symlinkSync(target, join(root, name));
+    const result = await directory(root, null);
+    const entries = new Map(result.entries.map(item => [item.name, item]));
+    assert.ok(result.repo && !entries.has(".git"));
+    assert.equal(entries.get("folder").dir, true);
+    assert.equal(entries.get("broken").target, "");
+    for (const [file, dest] of links) if (entries.has(file)) assert.equal(entries.get(file).target, join(root, dest));
+    assert.ok(entries.has(name));
+  }
+});
 
 function status(records, prefix = "", mount = "", limit = Infinity) {
   const tree = new git.GitTree();
