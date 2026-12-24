@@ -143,11 +143,46 @@ test("Cmd+A selects the whole buffer on press and keeps the current viewport", (
   assert.equal(paints, 2);
 });
 
-test("held arrows move only the caret inside the viewport and keep native selection and scrolling", () => {
-  function element() {
-    const el = new Proxy({}, { get: () => () => el });
-    return el;
+function element() {
+  const el = new Proxy({}, { get: () => () => el });
+  return el;
+}
+
+test("fractional zoom keeps stacked rows, clicks and the caret on the same line after scrolling", () => {
+  const font = { font_size: 14, zoom: 1 };
+  const { r } = preview(3000, 1200, 42, {
+    settings: () => font, div: element, h_flex: element, v_flex: element,
+    Scrollbar: { new: element }, sourceColors: () => ({}),
+  });
+  r.render({}, element());
+  r.viewSize = { width: 900, height: 900 };
+  const row = 1234, offset = r.lineStart(row) + 3;
+  r.owner.edit.state.set_selected_range({ start: offset, end: offset });
+  r.render({}, element());
+  let reveals = 0;
+  r.scroll.scroll_to_item = () => reveals++;
+  for (const zoom of [Math.fround(0.8), 0.7, 0.9, 1, 1.25]) {
+    font.zoom = zoom;
+    r.render({}, element());
+    // GPUI rounds a spacer once, then each visible row independently.
+    const first = r.visibleRows().start;
+    const height = Math.round(r.rowHeight * zoom);
+    const top = Math.round(first * r.rowHeight * zoom) + (row - first) * height;
+    assert.equal(Math.round(r.position(row).top * zoom), top);
+    const x = (r.gutter + 3 * r.cell) * zoom;
+    for (const y of [top + 1, top + height - 1])
+      assert.deepEqual({ ...r.point({ local_position: { x, y } }) }, { row, offset: 3 });
+    assert.equal(r.revealEdge, row);
+    r.scroll.offset = () => ({ x: 0, y: (row - 12) * r.rowHeight });
   }
+  assert.equal(reveals, 5);
+  r.scroll.offset = () => ({ x: 0, y: 0 });
+  font.zoom = 1;
+  r.render({}, element());
+  assert.equal(reveals, 5, "respect manual scrolling away from the caret");
+});
+
+test("held arrows move only the caret inside the viewport and keep native selection and scrolling", () => {
   const { r, cx, tick } = preview(3500, 0, 20, {
     View: class {}, div: element, h_flex: element, v_flex: element,
     Scrollbar: { new: element }, window: () => ({ active: true }), sourceColors: () => ({}),

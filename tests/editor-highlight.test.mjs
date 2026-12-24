@@ -12,6 +12,35 @@ const { SourcePreview } = load("preview", ["SourcePreview"], {
 const colors = syntax.sourceColors("#181818");
 const colorAt = (preview, offset) => preview.runs(0, colors).find(run => offset < run.end)?.color;
 
+test("syntax, search and selection fragments share the caret's column grid", () => {
+  const { SourcePreview } = load("preview", ["SourcePreview"], {
+    canResolve, ScrollHandle: { new: () => ({}) },
+    div: () => ({
+      w(width) { this.width = width; return this; },
+      flex_none() { return this; }, bg() { return this; }, text_color() { return this; },
+      child(text) { return { text, width: this.width }; },
+    }),
+  });
+  const line = "\tconst результат = " + "1 + ".repeat(35) + "0;";
+  const r = new SourcePreview({ file: "test.js" }, line);
+  Object.assign(r, { zoom: Math.fround(0.8), cell: 8.4, rowHeight: 22.5, gutter: 55 });
+  r.tokens = [Array.from(line.matchAll(/\d/g), m => [m.index, m.index + 1, "number"])];
+  for (const [anchor, end] of [[0, 0], [0, line.length], [4, 31]]) {
+    r.anchor = anchor;
+    r.end = end;
+    r.owner.find = { visible: true, matches: [6], inLine: () => [6, 10] };
+    let pixels = 0, columns = 0;
+    for (const { text, width } of r.parts(0, colors)) {
+      pixels += Math.round(width * r.zoom);
+      columns += text.length;
+      assert.equal(pixels, Math.round(columns * r.cell * r.zoom));
+    }
+    assert.equal(r.pointAt(r.gutter + pixels / r.zoom, 5, true).offset, line.length);
+  }
+  for (const text of ["字", "e\u0301", "😀"])
+    assert.equal(r.paintRuns(text, [{ text, column: 0, color: colors.string }], colors, [])[0].width, undefined);
+});
+
 test("the native input keeps the entire draft without a second syntax pass", () => {
   const { FileEdit } = load("edit", ["FileEdit"], {
     settings: () => ({}), localStorage: { getItem() {} }, commentStyle: syntax.commentStyle,

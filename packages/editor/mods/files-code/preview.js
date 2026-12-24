@@ -7,10 +7,19 @@ import { canResolve, definition } from "./navigation.js";
 import { initialTokens, sourceColors, typeNamesIn } from "./syntax.js";
 
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
+
+// GPUI rounds each flex row separately, but the caret and scroll target
+// use absolute offsets. Give both the same whole-pixel step after zoom.
+function sourceRowHeight({ font_size, zoom = 1 }) {
+  return Math.round(Math.ceil(font_size * 1.62) * zoom) / zoom;
+}
+
 // The gutter strip left of the line numbers that holds the Git change marks.
 const MARK_WIDTH = 12;
 // Keep the caret clear of both overlaid scrollbars.
 const SCROLL_MARGIN = 12;
+// Measure a long sample so rounding its bounds costs very little per cell.
+const CELL_SAMPLE = "0".repeat(512);
 // The same pane can replace its preview without resizing the scroll target.
 let nextJumpId = 0;
 // Fill tall windows on the first frame, before the new pane reports its size.
@@ -18,6 +27,7 @@ let lastPreviewHeight = 500;
 const navigationModifier = e => window()?.platform === "macos" ? e.modifiers.platform : e.modifiers.control;
 const wideLetters = /[\p{Ideographic}\p{Script=Hangul}\p{Script=Hiragana}\p{Script=Katakana}\uFF01-\uFF60]/gu;
 const wideLetter = new RegExp(wideLetters.source, "u");
+const complexGlyph = /[\p{M}\p{Cf}\u{10000}-\u{10ffff}]/u;
 const nonAscii = /[^\x00-\x7f]/;
 const words = /[\p{L}\p{M}\p{N}_]+|\s+|[^\s\p{L}\p{M}\p{N}_]+/gu;
 const visual = (s, start) => {
@@ -221,7 +231,7 @@ export class SourcePreview {
   revealPeek() {
     this.jump = null;
     this.sync?.cancel(); this.sync = null;
-    this.rowHeight ||= Math.ceil(settings().font_size * 1.62);
+    this.rowHeight ||= sourceRowHeight(settings());
     const peek = this.peek, rowHeight = this.rowHeight;
     peek.layout(rowHeight, this.viewSize?.height);
     const height = this.scroll.viewport_size().height || this.owner.previewHeight || 500;
@@ -344,7 +354,7 @@ export class SourcePreview {
   }
 
   scrollRow(row, center = false) {
-    const rowHeight = this.rowHeight || Math.ceil(settings().font_size * 1.62);
+    const rowHeight = this.rowHeight || sourceRowHeight(settings());
     const height = this.scroll.viewport_size().height || this.owner.previewHeight || 500;
     const page = Math.max(1, Math.floor(height / rowHeight));
     const top = this.rowFromY(this.scroll.offset().y, rowHeight);
@@ -744,10 +754,8 @@ export class SourcePreview {
     const selection = this.range();
     const a = clamp(selection.start - base, 0, line.length), b = clamp(selection.end - base, 0, line.length);
     // A fully selected line needs no new text splits or match highlighting.
-    if (a === 0 && b > 0 && b === line.length) return runs.map(run => {
-      const el = div().bg(colors.selection);
-      return (run.color === colors.foreground ? el : el.text_color(run.color)).child(run.text);
-    });
+    if (a === 0 && b > 0 && b === line.length)
+      return runs.map(run => this.part(run.text, run.column, run.color, colors.foreground, colors.selection));
     const lit = this.card?.row === i ? this.card : this.hot?.row === i ? this.hot : null;
     const find = this.owner.find;
     const hits = find?.visible && find.matches.length ? find.inLine(base, line.length)
@@ -755,9 +763,27 @@ export class SourcePreview {
     return this.paintRuns(line, runs, colors, hits, a, b, lit);
   }
 
+  part(text, column, color, fg, bg) {
+    let el = div();
+    // Shaping each syntax or selection fragment rounds its width up. Round
+    // the column boundaries instead, so splitting a run cannot shift the rest.
+    // Leave wide glyphs and combining sequences to the native text shaper.
+    if (this.cell && !wideLetter.test(text) && !complexGlyph.test(text)) {
+      const step = this.cell * this.zoom;
+      const width = Math.round((column + text.length) * step) - Math.round(column * step);
+      el = el.w(width / this.zoom).flex_none();
+    }
+    if (color !== fg) el = el.text_color(color);
+    if (bg) el = el.bg(bg);
+    return el.child(text);
+  }
+
   paintRuns(line, runs, colors, hits, a = 0, b = 0, lit = null) {
     const fg = colors.foreground;
-    if (a >= b && !lit && !hits.length) return runs.map(run => run.color === fg ? run.text : div().text_color(run.color).child(run.text));
+    if (a >= b && !lit && !hits.length) {
+      if (runs.length === 1 && runs[0].color === fg) return [runs[0].text];
+      return runs.map(run => this.part(run.text, run.column, run.color, fg));
+    }
     const cuts = [a, b, lit?.start ?? -1, lit?.end ?? -1, ...hits].filter(n => n > 0 && n < line.length).sort((x, y) => x - y);
     const out = [];
     let cut = 0, boundary = 0;
@@ -770,13 +796,7 @@ export class SourcePreview {
         const bg = a < b && from >= a && to <= b ? colors.selection
           : boundary % 2 ? colors.match
           : lit && from >= lit.start && to <= lit.end ? colors.hover : null;
-        if (!bg && run.color === fg) out.push(text);
-        else {
-          let el = div();
-          if (run.color !== fg) el = el.text_color(run.color);
-          if (bg) el = el.bg(bg);
-          out.push(el.child(text));
-        }
+        out.push(this.part(text, column, run.color, fg, bg));
         column += text.length; from = to;
       };
       while (cut < cuts.length && cuts[cut] < run.end) piece(cuts[cut++]);
@@ -794,14 +814,21 @@ export class SourcePreview {
     const font = settings(), colors = sourceColors(t.background);
     colors.added = t.ansi2; colors.modified = t.ansi4; colors.deleted = t.ansi1;
     if (this.runColors !== t.background) { this.runColors = t.background; this.runCache = []; }
-    this.size = font.font_size; this.rowHeight=Math.ceil(this.size*1.62);
+    // The scroll handle keeps its pixel offset across zoom changes. Check
+    // the old viewport first so manual scrolling away from the caret sticks.
+    const row = this.rowAt(this.end), zoom = font.zoom || 1;
+    const keepCaret = this.viewSize && !this.jump && !this.peek &&
+      (this.zoom !== zoom || this.size !== font.font_size) && this.caretVisible(row);
+    this.size = font.font_size;
+    this.zoom = zoom;
+    this.rowHeight = sourceRowHeight(font);
     this.cell ||= this.size * 0.6;
+    if (keepCaret) this.scrollRow(row);
     if (this.peek?.sync?.() === false) this.clearPeek();
     if (this.references) this.references.left = this.scroll.offset().x;
     this.peek?.layout(this.rowHeight, this.viewSize?.height);
     const gutter = this.gutter = Math.ceil((String(this.lines.length).length+2)*this.size*.66)+8;
     const rows = this.visibleContent(colors, gutter), jump = this.jump;
-    const row = this.rowAt(this.end);
     this.foreground = colors.foreground;
     const position = this.position(row), last = this.caretPosition;
     // A click, edit, jump or font change may have repositioned the caret
@@ -860,8 +887,11 @@ export class SourcePreview {
             }
             this.owner.completion?.dismiss(cx); this.dismiss(cx); this.syncScroll(cx, true);
           })
-          .child(div().id("source-cell").absolute().top(0).left(0).invisible().child("0".repeat(64))
-            .on_size_change(size => { if (size.width > 0) this.cell = size.width / (settings().zoom || 1) / 64; }))
+          .child(div().id("source-cell").absolute().top(0).left(0).invisible().child(CELL_SAMPLE)
+            .on_size_change((size, cx) => {
+              const cell = size.width / this.zoom / CELL_SAMPLE.length;
+              if (cell > 0 && cell !== this.cell) { this.cell = cell; cx.notify(); }
+            }))
           .child(div().flex_none().h(0).pr(SCROLL_MARGIN).invisible().child(this.widthSample))
           .children(rows)
           .when(this.anchor === this.end, el => el.child(this.caretMounted ? this.caretView : this.drawCaret(position)))
