@@ -31,7 +31,15 @@ change() {
   [ -f "$d/design.md" ] && docs="${"$"}{docs}d"
   [ -f "$d/tasks.md" ] && {
     docs="${"$"}{docs}t"
-    counts=$(awk '/^[[:space:]]*[-*] \[[ xX]\]/{t++} /^[[:space:]]*[-*] \[[xX]\]/{n++} END{print n+0, t+0}' "$d/tasks.md")
+    counts=$(awk '
+      { sub(/^[[:space:]]*/, "") }
+      match($0, /^(~~~+|${"```"}+)/) {
+        if (!f) f=substr($0,1,RLENGTH)
+        else if (index($0,f)==1 && substr($0,RLENGTH+1) ~ /^[[:space:]]*$/) f=""
+        next
+      }
+      !f && /^[-*][[:space:]]+\[[ xX]\]/ { t++; if (/^[-*][[:space:]]+\[[xX]\]/) n++ }
+      END {print n+0, t+0}' "$d/tasks.md")
   }
   printf 'C\t%s\t%s\t%s\t%s\t%s\t%s\n' "$kind" "$name" "${"$"}{counts% *}" "${"$"}{counts#* }" "$docs" "$why"
   [ -d "$d/specs" ] && find "$d/specs" -type f -name '*.md' | sort | while IFS= read -r f; do
@@ -121,22 +129,38 @@ export function matches(item, filter) {
 }
 
 const STEP = /^\s*[-*]\s+\*\*(GIVEN|WHEN|THEN|AND|BUT)\*\*[:,]?\s*(.*)$/;
-const FENCE = /^\s*(```|~~~)/;
-const clean = (lines) => lines.map((l) => l.replace(/^ {2}/, "")).join("\n").trim();
+// A shorter marker, another character or a language tag inside an example
+// cannot close it. Keep both delimiters out of the OpenSpec grammar.
+function* linesOf(text) {
+  let fence, offset = 0;
+  for (const [i, line] of text.split("\n").entries()) {
+    const mark = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
+    const opening = !fence && !!mark;
+    if (opening) fence = mark[1];
+    const closing = !opening && !!mark && mark[1].startsWith(fence) && !mark[2].trim();
+    yield { i, line, offset, opening, closing, fenced: !!fence };
+    offset += line.length + 1;
+    if (closing) fence = null;
+  }
+}
+
+// Only a list item's continuation has a two-space prefix. Stripping it
+// from every line of a requirement would change code indentation.
+const clean = lines => lines.join("\n").trim();
+const continuation = lines => clean(lines.map((line, i) => i ? line.replace(/^ {2}/, "") : line));
 
 // A spec or delta as sections of requirements of scenarios, or null when it has
 // no "### Requirement:" (then it's ordinary markdown). Every line lands somewhere:
 // what isn't a known heading or a step stays as text of whatever it follows.
 export function parseSpecDoc(text) {
   const doc = { intro: [], sections: [] };
-  let section = null, req = null, scenario = null, step = null, fenced = false, found = false;
+  let section = null, req = null, scenario = null, step = null, found = false;
   const open = (title, op) => {
     section = { title, op, intro: [], requirements: [] };
     doc.sections.push(section);
     req = scenario = step = null;
   };
-  for (const line of text.split("\n")) {
-    if (FENCE.test(line)) fenced = !fenced;
+  for (const { line, fenced } of linesOf(text)) {
     const heading = fenced ? null : /^(#{1,4})\s+(.*?)\s*$/.exec(line);
     const level = heading?.[1].length, title = heading?.[2] ?? "";
     const op = level === 2 ? /^(ADDED|MODIFIED|REMOVED|RENAMED)\b/.exec(title) : null;
@@ -172,7 +196,7 @@ export function parseSpecDoc(text) {
         title: r.title, body: clean(r.body),
         scenarios: r.scenarios.map((c) => ({
           title: c.title, notes: clean(c.notes),
-          steps: c.steps.map((p) => ({ word: p.word, text: clean(p.lines) })),
+          steps: c.steps.map((p) => ({ word: p.word, text: continuation(p.lines) })),
         })),
       })),
     })),
@@ -180,22 +204,36 @@ export function parseSpecDoc(text) {
 }
 
 const TASK = /^[-*]\s+\[([ xX])\]\s+(?:(\d+(?:\.\d+)*)\.?\s+)?(.*)$/;
-const VERIFY = /^([\s\S]*?)\s+(?:\*\*)?Verify:(?:\*\*)?\s+([\s\S]+)$/;
+const VERIFY = /(?:^|\s)(?:\*\*)?Verify:(?:\*\*)?(?:\s+|$)/;
+
+function taskText(item) {
+  const body = continuation(item.lines);
+  if (body.includes("Verify:")) {
+    for (const { offset, line, fenced } of linesOf(body)) {
+      const match = !fenced && VERIFY.exec(line);
+      if (!match) continue;
+      const at = offset + match.index;
+      const text = body.slice(0, at).trimEnd();
+      const verify = body.slice(at + match[0].length).trimStart();
+      if (text && verify) return { text, verify };
+    }
+  }
+  return { text: body, verify: "" };
+}
 
 // A tasks.md as groups of tasks, or null when it has no checkboxes. As in
 // parseSpecDoc, every line lands somewhere: indented lines belong to the task
 // above, and other text stays where it was, between the tasks.
 export function parseTasks(text) {
   const intro = [], groups = [];
-  let group = null, task = null, note = null, fenced = false;
+  let group = null, task = null, note = null;
   const open = (title) => {
     const m = /^(\d+)\.\s+(.*)$/.exec(title);
     group = { number: m?.[1] ?? "", title: m?.[2] ?? title, items: [] };
     groups.push(group);
     task = note = null;
   };
-  for (const line of text.split("\n")) {
-    if (FENCE.test(line)) fenced = !fenced;
+  for (const { line, fenced, opening } of linesOf(text)) {
     const heading = fenced ? null : /^(#{1,6})\s+(.*?)\s*$/.exec(line);
     const found = fenced ? null : TASK.exec(line);
     if (heading?.[1].length === 1 && !group && !intro.join("").trim()) continue; // the tab names the document
@@ -205,7 +243,7 @@ export function parseTasks(text) {
       task = { done: found[1] !== " ", id: found[2] ?? "", lines: [found[3]] };
       group.items.push(task);
       note = null;
-    } else if (task && (!line.trim() || /^\s/.test(line) || fenced)) task.lines.push(line);
+    } else if (task && (!line.trim() || /^\s/.test(line) || (fenced && !opening))) task.lines.push(line);
     else if (!group) intro.push(line);
     else {
       task = null;
@@ -218,10 +256,8 @@ export function parseTasks(text) {
   }
   const out = groups.map((g) => {
     const items = g.items.map((item) => {
-      const body = clean(item.lines);
-      if (item.note) return { note: body };
-      const split = VERIFY.exec(body);
-      return { done: item.done, id: item.id, text: split?.[1] ?? body, verify: split?.[2] ?? "" };
+      if (item.note) return { note: clean(item.lines) };
+      return { done: item.done, id: item.id, ...taskText(item) };
     }).filter((item) => item.note !== "");
     const tasks = items.filter((item) => item.note === undefined);
     return { number: g.number, title: g.title, items, done: tasks.filter((x) => x.done).length, total: tasks.length };
@@ -235,9 +271,8 @@ export function parseTasks(text) {
 // What comes before the first heading is in no piece: it's only in the whole view.
 export function markdownSections(text) {
   const sections = [];
-  let section = null, fenced = false;
-  for (const line of text.split("\n")) {
-    if (FENCE.test(line)) fenced = !fenced;
+  let section = null;
+  for (const { line, fenced } of linesOf(text)) {
     const heading = fenced ? null : /^##\s+(.*?)\s*$/.exec(line);
     if (heading) {
       section = { title: heading[1], lines: [] };
@@ -261,20 +296,17 @@ export function markdownBlocks(text) {
 export function markdownRanges(text) {
   const blocks = [];
   let from = 0, to = 0;
-  let cur = null, item = false, fenced = false, gap = false;
+  let cur = null, item = false, gap = false;
   const end = () => {
     if (cur?.join("").trim()) blocks.push({ text: cur.join("\n").trim(), from, to });
     cur = null;
     item = false;
   };
-  for (const [i, line] of text.split("\n").entries()) {
-    if (fenced) {
+  for (const { i, line, fenced, opening, closing } of linesOf(text)) {
+    if (fenced && !opening) {
       to = i + 1;
       cur.push(line);
-      if (FENCE.test(line)) {
-        fenced = false;
-        if (!item) end();
-      }
+      if (closing && !item) end();
       continue;
     }
     if (!line.trim()) {
@@ -282,17 +314,14 @@ export function markdownRanges(text) {
       gap = true;
       continue;
     }
-    const fence = FENCE.test(line);
     if (item && /^\s/.test(line)) {
       to = i + 1;
       cur.push(...(gap ? ["", line] : [line]));
-      fenced = fence;
-    } else if (!cur || gap || fence || LIST_ITEM.test(line) || /^#{1,6}\s/.test(line)) {
+    } else if (!cur || gap || opening || LIST_ITEM.test(line) || /^#{1,6}\s/.test(line)) {
       end();
       from = to = i + 1;
       cur = [line];
       item = LIST_ITEM.test(line);
-      fenced = fence;
       if (/^#{1,6}\s/.test(line)) end();
     } else {
       to = i + 1;

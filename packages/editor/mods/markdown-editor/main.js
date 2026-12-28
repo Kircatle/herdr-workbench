@@ -5,6 +5,7 @@ import { formatEdit } from "./format.js";
 import { parseDocument, tableEdit, cellAt, blockAt, wordAt, fragments, linkTarget, headingIndex } from "./document.js";
 import { Media } from "./media.js";
 import { Diagrams } from "./diagrams.js";
+import { MarkdownReader, tableGrid } from "./reader.js";
 
 // Herdr loads the layout's mods in one JS runtime. Register the view factory
 // only while mounted. File contents and native handles stay in their own tab.
@@ -29,6 +30,7 @@ export default class MarkdownEditor extends View {
       supports: path => isDiagram(path) || /\.(?:md|markdown|mdown|mkd|mkdn|mdx)$/i.test(path),
       label: path => isDiagram(path) ? "Diagram" : "Markdown",
       create: (edit, cx, focus, options) => new MarkdownView(edit, cx, focus, options),
+      reader: (file, tools, openLink) => new MarkdownReader(file, tools, openLink),
       reviewDiagrams: render => new Diagrams(render, null, true),
     };
     cx.spawn(async () => {
@@ -534,26 +536,16 @@ export class MarkdownView {
 
   table(table, t, current) {
     const selected = covers(this.highlight, table);
-    const cellWidth = Math.max(112, Math.floor((this.width - 2) / table.width));
-    const grid = v_flex().flex_none().w(cellWidth * table.width).border_1().border_color(t.border).rounded(6);
-    table.rows.forEach((row, r) => {
-      const line = h_flex().flex_none().items_stretch()
-        .when(!r, el => el.bg(t.hover).font_semibold())
-        .when(r > 0, el => el.border_t(1).border_color(t.border));
-      row.cells.forEach((cell, c) => {
-        const active = current?.cell === cell;
-        const area = v_flex().flex_none().w(cellWidth).justify_center().px(9).py(5).min_h(this.size + 18)
-          .when(c > 0, el => el.border_l(1).border_color(t.border))
-          .when(selected || covers(this.highlight, cell), el => el.bg(t.selection))
-          .when(active, el => el.bg(t.hover).border_b(2).border_color(t.accent))
-          .child(active ? this.raw(cell, cellWidth - 18, t, true) : this.content(cell, cellWidth - 18, t));
-        line.child(area.id("md-area-" + cell.start).cursor_text()
-          .on_mouse_down("left", (e, cx) => {
-            if (!this.press) this.select(cell.start, cell.end, cx);
-            cx.stop_propagation();
-          }));
-      });
-      grid.child(line);
+    const { grid, cellWidth } = tableGrid(table, this.width, this.size, t, (area, cell, width) => {
+      const active = current?.cell === cell;
+      return area.id("md-area-" + cell.start).cursor_text()
+        .when(selected || covers(this.highlight, cell), el => el.bg(t.selection))
+        .when(active, el => el.bg(t.hover).border_b(2).border_color(t.accent))
+        .child(active ? this.raw(cell, width, t, true) : this.content(cell, width, t))
+        .on_mouse_down("left", (e, cx) => {
+          if (!this.press) this.select(cell.start, cell.end, cx);
+          cx.stop_propagation();
+        });
     });
     const id = "table-" + table.start;
     return v_flex().w_full().gap(3)

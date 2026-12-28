@@ -74,6 +74,7 @@ const fileIndex = () => shared("files-code.documents") ?? {};
 const editors = new Set();
 // The optional renderer is mounted once in the layout's command row.
 const markdownProvider = () => globalThis[Symbol.for("herdr.files-code.markdown")];
+const markdownTools = () => ({ fencedTokens, sourceColors, renderMermaid });
 const reviewsBridge = Symbol.for("herdr.files-code.reviews");
 const reviews = () => globalThis[Symbol.for("herdr.git-reviews")];
 const reviewTabs = new Set();
@@ -632,6 +633,7 @@ export default class Files extends View {
       this.searchBridge = true;
       if (!checking()) this.reviewBridge = globalThis[reviewsBridge] = {
         open: openReview, dismiss: dismissReview, canAdvance, renderMermaid: payload => renderMermaid(payload),
+        markdownTools,
       };
       if (!checking()) cx.spawn(async cx => {
         for (;;) {
@@ -1663,7 +1665,7 @@ export default class Files extends View {
 
   openMarkdown(cx, size) {
     this.markdown = markdownProvider().create(this.edit, cx, this.handle, {
-      fencedTokens, sourceColors, renderMermaid,
+      ...markdownTools(),
       openLink: (target, offset, cx) => {
         if (!target) {
           this.message = "Unsupported link";

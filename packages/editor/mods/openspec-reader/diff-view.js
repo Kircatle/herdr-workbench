@@ -1,5 +1,5 @@
 import { div, svg } from "gpui-kit";
-import { h_flex, v_flex, Input, InputState, TextView } from "gpui-base";
+import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { settings } from "herdr";
 import { compare, docPatch, blockComment } from "./diff.js";
 
@@ -100,9 +100,8 @@ export class DiffView {
     const color = add ? t.ansi2 : t.ansi1;
     const bg = dark ? (add ? "#56c77919" : "#f851491c") : (add ? "#e7f7ed" : "#ffefee");
     const marker = dark ? (add ? "#56c77965" : "#f8514965") : (add ? "#abebbb" : "#ffbfb9");
-    const md = TextView.markdown(key + "-text", b.body).raw_html(false).scrollable(false).selectable(true)
-      .text_size(b.level <= 3 ? 16 : 14).text_color(t.foreground).w_full();
-    if (b.highlight) md.highlight_range(b.highlight[0], b.highlight[1], marker);
+    const md = r.rich(t, key + "-text", b.body, { size: b.level <= 3 ? 16 : 14,
+      revision: remove ? comparison.base : comparison.head, highlight: b.highlight, marker });
     const ask = () => {
       if (r.asking || r.diff !== this || this.comparison !== comparison || this.path !== path) return;
       r.compose(blockComment(path, comparison, b));

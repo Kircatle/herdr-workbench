@@ -14,3 +14,5 @@ OpenSpec plugin for bb by Aleksander Khanteev, https://getbb.app/marketplace/ope
 
 Workbench adds formatted Git comparisons of the selected document,
 with review comments tied to the displayed blocks and revisions.
+The Workbench reader uses the Markdown editor's parser, syntax colors,
+tables, image loader and offline Mermaid renderer in documents and diffs.

@@ -103,7 +103,11 @@ Click **OpenSpec** below **Changes** or press **Cmd+Option+O** to read the focus
 
 Choose **Open file** to edit the document in Workbench. The editor reuses an existing tab for that file. Reopen the reader to resume at the selected document and section. **Back to tabs**, **Esc** or another click on **OpenSpec** returns to the previous tab. You can also select a different tab. When writing a comment, **Esc** closes the comment box first.
 
-In other layouts, **Cmd+Option+O** opens the standalone floating reader.
+The reader shares the editor’s Markdown formatting, code colors, tables, checkboxes, images and [Mermaid diagrams](#mermaid-diagrams). Use **A−** and **A+** to resize text. **Copy** copies the code without the fences. On a diagram, **Source** shows the code and **Diagram** restores the preview. A broken diagram shows the error and its source. Use **1:1** and **Fit** for wide diagrams.
+
+File links open in the editor on the document’s machine, including links to headings and line numbers. Relative images start in the document’s folder. Web images wait for **Load image**. For image formats, size limits and local caching, see [Markdown](#markdown).
+
+In other layouts, **Cmd+Option+O** opens the standalone floating reader. Without the Workbench editor providers it uses native Markdown and can run local `mmdc` for Mermaid previews.
 
 ### Review a Git diff
 
@@ -114,6 +118,8 @@ The reader compares the selected commit or branch tip directly with `HEAD` using
 ![The navigation spec with its changed requirements, highlighted words and scenario steps.](screenshots/mod-openspec-diff.png)
 
 Red and green mark removed and added blocks. Changed scenarios include the surrounding steps. Hover a block and click its comment icon to quote it with the original line range and commit. **Add** saves it with your other review comments. **Read** or Esc returns to the document.
+
+Each side renders its own code and diagrams. For an image in a changed block, the reader asks Git for the file at that revision. A missing image stays unavailable even if a file with that name exists on disk.
 
 ### Start or link an agent
 
@@ -131,7 +137,7 @@ The agent runs on the project machine. In a local space mapped to an SSH project
 
 ### Files and comments
 
-Browsing leaves project files unchanged. The reader watches local documents and polls remote projects every ten seconds while visible. It runs a shell, Git, `awk` and `find` on the project machine through Herdr. Browsing works without the OpenSpec CLI. With local `mmdc`, it runs a headless browser to render diagrams and caches PNGs under `mods/openspec-reader/.cache/`. Clicking a PNG runs `open`. Without `mmdc`, the reader shows the diagram source.
+Browsing leaves project files unchanged. The reader watches local documents and polls remote projects every ten seconds while visible. It runs a shell, Git, `awk` and `find` on the project machine through Herdr. Browsing works without the OpenSpec CLI.
 
 Hover a block to comment on it, or copy a passage and click **Ask**. Ask checks the clipboard for a quote from the current document. **Add** saves a comment locally for review. **Send now** or **Send all** submits the text to an agent through `hc send`.
 

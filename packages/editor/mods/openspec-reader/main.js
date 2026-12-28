@@ -99,6 +99,8 @@ export default class OpenSpec extends View {
     this.section = null; // the section shown alone, of the document this.sectionOf
     this.sectionOf = null;
     this.folds = new Map(); // task group -> folded by hand
+    this.pages = new Map(); // one Markdown reader per side of a comparison
+    this.fontStep = 0;
     this.diagrams = new Map(); // png path -> { state: pending | ok | missing | error, ... }
     this.queue = []; // diagrams to render, one at a time: each starts a browser
     this.width = 0;
@@ -165,11 +167,15 @@ export default class OpenSpec extends View {
     if (!visible(this.pinned, this.overlay)) {
       this.launcher?.cancel();
       this.stopWatch();
+      this.releasePages();
       this.scanned = 0;
       this.showing = false;
       return;
     }
-    if (this.center && !this.showing) this.handle.focus();
+    if (!this.showing) {
+      this.handle?.focus();
+      cx.notify();
+    }
     this.showing = true;
     this.renderNext(cx);
     const { folder, machine } = this.pinned ?? location();
@@ -209,6 +215,12 @@ export default class OpenSpec extends View {
   stopWatch() {
     this.watching?.pending.cancel();
     this.watching = null;
+  }
+
+  close() {
+    this.stopWatch();
+    this.releasePages();
+    this.diff?.close();
   }
 
   // Herdr limits pending folder watches across all mods. Keep only the visible local root.
@@ -321,7 +333,10 @@ export default class OpenSpec extends View {
     if (!doc || (!again && this.texts.has(doc.path))) return;
     const { texts, machine } = this;
     cx.spawn(async (cx) => {
-      const text = await readTextFile(doc.path, { on: machine }).catch(() => null);
+      const raw = await readTextFile(doc.path, { on: machine }).catch(() => null);
+      const text = raw?.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n") ?? null;
+      if (again && texts === this.texts && this.readingPath === doc.path && this.machine === machine)
+        this.pages?.get(null)?.refreshImages(cx);
       if (texts !== this.texts || text === texts.get(doc.path)) return;
       texts.set(doc.path, text);
       cx.notify();
@@ -362,18 +377,19 @@ export default class OpenSpec extends View {
   }
 
   // Use the same editor navigation as Search so an existing draft wins on either host.
-  openFile() {
+  openFile(destination) {
     const doc = this.currentDoc(), space = spaces().find((s) => s.active);
     if (!this.center || !doc || !space || !find(layout(), "search-editor")) return;
     const root = this.data.root;
-    const file = doc.path.slice(root.length + 1);
+    const { path, ...target } = destination ?? doc;
+    const file = path.startsWith(root + "/") ? path.slice(root.length + 1) : path;
     const heading = this.sectionOf === doc.path && this.parsed?.path === doc.path
       ? this.parsed.outline[this.section]?.title : null;
     const line = heading ? (locate(this.parsed.text, heading)?.from ?? 1) - 1 : 0;
     this.dismiss();
     setShared("project-search.result", {
       space: space.id, at: Date.now(), doc: { root, file, on: this.machine },
-      target: { line, character: 0 },
+      target: destination ? target : { line, character: 0 },
     });
     run("files-code.search-result");
   }
@@ -543,17 +559,52 @@ export default class OpenSpec extends View {
     });
   }
 
-  // Markdown with its mermaid blocks drawn. `inset`: px the surroundings take from the column.
-  // With `ask` (the file's path), every block (paragraph, list item, heading…) is a row
-  // of its own with an ask icon, quoting that block and pointing at its lines.
-  rich(t, id, text, { size = 15, color = t.foreground, inset = 0, ask = null } = {}) {
-    const md = (key, s) => TextView.markdown(key, s).selectable(true).w_full().text_size(size).text_color(color);
+  releasePages() {
+    if (!this.pages) return;
+    for (const page of this.pages.values()) page.close();
+    this.pages.clear();
+  }
+
+  // The command row mounts the same Markdown and syntax providers as Files.
+  // A different layout may only have the standalone OpenSpec mod.
+  pageFor(revision) {
+    if (!this.markdown) return null;
+    let page = this.pages.get(revision);
+    if (!page) {
+      const path = this.readingPath, on = this.machine;
+      const git = revision ? { root: this.data.root, revision } : null;
+      page = this.markdown.reader({ path, on, git }, this.markdownTools(), target => {
+        if (!target) return notify({ title: "Unsupported link", level: "warning" });
+        if (this.center && find(layout(), "search-editor")) this.openFile(target);
+        else notify({ title: "Open this link in Workbench", body: target.path });
+      });
+      this.pages.set(revision, page);
+    }
+    this.drawn.add(revision);
+    return page;
+  }
+
+  // Each comment still quotes its original Markdown, including fences, even
+  // when the visible row contains just a preview.
+  rich(t, id, text, { size = 15, color = t.foreground, inset = 0, ask = null,
+    revision = null, highlight, marker } = {}) {
+    const page = this.pageFor(revision);
+    size += this.fontStep;
+    const range = highlight && { start: highlight[0], end: highlight[1] };
+    const md = (key, s) => {
+      if (page) return page.render(key, s, { t, size, color, range, marker });
+      const view = TextView.markdown(key, s).raw_html(false).scrollable(false).selectable(true)
+        .w_full().text_size(size).text_color(color);
+      if (range) view.highlight_range(range.start, range.end, marker);
+      return view;
+    };
     const prose = (key, s) => !ask ? md(key, s) : v_flex().w_full().gap(8).children(markdownBlocks(s).map((b, j) => {
       const k = `${key}-b${j}`;
       return this.hoverable(h_flex().id(k).w_full().gap(6).items_start(), k)
         .child(div().flex_1().min_w(0).child(md(`${k}-md`, b)))
         .child(this.askIcon(t, k, () => this.openAsk(ask, { quote: b })));
     }));
+    if (page || this.center || revision) return prose(id, text);
     const parts = splitMermaid(text);
     if (!parts.some((p) => p.mermaid !== undefined)) return prose(id, text);
     return v_flex().w_full().gap(10).children(parts.map((p, i) => p.mermaid !== undefined
@@ -938,7 +989,7 @@ export default class OpenSpec extends View {
           })
           .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(12).flex_none().text_color(t.dim))
           .when(Boolean(g.number), (el) => el.child(div().flex_none().text_size(13).text_color(t.dim).child(g.number)))
-          .child(div().flex_1().min_w(0).text_size(16).font_medium().text_color(t.foreground).child(g.title))
+          .child(div().flex_1().min_w(0).font_medium().child(md(`g${i}-title`, g.title, t.foreground, 16)))
           .when(g.total > 0, (el) => el.child(this.progress(t, g))))
         .when(!folded, (el) => el.children(g.items.map((item, n) => item.note !== undefined
           ? md(`g${i}-note-${n}`, item.note, t.muted, 14, path)
@@ -948,19 +999,21 @@ export default class OpenSpec extends View {
       // On Active, the change's row above already shows this.
       .when(this.tab !== "active", (el) => el.child(this.overall(t, tasks)))
       .when(Boolean(tasks.intro), (el) => el.child(md("intro", tasks.intro, t.muted, 14, path)))
-      .children(tasks.groups.map(group).filter((_g, i) => only === null || i === only));
+      .children(only === null ? tasks.groups.map(group) : [group(tasks.groups[only], only)]);
   }
 
   specView(t, spec, path, pick) {
     const OP = { ADDED: t.ansi2, MODIFIED: t.accent, REMOVED: t.ansi1, RENAMED: t.muted };
     const WORD = { WHEN: t.accent, THEN: t.ansi2 };
     const md = (id, text, size = 15) => this.rich(t, `${path}-${id}`, text, { size, inset: 76, ask: path });
+    const title = (id, text, size, color) => div().flex_1().min_w(0).font_medium()
+      .child(this.rich(t, `${path}-${id}-title`, text, { size, color }));
     const pill = (op) => div().flex_none().px(6).py(1).rounded(4).border_1().border_color(OP[op]).text_size(11).font_medium().text_color(OP[op]).child(op);
     const ask = (key, quote) => this.askIcon(t, key, () => this.openAsk(path, { quote }));
     // The title row asks about the whole scenario, each step's row about that step.
     const scenario = (c, id) => v_flex().gap(6).p(10).rounded(7).bg(t.background).border_1().border_color(t.border)
       .child(this.hoverable(h_flex().id(`${path}-${id}-c`).gap(8).items_start(), `${path}-${id}-c`)
-        .child(div().flex_1().min_w(0).text_size(14).font_medium().text_color(t.foreground).child(c.title))
+        .child(title(id, c.title, 14))
         .child(ask(`${path}-${id}-c`, [`Scenario: ${c.title}`, ...c.steps.map((p) => `${p.word} ${p.text}`)].join("\n"))))
       .when(Boolean(c.notes), (el) => el.child(md(`${id}-notes`, c.notes, 14)))
       .children(c.steps.map((p, i) => this.hoverable(h_flex().id(`${path}-${id}-step-${i}`).gap(8).items_start(), `${path}-${id}-step-${i}`)
@@ -969,7 +1022,7 @@ export default class OpenSpec extends View {
         .child(ask(`${path}-${id}-step-${i}`, `${p.word} ${p.text}`))));
     const requirement = (r, op, id) => v_flex().gap(10).p(12).rounded(9).bg(t.raised).border_1().border_color(t.border)
       .child(this.hoverable(h_flex().id(`${path}-${id}-r`).gap(8).items_start().justify_between(), `${path}-${id}-r`)
-        .child(div().flex_1().min_w(0).text_size(16).font_medium().text_color(t.foreground).child(r.title))
+        .child(title(id, r.title, 16))
         .when(Boolean(op), (el) => el.child(pill(op)))
         .child(ask(`${path}-${id}-r`, [`Requirement: ${r.title}`, r.body].filter(Boolean).join("\n"))))
       .when(Boolean(r.body), (el) => el.child(md(`${id}-body`, r.body)))
@@ -978,14 +1031,14 @@ export default class OpenSpec extends View {
       const s = spec.sections[pick.section], at = pick.requirement;
       if (at !== null) return v_flex().w_full().child(requirement(s.requirements[at], s.op, `s${pick.section}-r${at}`));
       return v_flex().w_full().gap(10)
-        .when(Boolean(s.title), (el) => el.child(div().text_size(13.5).font_medium().text_color(t.muted).child(s.title)))
+        .when(Boolean(s.title), (el) => el.child(title(`s${pick.section}`, s.title, 13.5, t.muted).flex_none()))
         .when(Boolean(s.op), (el) => el.child(h_flex().child(pill(s.op))))
         .when(Boolean(s.intro), (el) => el.child(md(`s${pick.section}-intro`, s.intro)));
     }
     return v_flex().w_full().gap(14)
       .when(Boolean(spec.intro), (el) => el.child(md("intro", spec.intro)))
       .children(spec.sections.map((s, i) => v_flex().gap(10)
-        .when(Boolean(s.title), (el) => el.child(div().text_size(13.5).font_medium().text_color(t.muted).child(s.title)))
+        .when(Boolean(s.title), (el) => el.child(title(`s${i}`, s.title, 13.5, t.muted).flex_none()))
         .when(Boolean(s.op) && !s.requirements.length, (el) => el.child(h_flex().child(pill(s.op))))
         .when(Boolean(s.intro), (el) => el.child(md(`s${i}-intro`, s.intro)))
         .children(s.requirements.map((r, n) => requirement(r, s.op, `s${i}-r${n}`)))));
@@ -1049,6 +1102,9 @@ export default class OpenSpec extends View {
         .when(several, (row) => row.children(files.map((d) => this.docButton(t, d, d.id === doc.id))))
         .when(several && deltas.length > 0, (row) => row.child(this.specsTab(t, deltas, doc)))
         .child(div().flex_1())
+        .when(!!this.markdown, row => row.children([-1, 1].map(d =>
+          this.button(t, "os-font-" + d, d < 0 ? "A−" : "A+", false, () => { this.fontStep += d; },
+            this.fontStep === (d < 0 ? -2 : 8)).tooltip(d < 0 ? "Smaller text" : "Larger text"))))
         .child(this.diffButton(t))
         .when(this.center && Boolean(find(layout(), "search-editor")), (row) => row.child(
           h_flex().id("os-open-file").flex_none().px(9).py(4).gap(5).items_center().rounded(6).cursor_pointer()
@@ -1181,13 +1237,24 @@ export default class OpenSpec extends View {
       .child(this.diff ? "Read" : "Git diff");
   }
 
-  render() {
+  render(cx) {
     this.launcher?.observe();
     if (this.launcher?.form && !this.launcher.current(this.launcher.form)) this.launcher.cancel();
     const t = theme();
     const repo = (this.data?.root || this.folder).split("/").pop();
     const where = [repo, this.machine].filter(Boolean).join(" · ");
-    return v_flex().id("os-root").size_full().min_h(0).p(this.compact ? 8 : 12).gap(10).rounded(10).overflow_hidden()
+    const tools = globalThis[Symbol.for("herdr.files-code.reviews")]?.markdownTools;
+    const provider = globalThis[Symbol.for("herdr.files-code.markdown")];
+    const markdown = tools && provider?.reader ? provider : null;
+    const path = this.currentDoc()?.path;
+    if (path !== this.readingPath || this.machine !== this.readingOn || this.markdownTools !== tools || this.markdown !== markdown)
+      this.releasePages();
+    this.readingPath = path;
+    this.readingOn = this.machine;
+    this.markdownTools = tools;
+    this.markdown = markdown;
+    this.drawn = new Set();
+    const root = v_flex().id("os-root").size_full().min_h(0).p(this.compact ? 8 : 12).gap(10).rounded(10).overflow_hidden()
       .bg(t.background).border_1().border_color(t.border).text_size(13)
       .when(this.center, el => el.track_focus(this.handle))
       .on_size_change((size, cx) => {
@@ -1240,8 +1307,13 @@ export default class OpenSpec extends View {
         .when(Boolean(this.folder || this.pinned), (row) => row.child(this.expandButton(t)))
         .when(Boolean(this.overlay), (el) => el.child(this.closeButton(t))))
       .when(!this.center, el => el.child(this.categories(t)))
-      .child(this.body(t))
+      .when(this.showing || checking(), el => el.child(this.body(t)))
       .when(Boolean(this.asking && this.data), (el) => el.child(this.composer(t)))
       .when(this.pending().length > 0, (el) => el.child(this.review(t)));
+    for (const [key, page] of this.pages) {
+      if (this.drawn.has(key)) page.flush(cx);
+      else { page.close(); this.pages.delete(key); }
+    }
+    return root;
   }
 }
