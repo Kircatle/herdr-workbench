@@ -15,9 +15,14 @@ in its app home. Read that profile’s `AGENTS.md` and, if present, its
    are separate and optional. Project Search runs Git, a shell and
    ripgrep (`rg`) on the project machine, reads saved files and writes
    replacements there. It uses Herdr’s connection for remote projects.
+   OpenSpec Reader scans saved Markdown on the project machine. Ask reads
+   the clipboard and Send uses `hc send`. Optional `mmdc` runs locally.
+   Start agent passes a task to a new tab on the project machine or to
+   a local agent working over SSH through `hc`. The agent can edit files
+   and send project content to its provider. Link agent sends no message.
    Spaces runs Git, shell commands, Docker and DDEV discovery on project
    machines. Starting containers can download images and run project code.
-2. Copy the twelve mod directories from `packages/*/mods/*` directly into
+2. Copy all thirteen mod directories from `packages/*/mods/*` directly into
    the profile’s `mods/`. Keep their contents together, including
    `files-code/assets/`. Add `layouts/code-files.json`, then merge the
    root `keys.json` once. Leave existing shortcuts in place unless the

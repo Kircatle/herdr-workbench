@@ -33,37 +33,12 @@
       "resizable": false,
       "children": [
         {
-          "id": "brand",
-          "type": "block",
-          "content": {
-            "mod": "workspace-chrome"
-          },
-          "size": {
-            "px": 256
-          },
-          "window_drag": true,
-          "resizable": false
-        },
-        {
           "id": "tabs",
           "type": "block",
           "content": {
             "mod": "code-tabs"
           },
           "window_drag": true
-        },
-        {
-          "id": "skillshare-toggle",
-          "type": "block",
-          "content": {
-            "mod": "skillshare",
-            "props": {
-              "role": "toggle"
-            }
-          },
-          "size": {
-            "px": 118
-          }
         }
       ]
     },
@@ -71,6 +46,33 @@
       "id": "work-body",
       "type": "row",
       "children": [
+        {
+          "id": "activity-bar",
+          "type": "column",
+          "size": { "px": 40 },
+          "min": 40,
+          "max": 40,
+          "resizable": false,
+          "children": [
+            {
+              "id": "panel-tools",
+              "type": "block",
+              "size": { "px": 120 },
+              "content": { "mod": "code-tabs", "props": { "rail": "panels" } }
+            },
+            {
+              "id": "skillshare-toggle",
+              "type": "block",
+              "size": { "px": 40 },
+              "content": { "mod": "code-tabs", "props": { "rail": "skillshare" } }
+            },
+            {
+              "id": "workspace-tools",
+              "type": "block",
+              "content": { "mod": "code-tabs", "props": { "rail": "workspace" } }
+            }
+          ]
+        },
         {
           "id": "panel",
           "type": "column",
@@ -121,33 +123,48 @@
           "hidden": false
         },
         {
-          "id": "main",
-          "type": "block",
-          "content": {
-            "tab": "active",
-            "pane": {
-              "header": {
-                "content": {
-                  "mod": "pane"
-                },
-                "reveal": "always",
-                "height": 30,
-                "position": "top"
-              },
-              "background": "background",
-              "border": {
-                "width": 1,
-                "color": "border"
-              },
-              "focus": {
-                "width": 1,
-                "color": "accent"
-              },
-              "radius": 10,
-              "gap": 8,
-              "lone": true
+          "id": "work-center",
+          "type": "stack",
+          "active": "main",
+          "children": [
+            {
+              "id": "main",
+              "type": "block",
+              "content": {
+                "tab": "active",
+                "pane": {
+                  "header": {
+                    "content": {
+                      "mod": "pane"
+                    },
+                    "reveal": "always",
+                    "height": 30,
+                    "position": "top"
+                  },
+                  "background": "background",
+                  "border": {
+                    "width": 1,
+                    "color": "border"
+                  },
+                  "focus": {
+                    "width": 1,
+                    "color": "accent"
+                  },
+                  "radius": 10,
+                  "gap": 8,
+                  "lone": true
+                }
+              }
+            },
+            {
+              "id": "openspec-reader",
+              "type": "block",
+              "content": {
+                "mod": "openspec-reader",
+                "props": { "center": true }
+              }
             }
-          }
+          ]
         },
         {
           "id": "skillshare-panel",

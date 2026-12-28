@@ -5,7 +5,7 @@ Workbench includes the original [Skillshare panel](https://github.com/runkids/sk
 [Skillshare CLI](https://github.com/runkids/skillshare#installation) on
 each machine where you manage skills.
 
-Open **Skillshare** on the tab bar. The panel follows the current space's
+Open **Skillshare** on the left icon bar. The panel follows the current space's
 machine and the focused terminal's folder. In a Skillshare project, switch
 between **Project** and **Global**, or choose **All** to see both libraries.
 
@@ -46,10 +46,11 @@ list first, including any files you edited outside the panel.
 ## Layout and panel updates
 
 To add the panel to a custom layout, copy [the mod folder](../packages/skillshare/mods/skillshare)
-into the profile's `mods` directory. Copy the `skillshare-toggle` and
-`skillshare-panel` nodes from [code-files.json](../layouts/code-files.json)
-after your tab bar and before the right sidebar respectively. Keep the
-panel outside the Files and Changes stack so it stays open across spaces.
+into the profile's `mods` directory. Place the `skillshare-panel` node from
+[code-files.json](../layouts/code-files.json) before the right sidebar,
+outside the Files and Changes stack. Workbench uses `code-tabs` to draw
+`skillshare-toggle` in the left icon bar. For a standalone button beside
+your tabs, use a 118 px block with `{"mod":"skillshare","props":{"role":"toggle"}}`.
 
 When a newer release is available, **Update panel** in the header updates
 the installed mod and keeps your layout and other mods in place.

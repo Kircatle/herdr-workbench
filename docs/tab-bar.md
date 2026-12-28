@@ -11,7 +11,10 @@
 - **Switch and move.** Click a tab, or scroll over the bar, one tab per notch. Drag a tab to reorder it. Drop a file from the tree onto the bar to open it at that spot.
 - **Close.** The **×** on the active tab or a middle click closes a tab.
 - **The tab menu.** Right-click a tab for Rename, New tab, Close, Close Others, Close to the Right, Close to the Left, Close All Files and Close All. Close All Files appears when the space has both file tabs and other tabs. A bulk close asks first when it would end running programs or close the space.
-- **The side panel.** **Files** and **Changes** at the right end of the bar show or hide the left panel. Each space remembers its choice.
+- **The side panel.** **Files** and **Changes** on the left icon bar show or hide the left panel. Each space remembers its choice.
+- **[OpenSpec](editor.md#openspec-reader).** Click **OpenSpec** or press **Cmd+Option+O** to switch the center between your current tab and the reader. Click any tab to return to it.
+- **[Skillshare](skillshare.md).** The fourth icon opens the library beside the active tab.
+- **Workspace controls.** At the bottom of the left bar, the magnifier finds a tab, space or agent. The button below it hides the entire right sidebar. Click again to restore its width. Hover over any icon for its name.
 - **New terminals.** **Cmd+T**, **Terminal** in the **+** menu and **New tab** in the tab menu open a terminal. From an editor, it starts in the last terminal folder of that space, or in the project folder when the space has none.
 - **Window buttons.** On Windows and Linux, where the system draws none, the bar has minimize, maximize and close.
 

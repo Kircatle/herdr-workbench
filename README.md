@@ -10,7 +10,7 @@ Start Herdr Desktop once. Paste this line into your coding agent on the same com
 Read ~/.config/herdr-app/AGENTS.md, then add this layout: https://github.com/Kircatle/herdr-workbench/tree/main
 ```
 
-The [recipe](RECIPE.md) covers all twelve mods and the `code-files` layout. If your Herdr profile lives elsewhere, use its path in the prompt. The agent can install from a plain clone without fetching the optional GigaCode submodule.
+The [recipe](RECIPE.md) covers all thirteen mods and the `code-files` layout. If your Herdr profile lives elsewhere, use its path in the prompt. The agent can install from a plain clone without fetching the optional GigaCode submodule.
 
 **Access.** The mods read and edit projects, run local and remote commands, and read agent usage history. For eligible local Cursor sessions, the Agents panel uses macOS Keychain to query Cursor’s API. Spaces checks for Docker Compose and DDEV projects on connected machines. Skillshare checks for updates. The dashboard’s own online checks are opt-in. [Details](RECIPE.md#watch-out)
 
@@ -28,7 +28,7 @@ Each feature has a page with everything it does.
 
 | Feature | In short | Mod IDs |
 |---|---|---|
-| [Editor](docs/editor.md) | A file tree, Markdown editor, project search and replace, language tools and inline Git change review | `files-code`, `markdown-editor`, `project-search` |
+| [Editor](docs/editor.md) | A file tree, Markdown editor, project search and replace, language tools and inline Git change review | `files-code`, `markdown-editor`, `project-search`, `openspec-reader` |
 | [Tab Bar](docs/tab-bar.md) | Files, terminals and agents in one row, closing in bulk, and the **+** menu | `code-tabs`, `new-menu-code` |
 | [Spaces](docs/spaces.md) | Project folders, worktrees, agent counts and container controls | `spaces-sidebar` |
 | [New Space and Remote Machines](docs/remote.md) | Open a folder on this computer or on an SSH machine | `space-new`, `remote` |
@@ -59,6 +59,7 @@ The `code-files` layout puts them together: the Files panel on the left, the tab
 - **Go to definition:** <kbd>F12</kbd> jumps to a symbol's definition, and <kbd>Ctrl</kbd>+<kbd>-</kbd> comes back.
 - **[Find all references](docs/editor.md#find-all-references).** Press <kbd>Shift</kbd>+<kbd>F12</kbd> on a symbol or <kbd>Cmd</kbd>+click its definition (<kbd>Ctrl</kbd>+click on Linux and Windows). Click a result to preview the code inline or double-click to open it.
 - **Review a change:** click a marker beside the line numbers, or press <kbd>Alt</kbd>+<kbd>F3</kbd>, to see the committed lines in red and yours in green, step through the changes and revert one.
+- **[OpenSpec](docs/editor.md#openspec-reader).** Click **OpenSpec** or press **Cmd+Option+O** to read changes, tasks and specs in the center. Use **[Git diff](docs/editor.md#review-a-git-diff)** to compare the open document between a branch or commit and `HEAD` and comment on changed blocks. Choose **Implement…** on an active change to review the first message and start an agent, or link an existing session. **Open file** opens the document in the editor.
 - **[Source Control](docs/editor.md#source-control).** Click **Changes** to review side-by-side diffs, stage individual changes, commit and browse recent history for the project and its submodules.
 - **The Files panel.** Right-click a file for its Git diff, history, external apps or file operations. Search inside a folder, duplicate it, or copy the relative paths of several selected items.
 - **Nothing lost:** a save never overwrites a file changed on disk, and unsaved text comes back when you reopen a closed tab.
@@ -74,6 +75,7 @@ The `code-files` layout puts them together: the Files panel on the left, the tab
 - **Close in bulk:** right-click a tab for Close Others, Close to the Right or Left, Close All Files and Close All. It asks first when programs would end.
 - **Drag and drop:** reorder tabs, or drop a file from the tree to open it at that spot.
 - **The + menu:** a terminal, any installed agent by its number key, a new space or a Git worktree.
+- **Left icon bar.** Open Files, Changes, OpenSpec or Skillshare at the top. The bottom two icons find a tab, space or agent and hide or show the right sidebar.
 - **Per space.** Herdr remembers which panel you left open in each space, including Files, Search and Changes. A closed panel stays closed.
 
 <kbd>Cmd</kbd>+<kbd>T</kbd> opens a terminal in the space's last terminal folder. You can [choose a shell for each machine](docs/tab-bar.md#default-shell), such as fish on one and zsh on another.
@@ -199,6 +201,7 @@ The [root keymap](keys.json) contains all Workbench shortcuts. The bindings use 
 | New space | <kbd>Cmd</kbd>+<kbd>N</kbd> | `"cmd-n": "mod.open:space-new"` in `global` |
 | Work on a machine | <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd> | `"cmd-shift-n": "mod.open:remote"` in `global` |
 | Agent Usage | <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>U</kbd> | `"cmd-shift-u": "mod.open:agent-usage"` in `global` |
+| Toggle OpenSpec in the center | <kbd>Cmd</kbd>+<kbd>Option</kbd>+<kbd>O</kbd> | `"cmd-alt-o": "code-tabs.openspec"` in `layout:code-files` |
 | Next agent needing attention | <kbd>Cmd</kbd>+<kbd>Option</kbd>+<kbd>P</kbd> | `"cmd-alt-p": "agents-limits.next-attention"` in `layout:code-files` |
 | Agent by position | <kbd>Cmd</kbd>+<kbd>Option</kbd>+<kbd>1–9</kbd> | `"cmd-alt-1": "agent.select:1"` through `"cmd-alt-9": "agent.select:9"` in `layout:code-files` |
 | New terminal tab | <kbd>Cmd</kbd>+<kbd>T</kbd> | `cmd-t` in `layout:code-files` |
@@ -250,7 +253,7 @@ herdr-app do layout.switch --name code-files
 herdr-app status
 ```
 
-This installs twelve Workbench mods, the GigaCode mod, display and sound preferences, shortcuts and both sets of CLI hooks. The layout opens Skillshare beside the editor. Click **Skillshare** to hide it on a smaller screen.
+This installs thirteen Workbench mods, the GigaCode mod, display and sound preferences, shortcuts and both sets of CLI hooks. The layout opens Skillshare beside the editor. Click **Skillshare** to hide it on a smaller screen.
 
 - `--codex-tasks` enables `update_plan` for new Codex sessions launched from Herdr. It keeps custom launch commands and leaves the global Codex configuration unchanged.
 - Omit `--usage-online` to leave periodic online checks off in a new Agent Usage profile. The flag enables Codex checks on this computer and connected machines, and Cursor checks on this Mac. Existing choices in **Agent Usage → Settings → Subscriptions** take priority.
@@ -332,7 +335,7 @@ The default profile is `~/.config/herdr-app` on macOS and Linux, and `%USERPROFI
 
 **2. Merge the shortcuts.** Open your profile’s `keys.json` alongside the [Workbench key bindings](keys.json). Copy the individual bindings into the matching sections, including both `> Input` sections for Project Search. Add any missing section once. Keep existing assignments unless you want to replace them. [Keys](#keys) lists what each binding does.
 
-**3. Check all twelve installed mods.** Run `herdr-app check` on each folder you copied. For example, on macOS or Linux from the checkout, run
+**3. Check all thirteen installed mods.** Run `herdr-app check` on each folder you copied. For example, on macOS or Linux from the checkout, run
 
 ```sh
 sh -c '
@@ -378,6 +381,7 @@ To switch back to Herdr’s default layout, run `herdr-app do layout.switch --na
 - **Git and Python.** Install Git for the change marks. Several file operations and navigation helpers run `python3` by name. On Windows, check that `python3 --version` prints a version in a new terminal, even if you used `py -3` for the installer. The native Windows file tree also uses Windows PowerShell (`powershell.exe`).
 - **Spaces.** [Container discovery](docs/spaces.md#what-spaces-accesses) uses a Unix shell, `find`, Docker Compose and DDEV on the project machine. Starting a stack may pull images and run project code. You can use folders and Git without container tools.
 - **Project Search.** Install ripgrep (`rg`) on each machine that holds projects you search. Search runs Git and shell commands there and reads saved files. Replace writes directly to disk. Remote searches and edits use Herdr’s connection to that machine. Search makes no calls to an online search service.
+- **[OpenSpec Reader](docs/editor.md#openspec-reader).** The reader scans saved Markdown using a shell, Git, `find` and `awk` on the project machine through Herdr. **Ask** reads the clipboard. Sending comments uses `hc send`. **Start agent** opens a new tab with your message. The agent can edit files and share project content with its provider. **Link agent** sends no message. Diagram rendering uses optional local `mmdc`.
 - **Highlighting and language servers.** TextMate highlighting needs Node.js and a local VS Code or Cursor. Completions, hover, definitions and references use the [language tools](docs/editor.md#language-servers) on the machine that holds the project.
 - **Skillshare.** Install and configure the Skillshare CLI on each machine where you use the [Skillshare panel](docs/skillshare.md). **Sync** applies changes to your tools. To publish changes to Git, open the source repository at the bottom of the panel.
 - **Usage limits.** `agents-limits` runs `python3`. Codex limits come from the active session on macOS or Linux, and Cursor limits from the macOS Keychain and Cursor's API.
@@ -390,7 +394,7 @@ Choose a package to add its features to another layout. Each recipe describes th
 
 | Package | Included mods |
 |---|---|
-| [Editor](packages/editor/RECIPE.md) | `files-code`, `markdown-editor`, `project-search`, `code-tabs`, `new-menu-code`, `code-status` |
+| [Editor](packages/editor/RECIPE.md) | `files-code`, `markdown-editor`, `project-search`, `openspec-reader`, `code-tabs`, `new-menu-code`, `code-status` |
 | [Spaces](packages/spaces/RECIPE.md) | `spaces-sidebar`, `space-new`, `remote` |
 | [Agent Usage](packages/agent-usage/RECIPE.md) | `agent-usage`, `agents-limits` |
 | [Skillshare](packages/skillshare/RECIPE.md) | `skillshare` |
@@ -413,14 +417,15 @@ sh -c '
 | `files-code` | `space-new` for the local home icon, `project-search` for the magnifier | the `files` block | the `mod:files-code` section |
 | `markdown-editor` | `files-code` for the document buffer | the `markdown` block in the zero-height `search-commands` row | |
 | `project-search` | `files-code` for opening matches and file icons | `search` in `panel-body` and the [`search-commands` row](packages/editor/RECIPE.md#built-from) | the search bindings in [Editor’s keymap](packages/editor/keys.json) |
-| `code-tabs` | `new-menu-code`, `files-code` for icons | the `tabs` block | the `layout:code-files` section, under your layout's name |
+| `openspec-reader` | `code-tabs` for switching views and `files-code` for opening documents | `openspec-reader` beside `main` in `work-center` with `{"center":true}` | `cmd-alt-o` in `layout:code-files`, `cmd-w` in `mod:openspec-reader` |
+| `code-tabs` | `new-menu-code`, `files-code` for icons | `tabs` and the left `activity-bar` column | the `layout:code-files` section, under your layout's name |
 | `new-menu-code` | `code-tabs`, `space-new` | none: the tab bar's **+** opens it | |
 | `spaces-sidebar` | `space-new`, `remote` | the `spaces` block | |
 | `space-new` | `remote` | none: a dialog | `cmd-n` in `global` |
 | `remote` | `space-new` | none: a dialog | `cmd-shift-n` in `global` |
 | `agents-limits` | | the `agents` block | `layout:code-files` in the [Agent Usage keymap](packages/agent-usage/keys.json), under your layout’s name |
 | `agent-usage` | `agents-limits` for Cursor | `usage-side` above `spaces`, with `"props": {"role": "side"}` | `cmd-shift-u` in `global` |
-| `skillshare` | | `skillshare-toggle` after tabs and `skillshare-panel` before the sidebar | |
+| `skillshare` | | `skillshare-toggle` in the left icon bar and `skillshare-panel` before the sidebar | |
 | `code-status` | `files-code` | a new block along the bottom | |
 
 Set a block’s content to the mod, as in `{ "mod": "files-code" }`. For the status bar, add a block such as `{ "id": "status", "type": "block", "content": { "mod": "code-status" }, "size": { "px": 28 } }`. `code-tabs` shows and hides the nodes `panel` and `panel-body`, and `spaces-sidebar` and `agents-limits` read the width of `sidebar`, so keep those ids. [code-files.json](layouts/code-files.json) shows the whole arrangement.
@@ -446,6 +451,8 @@ For a fork, update the GitHub URL in the install prompt to point at your own def
 The Files menu adapts [Stefano Ginella’s File Explorer](https://github.com/stefanoginella/herdr-powertools/tree/1453adf04e4aeb2508a10035209891725ee2da5e/packages/file-explorer). [Apache 2.0 license](packages/editor/mods/files-code/LICENSE.txt) · [Changes and credits](packages/editor/mods/files-code/NOTICE.txt)
 
 Workbench adapts [Stefano Ginella’s Project Search](https://github.com/stefanoginella/herdr-powertools/tree/304c7c7d6f9b4fb9772396ab18140cfa9ca62032/packages/project-search) for its file tree and editor. [Apache 2.0 license](packages/editor/mods/project-search/LICENSE.txt) · [Changes and credits](packages/editor/mods/project-search/NOTICE.txt)
+
+Workbench adapts [sergigp’s OpenSpec Reader](https://github.com/sergigp/openspec-reader/tree/7755c354a69c2c6b285002cde878bb86e298956f) for the editor and remote workspaces. [MIT license](packages/editor/mods/openspec-reader/LICENSE.txt) · [Changes and credits](packages/editor/mods/openspec-reader/NOTICE.txt)
 
 The Spaces panel adapts [Stefano Ginella’s Spaces Sidebar](https://github.com/stefanoginella/herdr-powertools/tree/1453adf04e4aeb2508a10035209891725ee2da5e/packages/spaces-sidebar). [Apache 2.0 license](packages/spaces/mods/spaces-sidebar/LICENSE.txt) · [Changes and credits](packages/spaces/mods/spaces-sidebar/NOTICE.txt)
 

@@ -2,7 +2,7 @@ import { loadProjectIcons, projectIcon } from "./project-icons.js";
 import { TabMenu } from "./menu.js";
 import { ACTIONS, closeTabs } from "./tab-close.js";
 import { View, div, svg, image } from "gpui-kit";
-import { h_flex, ScrollHandle } from "gpui-base";
+import { h_flex, v_flex, ScrollHandle } from "gpui-base";
 import { checking, spaces, panes, terminals, focused, exec, run, openOverlay, theme, window, shared, setShared, layout, settings, props, nextCommand } from "herdr";
 
 // What the files-code tree is dragging: { path, props, ended?, open?(space, index, cx) } (no open: a folder).
@@ -15,6 +15,61 @@ function find(node, id) {
     if (found) return found;
   }
   return null;
+}
+
+function toggleReader() {
+  const center = find(layout(), "work-center");
+  if (!find(center, "openspec-reader")) return;
+  const child = center.active === "openspec-reader" ? "main" : "openspec-reader";
+  run("layout.select", { stack: center.id, child });
+}
+
+const enabledPanels = () => shared("workspace.panels") ?? ["files", "changes"];
+
+function tool(t, id, title, icon, active, click, compact = false) {
+  return h_flex().id(id).relative().size(compact ? 26 : 36).flex_none().items_center().justify_center()
+    .rounded(compact ? 6 : 8).text_color(active ? t.foreground : t.muted)
+    .when(active, el => el.bg(t.selected))
+    .hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().tooltip(title)
+    .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(click)
+    .child(icon.size(compact ? 15 : 21))
+    .when(active && !compact, el => el.child(div().absolute().left(-2).top(8).w(2).h(20).rounded(1).bg(t.accent)));
+}
+
+function panelTools(t, root, compact = false) {
+  const panel = find(root, "panel"), body = find(panel, "panel-body");
+  const enabled = enabledPanels(), buttons = [];
+  for (const [id, label, icon] of [["files", "Files", "mods/files/file.svg"], ["changes", "Changes", "mods/changes/changes.svg"]]) {
+    if (!enabled.includes(id) || !find(body, id)) continue;
+    const on = !panel.hidden && body.active === id;
+    buttons.push(tool(t, "panel-" + id, label, svg(icon), on, () => {
+      if (on) run("layout.hide", { id: "panel" });
+      else { run("layout.select", { stack: "panel-body", child: id }); run("layout.show", { id: "panel" }); }
+    }, compact));
+  }
+  const center = find(root, "work-center");
+  if (find(center, "openspec-reader")) {
+    const reading = center.active === "openspec-reader";
+    buttons.push(tool(t, "panel-openspec-reader", reading ? "OpenSpec · Return to tabs" : "OpenSpec",
+      svg("mods/openspec-reader/openspec.svg"), reading, toggleReader, compact));
+  }
+  return buttons;
+}
+
+function renderRail(group, t, root) {
+  const column = v_flex().size_full().items_center().py(2).gap(4);
+  if (group === "panels") return column.children(panelTools(t, root));
+  if (group === "skillshare") {
+    const panel = find(root, "skillshare-panel");
+    return column.when(panel, el => el.child(tool(t, "toggle-skillshare", "Skillshare",
+      image("mods/skillshare/mark.svg"), !panel.hidden, () => run("layout.toggle", { id: panel.id }))));
+  }
+  const sidebar = find(root, "sidebar");
+  return column.justify_end()
+    .child(tool(t, "search", "Go to a tab, space or agent", svg("mods/workspace-chrome/search.svg"),
+      false, () => run("mod.open", { name: "picker" })))
+    .when(sidebar, el => el.child(tool(t, "sidebar-toggle", sidebar.hidden ? "Show right sidebar" : "Hide right sidebar",
+      svg("mods/workspace-chrome/panel-right.svg"), !sidebar.hidden, () => run("layout.toggle", { id: sidebar.id }))));
 }
 
 // Same as the agents mod: drops a status glyph, keeps a leading bracket or quote.
@@ -85,13 +140,19 @@ export default class Tabs extends View {
   init(_props, cx) {
     const options = props();
     if (options?.menu) { this.menu = new TabMenu(options, cx); return; }
+    // Only the tab strip should listen for commands and restore per-space state.
+    if (options?.rail) { this.rail = options.rail; return; }
     if (!checking()) {
       loadProjectIcons(cx);
       cx.spawn(async cx => {
         for (;;) {
           const command = await nextCommand();
+          if (command === "openspec") {
+            toggleReader();
+            continue;
+          }
           if (command === "terminal_undo" || command === "terminal_redo") {
-            terminalUndo(command === "terminal_redo");
+            if (!this.reading) terminalUndo(command === "terminal_redo");
             continue;
           }
           const space = spaces().find(s => s.active), tab = space?.tabs.find(t => t.active);
@@ -108,6 +169,8 @@ export default class Tabs extends View {
     this.scroll = ScrollHandle.new();
     try { this.panels = JSON.parse(localStorage.getItem("panels") ?? "{}"); } catch { this.panels = {}; }
     if (!this.panels || typeof this.panels !== "object" || Array.isArray(this.panels)) this.panels = {};
+    // Older installations saved the reader as a choice in the Files stack.
+    for (const id in this.panels) if (this.panels[id] === "openspec-reader") delete this.panels[id];
     this.swipe = { acc: 0, steps: 0, at: 0, last: 0 };
   }
 
@@ -166,11 +229,19 @@ export default class Tabs extends View {
   render() {
     const t = theme();
     if (this.menu) return this.menu.render(t);
+    if (this.rail) return renderRail(this.rail, t, layout());
     const space = spaces().find(p => p.active);
     if (!checking()) rememberFolder(space);
     const shown = space?.tabs ?? [];
     const active = shown.findIndex(tab => tab.active);
     const selected = shown[active]?.id;
+    const root = layout(), rail = find(root, "activity-bar"), w = window();
+    const center = find(root, "work-center");
+    const reading = center?.active === "openspec-reader";
+    // Keyboard navigation, opening a file or following an agent should reveal the new tab.
+    if (reading && this.reading && (space?.id !== this.space || selected !== this.selected))
+      run("layout.select", { stack: center.id, child: "main" });
+    this.reading = reading;
     if (selected !== this.selected || active !== this.selectedIndex) {
       this.selected = selected;
       this.selectedIndex = active;
@@ -202,6 +273,7 @@ export default class Tabs extends View {
       const lead = panes().find(p => p.tab === c.id && p.program?.agent) ?? panes().find(p => p.tab === c.id);
       const program = lead?.program;
       const name = label(c, lead);
+      const current = c.active && !reading;
       const own = panes().filter(p => p.tab === c.id);
       // A file preview: the next file clicked in the tree replaces it (see files-code).
       const preview = own.length === 1 && own[0].mod === "files-code" && kinds[c.id]?.kind !== "pinned";
@@ -209,7 +281,7 @@ export default class Tabs extends View {
       return h_flex().id(`tab-${c.id}`).relative().h(29).px(10).gap(7).rounded(7).items_center().flex_none().text_size(12.8)
         // A rename or status dot on this or an earlier tab can push the active one out.
         .when(i <= active, el => el.on_size_change((_size, cx) => { this.scroll.scroll_to_item(active); cx.notify(); }))
-        .border(1).border_color(c.active ? t.border : t.chrome).bg(c.active ? t.raised : t.chrome).text_color(c.active ? t.foreground : t.muted)
+        .border(1).border_color(current ? t.border : t.chrome).bg(current ? t.raised : t.chrome).text_color(current ? t.foreground : t.muted)
         .hover(s => s.bg(t.hover))
         .on_mouse_move((e, cx) => {
           this.overTab = e.position;
@@ -225,39 +297,33 @@ export default class Tabs extends View {
           if (drop(cx)) { this.pressed = null; return; }
           const from = this.pressed; this.pressed = null;
           if (from !== null && from !== i) run("tab.move", { id: shown[from].id, index: space.tabs.findIndex(x => x.id === c.id) + 1 });
-          else run("tab.select", { id: c.id });
+          else {
+            if (reading) run("layout.select", { stack: center.id, child: "main" });
+            run("tab.select", { id: c.id });
+          }
         })
         .on_mouse_up("middle", (_e, cx) => { cx.stop_propagation(); run("tab.close", { id: c.id }); })
         .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "code-tabs", kind: "popup", width: 236, props: { menu: "tab", target: { id: c.id, space: space.id } } }); })
         .when(lead?.mod === "files-code", el => el.tooltip(preview ? `${c.name} · preview, double-click to keep` : c.name)
           .child(image(projectIcon(documents[lead.pane]?.file ?? c.name, dark)).size(16).flex_none()))
+        .when(lead?.mod === "openspec-reader", el => el.tooltip(name)
+          .child(svg("mods/openspec-reader/openspec.svg").size(16).flex_none()))
         .when(Boolean(program?.icon), el => el.child(program.tint ? svg(program.icon).size(14).text_color(t.muted) : image(program.icon).size(14)))
         // The UI font may have no italic face, so a preview is also dimmer.
         .child(div().max_w(170).truncate().when(preview, el => el.italic().text_color(c.active ? t.muted : t.dim)).child(c.zoomed ? `${name} Z` : name))
         .when(c.status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
         .when(c.status === "blocked" || c.status === "done", el => el.child(div().size(6).rounded(3).bg(t[c.status])))
-        .when(c.active, el => el.child(div().id(`close-${c.id}`).text_color(t.dim).on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); run("tab.close", { id: c.id }); }).child(svg("mods/pane/close.svg").size(12))))
+        .when(current, el => el.child(div().id(`close-${c.id}`).text_color(t.dim).on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); run("tab.close", { id: c.id }); }).child(svg("mods/pane/close.svg").size(12))))
         .when(Boolean(marker), el => el.child(div().absolute().top(4).bottom(4).w(2).rounded(1).bg(t.accent)
           .when(marker === "left", m => m.left(-2)).when(marker === "right", m => m.right(-2))));
     };
-    const root = layout(), sidebar = find(root, "sidebar"), w = window();
-    // Old saved rails and a dragged-narrow sidebar can be smaller than the window buttons.
+    // The sidebar is on the right in Workbench. Leave the full inset for macOS.
+    const sidebar = !rail && find(root, "sidebar");
     const lightsPadding = w?.platform === "macos" && w.titlebar === "none" && !w.fullscreen && root?.traffic_lights
       ? Math.max(10, (root.traffic_lights[0] + 64) / settings().zoom - (sidebar?.hidden ? 0 : sidebar?.size?.px ?? 0))
       : 10;
     const panel = find(root, "panel"), body = find(root, "panel-body");
-    const enabled = shared("workspace.panels") ?? ["files", "changes"];
-    this.syncPanel(space, panel, body, enabled);
-    const panelButton = (id, label, icon) => {
-      const on = panel && !panel.hidden && body?.active === id;
-      return h_flex().id(`panel-${id}`).h(26).px(8).gap(5).flex_none().items_center().rounded(6)
-        .text_size(12).bg(on ? t.selected : t.chrome).text_color(on ? t.foreground : t.muted)
-        .hover(s => s.bg(t.hover)).on_mouse_down("left", stop)
-        .on_click(() => {
-          if (on) run("layout.hide", { id: "panel" });
-          else { run("layout.select", { stack: "panel-body", child: id }); run("layout.show", { id: "panel" }); }
-        }).child(svg(icon).size(14)).child(label);
-    };
+    this.syncPanel(space, panel, body, enabledPanels());
     return h_flex().id("code-tabs").size_full().min_w(0).px(10).pl(lightsPadding).gap(3).items_center()
       .bg(this.dropAt == null ? t.chrome : t.selected).border_b(1).border_color(this.dropAt == null ? t.border : t.accent)
       .when(this.dropAt != null, el => el.cursor_copy())
@@ -272,12 +338,15 @@ export default class Tabs extends View {
       }))
       .on_mouse_up("left", (_e, cx) => { this.pressed = null; drop(cx); })
       .on_scroll_wheel(e => this.wheel(e))
+      .when(rail, el => el.child(h_flex().flex_none().items_center().gap(8).pl(4).pr(18)
+        .child(image("frame/welcome/herdr.png").size(20).rounded(5))
+        .child(div().text_size(13.5).font_semibold().text_color(t.foreground).child("Herdr"))))
       .child(h_flex().id("tab-scroll").flex_1().min_w(0).h_full().items_center().gap(3).overflow_x_scrollbar().track_scroll(this.scroll)
         .on_size_change((_size, cx) => { if (active >= 0) { this.scroll.scroll_to_item(active); cx.notify(); } })
         .children(shown.map(item)))
       .child(button("tab-new", "+", () => openOverlay({ mod: "new-menu-code", kind: "popup", width: 250, height: 512 })))
-      .when(enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
-      .when(enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))
+      // Standalone tab strips can still control panels without a separate rail.
+      .when(!rail, el => el.children(panelTools(t, root, true)))
       .when(w?.buttons, el => el.child(button("minimize", w.platform === "windows" ? svg("mods/code-tabs/win-min.svg").size(16) : "−", () => run("window.minimize")))
         .child(button("maximize", w.platform === "windows" ? svg(`mods/code-tabs/${w.maximized ? "win-restore" : "win-max"}.svg`).size(16) : "□", () => run("window.maximize")))
         .child(button("close-window", w.platform === "windows" ? svg("mods/code-tabs/win-close.svg").size(16) : svg("mods/pane/close.svg").size(13), () => run("window.close"))));

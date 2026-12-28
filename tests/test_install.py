@@ -153,6 +153,21 @@ class InstallTests(unittest.TestCase):
             self.assertTrue((assets.parent / script).is_file())
         changes, = (b["content"] for b in blocks(layout) if b["id"] == "changes")
         self.assertEqual(changes, {"mod": "files-code", "props": {"sourceControl": True}})
+        panel, = (b for b in blocks(layout) if b["id"] == "panel-body")
+        self.assertEqual([b["id"] for b in panel["children"]], ["files", "changes", "search"])
+        center, = (b for b in blocks(layout) if b["id"] == "work-center")
+        self.assertEqual((center["type"], center["active"]), ("stack", "main"))
+        main, reader = center["children"]
+        self.assertEqual((main["id"], main["content"]["tab"]), ("main", "active"))
+        self.assertEqual(reader["id"], "openspec-reader")
+        self.assertEqual(reader["content"], {"mod": "openspec-reader", "props": {"center": True}})
+        self.assertEqual(bindings["cmd-alt-o"], "code-tabs.openspec")
+        self.assertEqual(expected["mod:openspec-reader"]["cmd-w"], "openspec-reader.dismiss")
+        self.assertEqual(expected["global"]["cmd-alt-o"], "mod.open:openspec-reader")
+        for entry in ("openspec.svg", "ask.svg", "maximize.svg", "minimize.svg",
+                      "ask.js", "data.js", "diff.js", "diff-view.js", "mermaid.js",
+                      "launch.js", "launcher.js", "LICENSE.txt"):
+            self.assertTrue((profile / "mods/openspec-reader" / entry).is_file(), entry)
         for script in ("source-control.js", "source-git.js", "split-diff.js"):
             self.assertTrue((assets.parent / script).is_file())
         for entry in ("python_env.py", "vscode-icons/theme.json",

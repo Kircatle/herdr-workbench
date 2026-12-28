@@ -1,0 +1,6 @@
+{
+  "place": "none",
+  "title": "OpenSpec",
+  "version": "0.6.0-workbench.3",
+  "overlay": { "kind": "window", "key": "openspec-reader", "keep": true, "width": 560, "height": 0.8 }
+}

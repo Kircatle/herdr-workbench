@@ -12,6 +12,10 @@ const commands = child(layout, "search-commands");
 
 async function openSearch() {
   const { cx, settle } = events();
+  // The panel uses timestamps to distinguish requests. Simulated clicks can
+  // otherwise land in the same millisecond and look like the same request.
+  let tick = Date.now();
+  const clock = { now: () => ++tick };
   const clicks = {}, data = {}, timers = [], images = [], calls = [];
   const focus = { space: "a", pane: "b", cwd: "/local", tab: "t" };
   const state = { active: stack.active, query: "", focuses: 0 };
@@ -31,6 +35,7 @@ async function openSearch() {
     return node;
   }
   const host = {
+    Date: clock,
     checking: () => true, focused: () => focus,
     localStorage: { setItem(_key, text) {
       state.kept = JSON.parse(text);
@@ -98,7 +103,7 @@ async function openSearch() {
     panel.render(cx);
     await settle();
   }
-  return { cx, settle, panel, state, clicks, timers, data, images, calls, findInFolder, shortcut };
+  return { cx, settle, panel, state, clicks, timers, data, images, calls, findInFolder, shortcut, clock };
 }
 
 for (const exit of ["escape", "×"]) {
@@ -139,7 +144,7 @@ test("temporary folders preserve manual filters and never replace them in storag
 
 for (const query of ["functionsFrom", ""]) {
   test(`closing search with ${query ? "a query" : "an empty field"} restores Files without stealing focus`, async () => {
-    const { cx, settle, panel, state, clicks, timers, data } = await openSearch();
+    const { cx, settle, panel, state, clicks, timers, data, clock } = await openSearch();
     state.query = query;
     panel.result = { files: [], count: 0 };
     panel.render(cx);
@@ -154,7 +159,7 @@ for (const query of ["functionsFrom", ""]) {
     assert.equal(state.focuses, before);
 
     // Keyboard search should use the current terminal again.
-    data["project-search.ask"] = { at: Date.now() };
+    data["project-search.ask"] = { at: clock.now() };
     panel.render(cx);
     await settle();
     assert.equal(panel.ctx.root, "/local");

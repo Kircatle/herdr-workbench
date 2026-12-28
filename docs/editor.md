@@ -95,6 +95,46 @@ Expand the arrow beside Find or press **Cmd+Option+F** or **Ctrl+H** to open Rep
 
 **Esc** or **×** returns focus to the editor and restores the previous view. Each replacement, including **Replace All**, is one undo step. Replacements follow the same Auto Save setting as typing.
 
+## OpenSpec Reader
+
+Click **OpenSpec** below **Changes** or press **Cmd+Option+O** to read the focused project’s `openspec/` directory in the center. Your tabs and side panels stay in place. **Active** shows task progress, **Specs** lists requirements and scenarios, and **Archived** loads past changes on demand. A narrow window replaces the list with a dropdown.
+
+![OpenSpec in the center of a demo workspace with Files still open and tasks beside the list of changes.](screenshots/mod-openspec-reader.png)
+
+Choose **Open file** to edit the document in Workbench. The editor reuses an existing tab for that file. Reopen the reader to resume at the selected document and section. **Back to tabs**, **Esc** or another click on **OpenSpec** returns to the previous tab. You can also select a different tab. When writing a comment, **Esc** closes the comment box first.
+
+In other layouts, **Cmd+Option+O** opens the standalone floating reader.
+
+### Review a Git diff
+
+Select a spec, proposal, design or task list and click **Git diff** beside **Open file**. Only the open document is compared. The first comparison shows the last commit (`HEAD^` → `HEAD`). Pick a branch in **Branches**, a recent commit in **Commits**, or type a branch name or SHA and press Enter.
+
+The reader compares the selected commit or branch tip directly with `HEAD` using the refs on the project machine. Staged edits, working files and editor drafts stay out of the diff. Switching documents keeps both commits fixed. Click **Compare** to resolve the revisions again.
+
+![The navigation spec with its changed requirements, highlighted words and scenario steps.](screenshots/mod-openspec-diff.png)
+
+Red and green mark removed and added blocks. Changed scenarios include the surrounding steps. Hover a block and click its comment icon to quote it with the original line range and commit. **Add** saves it with your other review comments. **Read** or Esc returns to the document.
+
+### Start or link an agent
+
+In the center, select a change under **Active**. From **Specs**, click **View change →** to see the proposed edits. If several active changes affect that spec, choose one from the dropdown.
+
+1. Click **Implement…** to work on the remaining tasks. The reader suggests **Explore…** when there are no tasks and **Verify…** when all are checked. You can switch modes before starting.
+2. Choose an agent marked **New**. Check the project path and edit the first message as needed. **Cancel** or **Esc** discards the draft.
+3. Click **Start agent** to open a linked tab and send the message. The default implementation message asks the agent to check prerequisites, complete pending tasks, update the checklist and run tests. It leaves archiving to you.
+
+All three default prompts ask the agent to communicate in the language of the selected spec or the change’s specs. If the language is unclear, the agent checks `proposal.md` and then `tasks.md`.
+
+To follow a session already running in this space and project, choose its **Link** entry and click **Link agent**. This sends no message. Click the agent’s status to jump to its tab. **×** removes the link and leaves the session running.
+
+The agent runs on the project machine. In a local space mapped to an SSH project, the agent runs locally and the message directs it to use `hc` on the remote machine. It can edit files, run commands and share project content with its provider. Explore and Verify ask for a read-only review. Switching modes leaves the agent’s permissions unchanged.
+
+### Files and comments
+
+Browsing leaves project files unchanged. The reader watches local documents and polls remote projects every ten seconds while visible. It runs a shell, Git, `awk` and `find` on the project machine through Herdr. Browsing works without the OpenSpec CLI. With local `mmdc`, it runs a headless browser to render diagrams and caches PNGs under `mods/openspec-reader/.cache/`. Clicking a PNG runs `open`. Without `mmdc`, the reader shows the diagram source.
+
+Hover a block to comment on it, or copy a passage and click **Ask**. Ask checks the clipboard for a quote from the current document. **Add** saves a comment locally for review. **Send now** or **Send all** submits the text to an agent through `hc send`.
+
 ## Project search
 
 Click the magnifier in **Files** to search the project shown in the tree. **Find in Folder…** limits the search to a folder until you press **Esc** or click **×**. This restores your previous include filter unless you edited it during the search. **Cmd+Shift+F** toggles Search and Files and can start a search from one line of selected text. Install ripgrep (`rg`) on the machine that holds the files. In a Git repository, results update as you type. In other folders, press **Enter**.
@@ -142,7 +182,7 @@ Click a marker beside the line numbers to review a change in the editor. The arr
 
 ### Source Control
 
-Click **Changes** in the tab bar. Each repository has its own branch, commit message and file groups. The panel reads saved files on the project machine. Save editor changes first.
+Click **Changes** on the left icon bar. Each repository has its own branch, commit message and file groups. The panel reads saved files on the project machine. Save editor changes first.
 
 - Click a file under **Changes** to compare the index with the working tree. **Staged Changes** compares HEAD with the index. A partially staged file appears in both groups. Click the file icon in the toolbar to edit the working copy.
 - Each comparison opens in a read-only preview tab. Opening a file from **Files** replaces the active comparison. If the file is already open, its editor gets focus and the comparison closes. Double-click the comparison tab to keep it open.

@@ -1,0 +1,16 @@
+OpenSpec Reader 0.4.0 by sergigp
+https://github.com/sergigp/openspec-reader/tree/7755c354a69c2c6b285002cde878bb86e298956f
+MIT license (LICENSE.txt).
+
+Herdr Workbench switches the center between the reader and the active tab,
+follows file tabs and remote project mappings, and opens documents in the
+Workbench editor. Wide readers show the entries beside the document.
+Only the displayed local project needs a folder watch.
+
+The Workbench launcher previews editable OpenSpec prompts, starts agents
+with Herdr, and links changes to live panes. Main specs link to active
+changes containing a matching delta. Workflow inspiration from the
+OpenSpec plugin for bb by Aleksander Khanteev, https://getbb.app/marketplace/openspec.
+
+Workbench adds formatted Git comparisons of the selected document,
+with review comments tied to the displayed blocks and revisions.

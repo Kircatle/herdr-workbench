@@ -7,6 +7,18 @@ use `code-tabs.new_terminal`. From an editor, the new shell inherits the last
 terminal directory in that space. A space without a remembered directory
 uses the editor's project folder when it belongs to the same machine.
 
+## OpenSpec Reader
+
+In `code-files`, keep `main` and `openspec-reader` (center true) in the
+`work-center` stack. The OpenSpec button and Cmd-Option-O use `code-tabs`
+to switch between the reader and the active tab. Keep Files independent.
+Open file uses the Search editor bridge. The reader follows editor tabs via
+`files-code.documents` and remote projects via `remote.folders`.
+Keep the agent launcher in the center. Start agent uses `knownAgents()`
+and `tab.new` with `task`. In mapped SSH spaces, start locally and direct
+the agent to use `hc`. Link agent stores a pane ID without sending text.
+The upstream revision and local changes are in `mods/openspec-reader/NOTICE.txt`.
+
 ## Project Search
 
 The magnifier in Files opens Search for the project on the tree’s machine.
@@ -138,7 +150,7 @@ both ways. When updating the panel, keep the existing `skillshare-toggle`
 and `skillshare-panel` nodes in the `code-files` layout.
 
 In `code-files`, `skillshare-toggle` follows `code-tabs` and
-`skillshare-panel` sits between `main` and `sidebar`. The library is
+`skillshare-panel` sits between `work-center` and `sidebar`. The library is
 `~/.config/skillshare/skills`. It uses merge mode with three targets,
 Codex (`~/.agents/skills`), Cursor (`~/.cursor/skills`) and Claude Code
 (`~/.claude/skills`). Use Sync after adding or removing skills. Cursor

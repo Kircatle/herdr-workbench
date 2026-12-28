@@ -3,11 +3,13 @@
     "cmd-n": "mod.open:space-new",
     "cmd-shift-n": "mod.open:remote",
     "cmd-shift-u": "mod.open:agent-usage",
+    "cmd-alt-o": "mod.open:openspec-reader",
     "cmd-shift-f": "project-search.toggle",
     "f4": "project-search.next",
     "shift-f4": "project-search.prev"
   },
   "layout:code-files": {
+    "cmd-alt-o": "code-tabs.openspec",
     "cmd-t": "code-tabs.new_terminal",
     "cmd-z": "code-tabs.terminal_undo",
     "cmd-shift-z": "code-tabs.terminal_redo",
@@ -23,6 +25,9 @@
     "cmd-alt-7": "agent.select:7",
     "cmd-alt-8": "agent.select:8",
     "cmd-alt-9": "agent.select:9"
+  },
+  "mod:openspec-reader": {
+    "cmd-w": "openspec-reader.dismiss"
   },
   "mod:files-code": {
     "cmd-s": "files-code.save",

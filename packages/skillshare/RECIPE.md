@@ -6,7 +6,7 @@ See which tools need a sync, inspect a skill before installing it and review cha
 
 ## What you see
 
-A 118 px slot beside the tabs holds the Skillshare toggle. A 400 px panel opens between the active tab and sidebar, resizable from 380 to 720 px. The 44 px header shows the Skillshare mark, location, version and close button. **Overview**, **Library** and **Machines** share the panel above a status line and repository footer.
+The Skillshare icon on the left toggles its panel. A 400 px panel opens between the active tab and sidebar, resizable from 380 to 720 px. The 44 px header shows the Skillshare mark, location, version and close button. **Overview**, **Library** and **Machines** share the panel above a status line and repository footer.
 
 Use Herdr’s type and theme. Green dots mark synced items, accent dots mark available updates and hollow dots mark missing or disabled items. A spinning ring shows ongoing work.
 
@@ -18,7 +18,7 @@ Use Herdr’s type and theme. Green dots mark synced items, accent dots mark ava
 
 ## Built from
 
-Copy `mods/skillshare`, including icons and license, to the profile’s `mods/` and run `herdr-app check` on that folder. Use the same mod twice. Set `{"role":"toggle"}` on `skillshare-toggle` and put the default role inside the `skillshare-panel` column. Keep that column outside the Files stack. The button calls `layout.toggle` and the close button calls `layout.hide`.
+Copy `mods/skillshare`, including icons and license, to the profile’s `mods/` and run `herdr-app check` on that folder. Put the default role inside the `skillshare-panel` column. Workbench draws `skillshare-toggle` with `code-tabs` and `{"rail":"skillshare"}` in the left icon bar. For a standalone install, use `skillshare` with `{"role":"toggle"}` in a 118 px block beside the tabs. Keep that column outside the Files stack. The button calls `layout.toggle` and the close button calls `layout.hide`.
 
 Use `spaces()`, `focused()` and `machines()` to route shell jobs through `exec`. Open dialogs with `openOverlay`, read the current agent from `agents()` and submit confirmed audits with `hc send`. Use program marks from `knownAgents()` and the bundled SVGs.
 

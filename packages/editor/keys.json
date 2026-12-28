@@ -1,10 +1,14 @@
 {
   "layout:code-files": {
+    "cmd-alt-o": "code-tabs.openspec",
     "cmd-t": "code-tabs.new_terminal",
     "cmd-z": "code-tabs.terminal_undo",
     "cmd-shift-z": "code-tabs.terminal_redo",
     "cmd-alt-t": "code-tabs.close_others",
     "cmd-k cmd-w": "code-tabs.close_all"
+  },
+  "mod:openspec-reader": {
+    "cmd-w": "openspec-reader.dismiss"
   },
   "mod:files-code": {
     "cmd-s": "files-code.save",
@@ -19,6 +23,7 @@
     "cmd-shift-f": "files-code.search-project"
   },
   "global": {
+    "cmd-alt-o": "mod.open:openspec-reader",
     "cmd-shift-f": "project-search.toggle",
     "f4": "project-search.next",
     "shift-f4": "project-search.prev"
