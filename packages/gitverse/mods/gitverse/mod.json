@@ -1,0 +1,26 @@
+{
+  "place": "none",
+  "title": "Git reviews",
+  "overlay": { "kind": "dialog", "width": 1180, "height": 0.9 },
+  "palette": [
+    {
+      "title": "Git reviews",
+      "command": "mod.open",
+      "args": { "name": "gitverse" },
+      "group": "Git",
+      "words": "github gitlab bitbucket gitverse pull merge requests comments approvals remote branches"
+    },
+    {
+      "title": "Exit review mode",
+      "command": "gitverse.exit_review",
+      "group": "Git",
+      "words": "pr mr local worktree"
+    },
+    {
+      "title": "Git accounts",
+      "command": "gitverse.accounts",
+      "group": "Settings",
+      "words": "github gitlab bitbucket gitverse server token api credentials"
+    }
+  ]
+}

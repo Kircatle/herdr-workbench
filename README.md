@@ -10,9 +10,11 @@ Start Herdr Desktop once. Paste this line into your coding agent on the same com
 Read ~/.config/herdr-app/AGENTS.md, then add this layout: https://github.com/Kircatle/herdr-workbench/tree/main
 ```
 
-The [recipe](RECIPE.md) covers all thirteen mods and the `code-files` layout. If your Herdr profile lives elsewhere, use its path in the prompt. The agent can install from a plain clone without fetching the optional GigaCode submodule.
+The [recipe](RECIPE.md) covers all fifteen mods and the `code-files` layout. If your Herdr profile lives elsewhere, use its path in the prompt. The agent can install from a plain clone without fetching the optional GigaCode submodule.
 
-**Access.** The mods read and edit projects, run local and remote commands, and read agent usage history. For eligible local Cursor sessions, the Agents panel uses macOS Keychain to query Cursor’s API. Spaces checks for Docker Compose and DDEV projects on connected machines. Skillshare checks for updates. The dashboard’s own online checks are opt-in. [Details](RECIPE.md#watch-out)
+**Access.** The mods read and edit projects, run local and remote commands, and read agent usage history. For eligible local Cursor sessions, the Agents panel uses macOS Keychain to query Cursor’s API. Spaces checks for Docker Compose and DDEV projects on connected machines. Skillshare checks for updates. In Git reviews, **Refresh** fetches known connected origins on each project machine, caches open requests and their diffs locally and can fast-forward clean review worktrees. Selecting an older GitVerse comparison can fetch missing commits from the matching origin. Git reviews uses locally saved API tokens to publish feedback, merge requests and change remote branches. GitVerse also supports a direct push after confirmation. The dashboard’s own online checks are opt-in. [Details](RECIPE.md#watch-out)
+
+**New worktrees copy the untracked root `.env` and link existing `.venv` and `venv` directories by default.** This includes review spaces, which start a shell on the project machine. Code you run can read copied secrets and change the shared environment. Check [Worktree settings](packages/spaces/RECIPE.md#worktree-settings) before opening untrusted code.
 
 ![Herdr Workbench showing planner.py above three passing tests, with usage forecasts, spaces and agents on the right.](preview.png)
 
@@ -30,10 +32,11 @@ Each feature has a page with everything it does.
 |---|---|---|
 | [Editor](docs/editor.md) | A file tree, Markdown editor, project search and replace, language tools and inline Git change review | `files-code`, `markdown-editor`, `project-search`, `openspec-reader` |
 | [Tab Bar](docs/tab-bar.md) | Files, terminals and agents in one row, closing in bulk, and the **+** menu | `code-tabs`, `new-menu-code` |
-| [Spaces](docs/spaces.md) | Project folders, worktrees, agent counts and container controls | `spaces-sidebar` |
+| [Spaces](docs/spaces.md) | Project folders, worktrees, agent counts and container controls | `spaces-sidebar`, `worktree-code` |
 | [New Space and Remote Machines](docs/remote.md) | Open a folder on this computer or on an SSH machine | `space-new`, `remote` |
 | [Agents and Limits](docs/agents.md) | Agents by urgency, with the usage left for Codex and Cursor | `agents-limits` |
 | [Agent Usage](docs/agents.md#agent-usage) | Quota forecasts above Spaces and a dashboard by project, machine and model | `agent-usage` |
+| [Git reviews](packages/gitverse/RECIPE.md) | Review pull and merge requests on GitHub, GitLab, Bitbucket and GitVerse, and manage remote branches | `gitverse` |
 | [Skillshare](docs/skillshare.md) | Install and update skills, see which tools need a sync and manage your source repository | `skillshare` |
 | [Status Bar](docs/status-bar.md) | Branch and agents, and pickers for the language server and Python environment | `code-status` |
 | [Cursor CLI Status](docs/cursor-status.md) | Cursor CLI sessions in the Agents panel | hook in `integrations/cursor` |
@@ -75,16 +78,74 @@ The `code-files` layout puts them together: the Files panel on the left, the tab
 - **Close in bulk:** right-click a tab for Close Others, Close to the Right or Left, Close All Files and Close All. It asks first when programs would end.
 - **Drag and drop:** reorder tabs, or drop a file from the tree to open it at that spot.
 - **The + menu:** a terminal, any installed agent by its number key, a new space or a Git worktree.
-- **Left icon bar.** Open Files, Changes, OpenSpec or Skillshare at the top. The bottom two icons find a tab, space or agent and hide or show the right sidebar.
+- **Left icon bar.** Open Files, Changes, OpenSpec or Skillshare at the top. The Git reviews button appears below Skillshare for a supported `origin`. The bottom two icons find a tab, space or agent and hide or show the right sidebar.
 - **Per space.** Herdr remembers which panel you left open in each space, including Files, Search and Changes. A closed panel stays closed.
 
-<kbd>Cmd</kbd>+<kbd>T</kbd> opens a terminal in the space's last terminal folder. You can [choose a shell for each machine](docs/tab-bar.md#default-shell), such as fish on one and zsh on another.
+From the editor, <kbd>Cmd</kbd>+<kbd>T</kbd> opens a terminal in the space's last terminal folder. In [PR mode](docs/tab-bar.md#review-tabs), it opens in the review worktree. You can [choose a shell for each machine](docs/tab-bar.md#default-shell), such as fish on one and zsh on another.
 
 [Everything about the tab bar](docs/tab-bar.md)
+
+### Git reviews
+
+**Review a pull or merge request in Herdr.** Workbench recognizes GitHub, GitLab, Bitbucket Cloud, Bitbucket Data Center and GitVerse. It picks the account from the active project’s `origin`, including in SSH spaces.
+
+1. Open **Settings → Look → Git accounts** to show the account editor, or choose **Git accounts** in the Workbench command palette. Save a token for each server you use. Accounts apply to all spaces in this Herdr profile.
+2. For a company server, enter its HTTPS site URL, including any installation path. Supply the API root or SSH alias if it differs from the default.
+3. Click the review button below Skillshare or press **Cmd+Option+G**. The shortcut also works outside a recognized project. Use **Accounts…** in the dialog to edit a connection.
+
+Git reviews opens the last saved **Open** or branch list for the repository and account, even after a restart. **Saved list** shows the date and age of the data. Opening this page makes no provider request. The first visit to an uncached repository loads a page from the provider.
+
+Select a request to see its summary immediately. On a freshly loaded page, the discussion and any missing details load in the background. After **Refresh**, saved accounts can reopen open requests with their descriptions, published discussions and full diffs from disk. If the discussion is missing, choose **Load discussion**. You can also open the diff directly.
+
+**Compare commits and updates.** Open **Diff** to see the whole request, or choose a commit from **All changes**. **Commits** lists the incoming commits with author, short ID, message and date. Click a row to inspect that commit. In **Discussion**, use **View changes** on GitVerse or **View diff** on other providers to compare the two versions of an update. GitVerse also offers **Changes since review** on reviews of earlier revisions. A squash that preserves every file shows no changes. The same choices are available in the PR section of **Changes**. Browsing comparisons leaves the worktree untouched.
+
+**Review in context.** Choose **Open in Files** to browse the reviewed revision. The tree marks changes, includes deleted files and highlights the selected file. Open a changed file to see additions and deletions among the unchanged lines. **Open in Changes** lists just the changed files and opens a side-by-side diff.
+
+**Read inline comments.** After a refresh, Files and Changes show a speech bubble and published comment count beside each file with comments. Click the count in the comparison header to jump to the next comment. Click a comment or reply to collapse or expand it. Some GitVerse servers omit inline discussions. Herdr keeps confirmed comments you posted from the app for the current session.
+
+**Comment on a line.** In **File**, click any line, even in an unchanged file. In **Split**, select a line on either side of the diff. Use **F7** and **Shift+F7** to navigate changes. **Send comment** verifies the revision and asks the provider to attach your text to that line.
+
+If the provider rejects the line with HTTP 400 or 422, Herdr keeps your draft. Choose **Post in discussion** to send it with the file, line, side and short commit ID. Herdr never reposts automatically. If a network error leaves delivery uncertain, check the discussion before retrying.
+
+**[Collect comments before publishing](packages/gitverse/RECIPE.md#collect-comments-before-publishing).** Choose **Start review** in the comparison or request dialog, then **Add to review** for more comments. **Finish review (N)** opens a preview. **Submit review (N)** publishes comments only. Approve or request changes separately. Unsent comments are lost on restart.
+
+**Edit a local copy.** Herdr creates a separate worktree and local branch on the project machine. Click **Edit** in the diff to open the working file when available. Click **PR #42** (**MR #42** on GitLab) in the editor to return to the full comparison. It stays on the reviewed revision even after your edits.
+
+In both Files and Changes, switch between **PR #42** and **Worktree**. Use **Files → Worktree** for normal file operations and **Changes → Worktree** to stage and commit locally. Project Search finds and replaces text in the worktree from either view. Herdr leaves your original checkout untouched and does not push the review branch.
+
+**Run the app from the PR.** Each new review space starts with a terminal in the worktree. Hover over the request number in the tab bar for details. Use **+ → Terminal** or **Cmd+T** for another shell. Review the project’s setup instructions, install dependencies and start the app or tests yourself.
+
+If Herdr cannot prepare the worktree, you can read the available diff in the original space. No review terminal starts. Choose **Local** in Files to leave this read-only view. For a missing commit, use **Refresh**. Choose **+ → Terminal** or press **Cmd+T** to try preparing the worktree again.
+
+**[Review .env](packages/gitverse/RECIPE.md#use-a-development-env-file).** In **Files**, **Edit .env** changes only the private worktree copy. If the root file is available but was not copied, choose **Copy… → Copy once** to add it to this review. Search and staging in the review exclude this file. Check the index before committing from a terminal.
+
+**Return and resume.** Select your original project in **Spaces**. The review space keeps its tabs, running processes and worktree. Select it in **Spaces** or open the same revision again to resume. The sidebar groups review spaces under the checkout when both are on the same machine. [Worktree location, requirements and troubleshooting](packages/gitverse/RECIPE.md#run-the-app-from-a-review)
+
+For any supported project remote, Herdr uses the saved commit IDs on the project machine. With the required commits available, the diff opens without an API call. Otherwise Herdr can request the diff from the provider. Full text in the review diff uses Git objects already on the project machine, with no automatic fetch. If a commit is missing, try **Refresh** or use **Split**.
+
+**Review…** opens the discussion, where you can reply, approve, request changes or confirm a merge. Standalone Git reviews shows diffs under **Diff** in the dialog. **Branches** lets you create a branch from a specific commit, open a request or delete a remote branch.
+
+**Update all connected projects.** Click **Refresh** in **Git reviews** or the refresh icon beside **Review…** in **Changes**. Both run the same update, including for projects on SSH machines.
+
+1. Herdr checks the current project and known `origin` remotes that match configured accounts. It runs `git fetch` using Git credentials on each project machine.
+2. It updates all known repositories from saved lists, active reviews and connected origins. It loads open requests and their discussions, including inline comments. Click **Closed** or **Merged** to load that list and select a row to load its discussion.
+3. When the new commit follows the reviewed commit, Herdr can fast-forward the existing review branch in the same space and directory. Local edits, drafts, local commits or rewritten history can block the update. Check the warning and [review the worktree](packages/gitverse/RECIPE.md#refresh-all-connected-projects) before retrying.
+
+**Offline review cache.** Refresh preloads full diffs in the background for open requests in repositories with a space. An unchanged revision reuses its patch. Closing the last space for a repository, including its PR worktrees, clears this cache. The [local cache](packages/gitverse/RECIPE.md#refresh-all-connected-projects) holds up to 256 MiB per repository and 1 GiB in total after compression. It is unencrypted. Unsent review drafts stay in memory.
+
+Before posting a comment or reply, submitting a review or merging, Herdr checks the source and target revisions with the provider.
+
+After a restart, select the review in **Spaces**. Herdr restores the link to the request from local data without contacting the provider. If the saved revision is unavailable, reopen the request in **Git reviews**.
+
+[Account setup, credentials and provider limits](packages/gitverse/RECIPE.md)
 
 ### Spaces
 
 **Group projects by machine and folder.** Right-click a space and choose **New folder…**. Drag related spaces into it. Worktrees follow their checkout, and keyboard navigation follows the new order.
+
+**Create a worktree.** Choose **New worktree** from the tab bar’s **+** menu or a space’s context menu. Type an existing local branch or a new name to branch from the current commit.
+
+**Configure new worktrees.** Turn on **Settings → Look → Worktree settings** or open **Worktree settings…** from the command palette or the creation dialog. Enter one project-relative path per line under **Copy** or **Symbolic links**. Clear either list to disable it and click **Save**. These rules apply across all projects in this profile, including SSH projects and PRs. Existing worktrees stay unchanged.
 
 <img src="packages/spaces/preview.png" alt="Trailhead with a nested worktree and agent counts, plus a folded Field notes folder with two spaces and an attention dot." width="360">
 
@@ -201,6 +262,7 @@ The [root keymap](keys.json) contains all Workbench shortcuts. The bindings use 
 | New space | <kbd>Cmd</kbd>+<kbd>N</kbd> | `"cmd-n": "mod.open:space-new"` in `global` |
 | Work on a machine | <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd> | `"cmd-shift-n": "mod.open:remote"` in `global` |
 | Agent Usage | <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>U</kbd> | `"cmd-shift-u": "mod.open:agent-usage"` in `global` |
+| Open Git reviews | <kbd>Cmd</kbd>+<kbd>Option</kbd>+<kbd>G</kbd> | `"cmd-alt-g": "mod.open:gitverse"` in `global` |
 | Toggle OpenSpec in the center | <kbd>Cmd</kbd>+<kbd>Option</kbd>+<kbd>O</kbd> | `"cmd-alt-o": "code-tabs.openspec"` in `layout:code-files` |
 | Next agent needing attention | <kbd>Cmd</kbd>+<kbd>Option</kbd>+<kbd>P</kbd> | `"cmd-alt-p": "agents-limits.next-attention"` in `layout:code-files` |
 | Agent by position | <kbd>Cmd</kbd>+<kbd>Option</kbd>+<kbd>1–9</kbd> | `"cmd-alt-1": "agent.select:1"` through `"cmd-alt-9": "agent.select:9"` in `layout:code-files` |
@@ -216,6 +278,7 @@ The [root keymap](keys.json) contains all Workbench shortcuts. The bindings use 
 | Move to results or between fields | <kbd>↓</kbd>, <kbd>Tab</kbd>, <kbd>Shift</kbd>+<kbd>Tab</kbd> | `down`, `tab` and `shift-tab` in `mod:project-search > Input` |
 | Back from a definition or reference | <kbd>Ctrl</kbd>+<kbd>-</kbd> | `ctrl--` in `mod:files-code` |
 | Next and previous change | <kbd>Alt</kbd>+<kbd>F3</kbd>, <kbd>Shift</kbd>+<kbd>Alt</kbd>+<kbd>F3</kbd> | `alt-f3` and `alt-shift-f3` in `mod:files-code` |
+| Next and previous change in a split diff | <kbd>F7</kbd>, <kbd>Shift</kbd>+<kbd>F7</kbd> | Handled by the comparison tab |
 
 The editor handles <kbd>F12</kbd>, <kbd>Shift</kbd>+<kbd>F12</kbd>, <kbd>Alt</kbd>+<kbd>Left</kbd> and <kbd>Ctrl</kbd>+<kbd>Space</kbd> itself. On Linux and Windows you can use, for example, `"ctrl-shift-n": "mod.open:space-new"` under `global` and `"ctrl-shift-t": "code-tabs.new_terminal"` under `layout:code-files`. These reuse Herdr's familiar new-space and new-tab keys, and the **+** menus offer both actions too. Herdr splits a pane with <kbd>Cmd</kbd>+<kbd>D</kbd> and <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd> on macOS, and with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd> and <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd> on Linux and Windows ([default keys](https://github.com/herdrdev/herdr-app/blob/v0.1.21/defaults/keys.json)).
 
@@ -253,7 +316,7 @@ herdr-app do layout.switch --name code-files
 herdr-app status
 ```
 
-This installs thirteen Workbench mods, the GigaCode mod, display and sound preferences, shortcuts and both sets of CLI hooks. The layout opens Skillshare beside the editor. Click **Skillshare** to hide it on a smaller screen.
+This installs fifteen Workbench mods, the GigaCode mod, display and sound preferences, shortcuts and both sets of CLI hooks. The layout opens Skillshare beside the editor. Click **Skillshare** to hide it on a smaller screen.
 
 - `--codex-tasks` enables `update_plan` for new Codex sessions launched from Herdr. It keeps custom launch commands and leaves the global Codex configuration unchanged.
 - Omit `--usage-online` to leave periodic online checks off in a new Agent Usage profile. The flag enables Codex checks on this computer and connected machines, and Cursor checks on this Mac. Existing choices in **Agent Usage → Settings → Subscriptions** take priority.
@@ -269,7 +332,7 @@ git clone https://github.com/Kircatle/herdr-workbench.git
 cd herdr-workbench
 ```
 
-For a first install, use `python3 install.py --add` (Windows `py -3 install.py --add`) and follow [steps 3 and 4](#manual-installation) below. This copies all four packages and the layout, merges free shortcuts and lists any shortcuts it kept. It stops before writing if a mod or layout name is taken. See the [Python installer](#python-installer) for updates and optional integrations.
+For a first install, use `python3 install.py --add` (Windows `py -3 install.py --add`) and follow [steps 3 and 4](#manual-installation) below. This copies all five packages and the layout, merges free shortcuts and lists any shortcuts it kept. It stops before writing if a mod or layout name is taken. See the [Python installer](#python-installer) for updates and optional integrations.
 
 ### Manual installation
 
@@ -335,7 +398,7 @@ The default profile is `~/.config/herdr-app` on macOS and Linux, and `%USERPROFI
 
 **2. Merge the shortcuts.** Open your profile’s `keys.json` alongside the [Workbench key bindings](keys.json). Copy the individual bindings into the matching sections, including both `> Input` sections for Project Search. Add any missing section once. Keep existing assignments unless you want to replace them. [Keys](#keys) lists what each binding does.
 
-**3. Check all thirteen installed mods.** Run `herdr-app check` on each folder you copied. For example, on macOS or Linux from the checkout, run
+**3. Check all fifteen installed mods.** Run `herdr-app check` on each folder you copied. For example, on macOS or Linux from the checkout, run
 
 ```sh
 sh -c '
@@ -380,9 +443,12 @@ To switch back to Herdr’s default layout, run `herdr-app do layout.switch --na
 - Workbench was built against Herdr Desktop 0.1.21 and herdr-core 0.1.23 and tested on macOS. Linux desktop and native Windows installations still need end-to-end testing.
 - **Git and Python.** Install Git for the change marks. Several file operations and navigation helpers run `python3` by name. On Windows, check that `python3 --version` prints a version in a new terminal, even if you used `py -3` for the installer. The native Windows file tree also uses Windows PowerShell (`powershell.exe`).
 - **Spaces.** [Container discovery](docs/spaces.md#what-spaces-accesses) uses a Unix shell, `find`, Docker Compose and DDEV on the project machine. Starting a stack may pull images and run project code. You can use folders and Git without container tools.
+- **Worktree setup.** Automatic copies and links use Python 3 on the Linux or macOS project machine. Herdr skips tracked paths and unsafe links, preserves existing destinations and gives each copied `.env` owner-only access (`0600`).
 - **Project Search.** Install ripgrep (`rg`) on each machine that holds projects you search. Search runs Git and shell commands there and reads saved files. Replace writes directly to disk. Remote searches and edits use Herdr’s connection to that machine. Search makes no calls to an online search service.
 - **[OpenSpec Reader](docs/editor.md#openspec-reader).** The reader scans saved Markdown using a shell, Git, `find` and `awk` on the project machine through Herdr. **Ask** reads the clipboard. Sending comments uses `hc send`. **Start agent** opens a new tab with your message. The agent can edit files and share project content with its provider. **Link agent** sends no message. Diagram rendering uses optional local `mmdc`.
 - **Highlighting and language servers.** TextMate highlighting needs Node.js and a local VS Code or Cursor. Completions, hover, definitions and references use the [language tools](docs/editor.md#language-servers) on the machine that holds the project.
+- **[Git reviews](packages/gitverse/RECIPE.md).** Git reads remote URLs and compares existing commits on the project machine. **Refresh** needs Git credentials there for noninteractive fetches, including in SSH spaces. The local app calls the providers’ HTTPS APIs for all known repositories. Saved accounts require local Python 3 and POSIX permissions. The profile holds server settings in `git-hosts.json` and unencrypted tokens, saved lists and compressed review data in `git-hosts-private/`. Keep these files out of shared layouts. For GitVerse, you can push a merge commit to an unprotected target with local Git 2.38+ and Git credentials. This can leave the request open on GitVerse.
+- **Review worktrees.** The project machine needs Python 3, Git with `--no-lazy-fetch` support and space for the reviewed files. Preparation uses the existing Git objects without fetching or running project code. Herdr keeps the worktrees and local branches after you exit PR mode.
 - **Skillshare.** Install and configure the Skillshare CLI on each machine where you use the [Skillshare panel](docs/skillshare.md). **Sync** applies changes to your tools. To publish changes to Git, open the source repository at the bottom of the panel.
 - **Usage limits.** `agents-limits` runs `python3`. Codex limits come from the active session on macOS or Linux, and Cursor limits from the macOS Keychain and Cursor's API.
 - **Agent Usage.** Install Node.js 18+ on each machine you want to include in the dashboard. If the macOS app cannot find Node on PATH, the local collector checks the nvm default, managed installations under `/Applications/Node.js/ARM`, `/opt/homebrew/bin` and `/usr/local/bin`.
@@ -395,8 +461,9 @@ Choose a package to add its features to another layout. Each recipe describes th
 | Package | Included mods |
 |---|---|
 | [Editor](packages/editor/RECIPE.md) | `files-code`, `markdown-editor`, `project-search`, `openspec-reader`, `code-tabs`, `new-menu-code`, `code-status` |
-| [Spaces](packages/spaces/RECIPE.md) | `spaces-sidebar`, `space-new`, `remote` |
+| [Spaces](packages/spaces/RECIPE.md) | `spaces-sidebar`, `space-new`, `remote`, `worktree-code` |
 | [Agent Usage](packages/agent-usage/RECIPE.md) | `agent-usage`, `agents-limits` |
+| [Git reviews](packages/gitverse/RECIPE.md) | `gitverse` |
 | [Skillshare](packages/skillshare/RECIPE.md) | `skillshare` |
 
 Copy the package’s individual mod folders into the profile’s `mods/` directory. Merge its `keys.json` if present, then check each new mod. Clone a shipped layout before editing it. For example, to install the two space dialogs when both names are free, run
@@ -419,18 +486,20 @@ sh -c '
 | `project-search` | `files-code` for opening matches and file icons | `search` in `panel-body` and the [`search-commands` row](packages/editor/RECIPE.md#built-from) | the search bindings in [Editor’s keymap](packages/editor/keys.json) |
 | `openspec-reader` | `code-tabs` for switching views and `files-code` for opening documents | `openspec-reader` beside `main` in `work-center` with `{"center":true}` | `cmd-alt-o` in `layout:code-files`, `cmd-w` in `mod:openspec-reader` |
 | `code-tabs` | `new-menu-code`, `files-code` for icons | `tabs` and the left `activity-bar` column | the `layout:code-files` section, under your layout's name |
-| `new-menu-code` | `code-tabs`, `space-new` | none: the tab bar's **+** opens it | |
-| `spaces-sidebar` | `space-new`, `remote` | the `spaces` block | |
+| `new-menu-code` | `code-tabs`, `space-new`, `worktree-code` | the tab bar’s **+** opens it | |
+| `spaces-sidebar` | `space-new`, `remote`, `worktree-code` | the `spaces` block | |
+| `worktree-code` | keep its `setup.py` helper | the hidden `worktree-settings` block or a dialog from the palette | |
 | `space-new` | `remote` | none: a dialog | `cmd-n` in `global` |
 | `remote` | `space-new` | none: a dialog | `cmd-shift-n` in `global` |
 | `agents-limits` | | the `agents` block | `layout:code-files` in the [Agent Usage keymap](packages/agent-usage/keys.json), under your layout’s name |
 | `agent-usage` | `agents-limits` for Cursor | `usage-side` above `spaces`, with `"props": {"role": "side"}` | `cmd-shift-u` in `global` |
+| `gitverse` | `worktree-code` for review worktrees | open from the palette or add the 40 px `git-reviews` block below Skillshare and the hidden `git-accounts` block beside Files, as in the [recipe](packages/gitverse/RECIPE.md#built-from) | `cmd-alt-g` in `global` |
 | `skillshare` | | `skillshare-toggle` in the left icon bar and `skillshare-panel` before the sidebar | |
 | `code-status` | `files-code` | a new block along the bottom | |
 
 Set a block’s content to the mod, as in `{ "mod": "files-code" }`. For the status bar, add a block such as `{ "id": "status", "type": "block", "content": { "mod": "code-status" }, "size": { "px": 28 } }`. `code-tabs` shows and hides the nodes `panel` and `panel-body`, and `spaces-sidebar` and `agents-limits` read the width of `sidebar`, so keep those ids. [code-files.json](layouts/code-files.json) shows the whole arrangement.
 
-The layout and six of the mods started as copies of Herdr's `main`, `files`, `tabs`, `new-menu`, `spaces`, `agents` and `workspace-status`, so they don't pick up changes Herdr makes to those later.
+The layout and six of the mods started as copies of Herdr's `main`, `files`, `tabs`, `new-menu`, `spaces`, `agents` and `workspace-status`. The **New worktree** dialog adapts Herdr’s `worktree` mod. These copies don’t pick up changes Herdr makes later.
 
 ## How the repository works
 

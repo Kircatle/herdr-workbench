@@ -255,6 +255,78 @@ test("Commit All rechecks the change list before staging and will not stage a co
   assert.equal((await status(repo)).conflicts.length, 1);
 });
 
+function linkedCheckout(t) {
+  const f = fixture(t);
+  f.write("file.js", "original\n");
+  f.git("add", "file.js");
+  f.git("commit", "-qm", "base");
+  const root = join(f.repo.root, "review"), reviewBranch = "herdr/review-7";
+  f.git("worktree", "add", "-qb", reviewBranch, root, "HEAD");
+  const repo = { root, on: null, reviewBranch };
+  const snapshot = async () => ({ ...repo, ...await f.status(repo) });
+  return { ...f, repo, snapshot, local: (...args) => f.git("-C", root, ...args),
+    edit: (file, text) => writeFileSync(join(root, file), text) };
+}
+
+test("Stage All and Commit All on the review branch exclude root .env and private saves inside Git", async t => {
+  const { repo, local, git, edit, snapshot, changeIndex, commitChanges, patch, history } = linkedCheckout(t);
+  const privatePaths = [".EnV", ".herdr-env-save", ".HERDR-1234ABCDEF67890a", ".herdr-" + "0abc".repeat(8)];
+  for (const file of privatePaths) edit(file, "private");
+  edit(".env.example", "public");
+  mkdirSync(join(repo.root, "nested"));
+  edit("nested/.env", "nested");
+  edit("file.js", "new\n");
+  const r = await snapshot();
+  const paths = [".env.example", "file.js", "nested/.env"];
+  assert.deepEqual(Array.from(r.working, f => f.path).sort(), paths);
+  for (const path of privatePaths) {
+    const file = { path, status: "U" };
+    await assert.rejects(changeIndex(r, "working", file), /cannot be staged/);
+    await assert.rejects(patch(r, "working", file), /environment files/);
+  }
+  edit(".herdr-env-late", "private");
+  await changeIndex(r, "working");
+  assert.deepEqual(local("diff", "--cached", "--name-only").trim().split("\n"), paths);
+  await changeIndex(await snapshot(), "staged");
+  assert.equal(local("diff", "--cached", "--name-only"), "");
+  await commitChanges(await snapshot(), "Review fixes", true);
+  const committed = await snapshot();
+  assert.equal((await history(committed))[0].title, "Review fixes");
+  assert.deepEqual(local("ls-files").trim().split("\n"), paths);
+  assert.equal(git("log", "-1", "--format=%s").trim(), "base");
+  assert.equal(committed.working.length + committed.staged.length, 0);
+});
+
+test("an externally staged environment file blocks commit but can be unstaged", async t => {
+  const { local, edit, snapshot, changeIndex, commitChanges } = linkedCheckout(t);
+  edit(".env", "private");
+  edit("file.js", "new\n");
+  local("add", "-f", ".env");
+  const staged = await snapshot();
+  assert.equal(staged.privateStaged, true);
+  for (const all of [false, true]) await assert.rejects(commitChanges(staged, "Wrong", all), /Unstage/);
+  await changeIndex(staged, "staged", staged.staged[0]);
+  assert.equal((await snapshot()).privateStaged, false);
+  assert.equal(local("diff", "--cached", "--name-only"), "");
+});
+
+test("switching the branch or leaving the target prevents writes from old review controls", async t => {
+  const { local, edit, snapshot, changeIndex, commitChanges, discard, patch, applyChange } = linkedCheckout(t);
+  edit("file.js", "new\n");
+  const r = await snapshot(), file = r.working[0];
+  const expected = await patch(r, "working", file);
+  const doc = { root: r.root, on: null, diff: { entry: file, kind: "working", reviewBranch: r.reviewBranch } };
+  await assert.rejects(commitChanges({ ...r, canWrite: () => false }, "Wrong", true), /Source Control/);
+  local("switch", "-qc", "another");
+  await assert.rejects(changeIndex(r, "working"), /branch changed/);
+  await assert.rejects(commitChanges(r, "Wrong", true), /branch changed/);
+  await assert.rejects(discard(r, file, expected), /branch changed/);
+  await assert.rejects(applyChange(doc, expected, 0, false), /branch changed/);
+  assert.equal(local("diff", "--cached", "--name-only"), "");
+  assert.equal(local("log", "-1", "--format=%s").trim(), "base");
+  assert.equal(readFileSync(join(r.root, "file.js"), "utf8"), "new\n");
+});
+
 test("opening a comparison again focuses it, and Open File still targets the editable pane", () => {
   const calls = [];
   const doc = { root: "/project", on: null, file: "file.js" };

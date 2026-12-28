@@ -19,3 +19,6 @@ gpui-kit.d.ts
 /installed.json
 /window*.json
 /herdr.d.ts
+/git-hosts-private/
+/git-hosts.json
+/gitverse.token

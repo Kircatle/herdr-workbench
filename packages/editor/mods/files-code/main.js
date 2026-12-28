@@ -1,7 +1,7 @@
 import { loadProjectIcons, projectIcon } from "./project-icons.js";
 // A lazy file browser for the focused pane's folder, with file previews and editable document tabs.
 import { View, div, image, svg } from "gpui-kit";
-import { v_flex, h_flex, Editor } from "gpui-base";
+import { v_flex, h_flex, Editor, VirtualListScrollHandle } from "gpui-base";
 import { spaces, panes, focused, exec, home, pickFolder, readTextFile, watchFolder, theme, settings, window, checking, nextCommand, props, run, shared, setShared } from "herdr";
 
 import { absolute, canResolve, cursorPosition, definition, grammarTokens, LanguageService, pythonProject, renderMermaid } from "./navigation.js";
@@ -17,8 +17,11 @@ import { fencedTokens, sourceColors } from "./syntax.js";
 import { ReferencePeek } from "./references.js";
 import { DocumentGit } from "./git-lines.js";
 import { GitTree, byName, pathKey, strongerMark } from "./git-tree.js";
+import { treeStatus } from "./tree-status.js";
 import { TreeActions } from "./tree-actions.js";
-import { SourceControl } from "./source-control.js";
+import { SourceControl, reviewDocument, reviewModes, worktreeModes, selectReviewChanges } from "./source-control.js";
+import { ReviewTree, reviewEnvRow } from "./review-tree.js";
+import { ReviewEnv } from "./review-env.js";
 import { SplitDiff, revision } from "./split-diff.js";
 
 // Share scans between Files copies only. The stock panels don't expect ignored paths.
@@ -71,6 +74,15 @@ const fileIndex = () => shared("files-code.documents") ?? {};
 const editors = new Set();
 // The optional renderer is mounted once in the layout's command row.
 const markdownProvider = () => globalThis[Symbol.for("herdr.files-code.markdown")];
+const reviewsBridge = Symbol.for("herdr.files-code.reviews");
+const reviews = () => globalThis[Symbol.for("herdr.git-reviews")];
+const reviewTabs = new Set();
+const reviewForms = new Set();
+// Files keeps the reviewed tree visible while editing. The user's choice of
+// tree is independent of the view in Changes and belongs to this revision.
+const fileWorktrees = new WeakSet();
+const showReviewTree = session => !!session && (!session.branch || !session.worktree || !fileWorktrees.has(session));
+let pendingReviewMode;
 // All editor copies in a space share its jump history. A newly focused pane
 // consumes the requested position once its own buffer is ready.
 const jumpHistories = new Map();
@@ -132,8 +144,24 @@ function standIn(cwd, folders = shared("remote.folders") ?? {}) {
   return path ? { path, ...folders[path] } : null;
 }
 
+// Changing the comparison increments session.version, but only a new
+// checkout revision should invalidate working files, scans and Git diffs.
+const checkoutRevision = session => session?.headSha ?? session?.version;
+
+// The provider stays bound to the original clone. File and Git operations
+// in an attached PR space must use its verified worktree, even from a diff
+// tab whose props still refer to the original comparison.
+function reviewLocation(session, space) {
+  return session.worktree && session.branch
+    ? { cwd: session.worktree, on: session.context.on ?? null, space, reviewId: session.id,
+        ...(checkoutRevision(session) != null && { reviewVersion: checkoutRevision(session) }) }
+    : session.context;
+}
+
 function location(previous) {
   const space = activeSpace(), f = focused();
+  const review = reviews()?.mode?.(space?.id);
+  if (review) return reviewLocation(review, space.id);
   const pane = f?.pane ? panes().find(p => p.pane === f.pane) : null;
   const on = f?.pane === null ? (f.terminal?.includes("/") ? f.terminal.split("/")[0] : null) : space?.machine ?? null;
   const cwd = pane?.cwd || f?.cwd || space?.folder;
@@ -194,27 +222,154 @@ const diffName = doc => absolute(doc.root, doc.file) + " (" + revision(doc.diff)
 
 function sourceLocation(previous) {
   const focus = focused(), doc = fileIndex()[focus?.pane];
+  const review = reviews()?.mode?.(focus?.space);
+  if (review) return reviewLocation(review, focus.space);
   // A comparison keeps the parent project in the panel even in a submodule.
   if (doc) return { cwd: doc.diff?.cwd ?? doc.root, on: doc.on, space: focus.space };
   return location(previous);
 }
 
-function openDiff(doc, cx) {
+function openDiff(doc, cx, pin = false) {
   const space = activeSpace();
   if (!space) return;
+  const review = reviews()?.mode?.(space.id);
+  if (review && doc.diff.kind !== "review") {
+    if (!worktreeFile(review, doc)) return;
+    doc = { ...doc, diff: { ...doc.diff, reviewId: review.id, reviewBranch: review.branch } };
+  }
   const docs = fileIndex();
   const existing = panes().find(p => {
     const d = docs[p.pane];
     return d?.diff && space.tabs.some(t => t.id === p.tab) && d.on === doc.on &&
-      d.root === doc.root && d.file === doc.file && d.diff.kind === doc.diff.kind && (d.diff.commit ?? null) === (doc.diff.commit ?? null);
+      d.root === doc.root && d.file === doc.file && d.diff.kind === doc.diff.kind &&
+      d.diff.reviewId === doc.diff.reviewId && (d.diff.commit ?? null) === (doc.diff.commit ?? null);
   });
   if (existing) {
+    if (doc.diff.kind === "review")
+      pendingReviewMode = { pane: existing.pane, full: !!doc.diff.full, line: doc.diff.line };
     run("pane.focus", { pane: existing.pane });
+    if (pin) markTab(space.id, existing.tab, "pinned");
     run("files-code.refresh_diff");
     return;
   }
   // Leave the comparison unmarked so only the active one can be reused.
-  openTab(space, { path: diffName(doc), props: doc }, { focus: true }, cx);
+  openTab(space, { path: diffName(doc), props: doc }, { focus: true, kind: pin ? "pinned" : undefined }, cx);
+}
+
+// Local tabs can have a nested project root or an absolute navigation target.
+// Only map paths on the reviewed machine and inside this checkout.
+function reviewPath(session, doc) {
+  if (!doc?.file || (doc.on ?? null) !== (session.context.on ?? null)) return;
+  const file = pathKey(absolute(doc.root, doc.currentFile ?? doc.file));
+  for (const root of [session.worktree, session.context.cwd]) {
+    if (!root) continue;
+    const prefix = pathKey(root).replace(/\/$/, "") + "/";
+    if (!file.startsWith(prefix)) continue;
+    const path = file.slice(prefix.length);
+    if (!/[\x00-\x1f\\]/.test(path) && path.split("/").every(part => part && part !== ".." && part !== ".")) return path;
+  }
+}
+
+const privateReviewPath = path => /^(?:\.env|\.herdr-env-[a-f0-9]+|\.herdr-(?:[a-f0-9]{16}){1,2})$/i.test(path);
+
+function worktreeFile(session, doc) {
+  if (!session?.branch || !session.worktree || doc.root !== session.worktree) return false;
+  const path = reviewPath(session, doc);
+  if (!path || privateReviewPath(path) || path.split("/").some(part => part.toLowerCase() === ".git")) return false;
+  return pathKey(absolute(doc.root, doc.currentFile ?? doc.file)) === pathKey(absolute(session.worktree, path));
+}
+
+// Git can check the index and disk, but a hidden pane may still hold a
+// newer buffer or a comment addressed to a line in the previous revision.
+function canAdvance(session) {
+  const root = session.worktree && pathKey(session.worktree).replace(/\/$/, "") + "/";
+  const belongs = (path, on) => root && path && (on ?? null) === (session.context.on ?? null) &&
+    pathKey(path).startsWith(root);
+  for (const { edit } of editors) {
+    if ((edit?.dirty || edit?.saving) && belongs(edit.path, edit.on)) return false;
+  }
+  if (root) {
+    const docs = fileIndex();
+    for (const { pane } of panes()) {
+      const doc = docs[pane];
+      if (belongs(doc?.unsaved?.path, doc?.on)) return false;
+    }
+  }
+  for (const view of [...reviewTabs, ...reviewForms]) {
+    const env = view.reviewEnv;
+    if (env?.session?.id === session.id && (env.dirty || env.saving)) return false;
+    if (view.diff?.doc?.diff?.reviewId === session.id && view.diff.busy) return false;
+    for (const diff of [view.diff, view.snapshot?.view]) {
+      if (diff?.doc?.diff?.commit === session.id && (diff.busy || diff.message?.value().trim())) return false;
+    }
+  }
+  return true;
+}
+
+function openReviewResult(session, request, cx, navigate) {
+  const { doc, space, target } = request;
+  if (!worktreeFile(session, doc) || reviewPath(session, doc) !== doc.file ||
+      focused()?.space !== space || reviews()?.mode?.(space) !== session) return;
+  navigate(activeSpace(), { root: session.worktree, on: session.context.on, file: doc.file }, target, cx);
+  run("files-code.search-focus");
+}
+
+// Open a real editor tab in the review space. Leave the immutable comparison
+// and any pending line comments in their own tab.
+function worktreeDocument(session, file) {
+  if (session.comparison) return;
+  const doc = { root: session.worktree, on: session.context.on, file: file.filename };
+  if (["D", "removed", "deleted"].includes(file.status) || !worktreeFile(session, doc)) return;
+  return doc;
+}
+
+// A reviewer may already have inserted lines in the editor or committed
+// changes. Only relocate a jump when the reviewed line has one clear match.
+function reviewJump(target, source) {
+  if (target?.reviewText == null) return target;
+  const { reviewText, ...position } = target;
+  const lines = source.split("\n");
+  if (reviewText.trim() && lines[position.line] !== reviewText) {
+    const index = lines.indexOf(reviewText);
+    if (index >= 0 && index === lines.lastIndexOf(reviewText)) position.line = index;
+  }
+  position.line = Math.min(position.line, lines.length - 1);
+  return position;
+}
+
+// Review tabs use the normal comparison identity and pinning rules. Keep the
+// patch out of Herdr's persisted tab props and document index.
+function openReview(session, full, preferred) {
+  const api = reviews(), here = activeSpace()?.id;
+  if (api?.mode?.(here) !== session || api.get(session.id) !== session) return;
+  const pane = focused()?.pane, current = fileIndex()[pane];
+  // Refreshing an open review keeps its current presentation.
+  full ??= [...reviewTabs].find(tab => tab.paneId === pane)?.diff.full ?? !!current?.diff?.full;
+  run("layout.select", { stack: "work-center", child: "main" });
+  run("layout.select", { stack: "panel-body", child: full ? "files" : "changes" });
+  run("layout.show", { id: "panel" });
+  if (full) fileWorktrees.delete(session);
+  else if (session.branch) selectReviewChanges(session);
+  const path = current && (current.root === session.context.cwd || current.root === session.worktree) &&
+    (current.on ?? null) === (session.context.on ?? null)
+    ? current.currentFile ?? current.file : null;
+  const entry = session.files.find(f => f.filename === (preferred ?? path)) ?? session.files.find(f => f.patch) ?? session.files[0];
+  if (entry) openDiff(reviewDocument(session, entry, full));
+}
+
+// Only dismiss new, unpinned single-file previews. A split, a pending
+// comment, a terminal and anything already open before review all survive.
+function dismissReview(space, before) {
+  const live = panes(), marks = tabKinds();
+  const remaining = new Set(space.tabs.map(t => t.id));
+  for (const view of reviewTabs) {
+    const pane = live.find(p => p.pane === view.paneId);
+    if (!pane || remaining.size <= 1 || !remaining.has(pane.tab) || before.has(pane.tab)) continue;
+    if (marks[pane.tab]?.kind === "pinned" || live.some(p => p.tab === pane.tab && p !== pane)) continue;
+    if ([view.diff, view.snapshot?.view].some(diff => diff?.busy || diff?.message?.value())) continue;
+    remaining.delete(pane.tab);
+    run("tab.close", { id: pane.tab });
+  }
 }
 
 // As in VS Code, a clicked file opens as a preview that the next click reuses;
@@ -285,6 +440,7 @@ function openTab(space, request, { focus, replace, index, kind }, cx) {
   const before = new Set(space.tabs.map(t => t.id));
   const at = replace ? space.tabs.findIndex(t => t.id === replace.id) + 1 : index;
   run("tab.new", { space: space.id, mod: "files-code", name: request.path, props: request.props, focus });
+  if (!at && !replace && !kind) return;
   withNewTab(space.id, request.path, before, cx, tab => {
     if (at) run("tab.move", { id: tab.id, index: at });
     if (replace) run("tab.close", { id: replace.id });
@@ -304,7 +460,33 @@ function dropFile(drag, spaceId, index, cx) {
 
 const isSvg = path => /\.svg$/i.test(path);
 
-async function readDocument(path, on) {
+// A PR can contain links pointing into the original checkout or the
+// private environment copy. Only edit regular files inside this worktree.
+async function checkReviewFile(root, path, on, branch = "") {
+  const check = String.raw`
+from pathlib import Path
+import stat, subprocess, sys
+root, path, branch = sys.argv[1:]
+base, file = Path(root), Path(path)
+parts = file.relative_to(base).parts
+info = file.lstat()
+if (not parts or any(p.lower() in (".git", "..") for p in parts) or parts[0].lower() == ".env" or
+        file.resolve(strict=True) != file or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1):
+    sys.exit(1)
+if branch:
+    ref = subprocess.check_output(["git", "--no-optional-locks", "symbolic-ref", "HEAD"], cwd=root)
+    if ref.decode().strip() != "refs/heads/" + branch:
+        sys.exit(1)
+`;
+  const result = await exec("python3", ["-IBS", "-c", check, root, path, branch], { on, timeout: 10000 });
+  if (result.code !== 0) throw new Error("Check the file path and review branch in this worktree.");
+}
+
+async function readDocument(path, on, reviewRoot) {
+  if (reviewRoot) {
+    try { await checkReviewFile(reviewRoot, path, on); }
+    catch { return { raw: null, blocked: true, error: "Open a regular file inside the review worktree." }; }
+  }
   // Raster files bypass the UTF-8 reader. ImagePreview handles loading.
   if (isRaster(path)) return { imageOnly: true };
   try { return { raw: await readTextFile(path, { on }) }; }
@@ -314,21 +496,13 @@ async function readDocument(path, on) {
 const PER_FOLDER = 500, TOTAL = 5000;
 const RECENT_TREES = 5, FOLDER_BATCH = 4;
 
-function treeColor(mark, t, dark) {
-  if (mark === "D" || mark === "!") return t.ansi1;
-  if (mark === "A") return t.ansi2;
-  // VS Code distinguishes untracked files from staged additions with a brighter green.
-  if (mark === "U") return dark ? "#73c991" : "#007100";
-  return t.ansi3;
-}
-
-async function directory(path, on) {
+async function directory(path, on, review = false) {
   const windowsDirectory = async () => {
     // Windows PowerShell otherwise uses the console code page; exec decodes UTF-8.
     // Links keep directory attributes even when dangling; check their target.
     // Other reparse points (OneDrive's folders) have no LinkType and are folders.
     // PowerShell reads curly single quotes as quotes too, so they're doubled like '.
-    const r = await exec("powershell", ["-NoProfile", "-Command", "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); & { param($p) if (-not (Test-Path -LiteralPath $p -PathType Container)) { exit 3 }; @{ repo=(Test-Path -LiteralPath ([IO.Path]::Combine($p,'.git'))); entries=@(Get-ChildItem -LiteralPath $p -Force -ErrorAction Stop | Where-Object Name -ne '.git' | Select-Object -First 501 | ForEach-Object { @{ name=$_.Name; target=$(if (-not $_.PSIsContainer -and $_.LinkType -and $_.Target) { [IO.Path]::GetFullPath([IO.Path]::Combine($_.DirectoryName, $_.Target[0])) }); dir=($_.PSIsContainer -and (-not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or -not $_.LinkType -or ($_.Target -and [IO.Directory]::Exists(([IO.Path]::Combine([IO.Path]::GetDirectoryName($_.FullName), $_.Target[0])))))) } }) } | ConvertTo-Json -Depth 4 -Compress } '" + path.replace(/['‘’‚‛]/g, "$&$&") + "'"], { on });
+    const r = await exec("powershell", ["-NoProfile", "-Command", "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); & { param($p) if (-not (Test-Path -LiteralPath $p -PathType Container)) { exit 3 }; @{ repo=(Test-Path -LiteralPath ([IO.Path]::Combine($p,'.git'))); entries=@(Get-ChildItem -LiteralPath $p -Force -ErrorAction Stop | Where-Object Name -ne '.git' | " + (review ? "Where-Object { -not $_.LinkType } | " : "") + "Select-Object -First 501 | ForEach-Object { @{ name=$_.Name; target=$(if (-not $_.PSIsContainer -and $_.LinkType -and $_.Target) { [IO.Path]::GetFullPath([IO.Path]::Combine($_.DirectoryName, $_.Target[0])) }); dir=($_.PSIsContainer -and (-not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or -not $_.LinkType -or ($_.Target -and [IO.Directory]::Exists(([IO.Path]::Combine([IO.Path]::GetDirectoryName($_.FullName), $_.Target[0])))))) } }) } | ConvertTo-Json -Depth 4 -Compress } '" + path.replace(/['‘’‚‛]/g, "$&$&") + "'"], { on });
     if (r.code === 3) return null;
     if (r.code !== 0) throw new Error(r.stderr || "Cannot list this folder");
     return JSON.parse(r.stdout);
@@ -346,6 +520,7 @@ async function directory(path, on) {
       [ -e "$p" ] || [ -L "$p" ] || continue
       name=\${p##*/}
       [ "$name" = .git ] && continue
+      ${review ? '[ -L "$p" ] && continue' : ""}
       if [ -d "$p" ]; then kind=d
       elif [ -L "$p" ] && [ -f "$p" ]; then kind=l; links="$links$name/"
       else kind=f; fi
@@ -390,29 +565,62 @@ async function directory(path, on) {
 export default class Files extends View {
   init(_props, cx) {
     const options = props();
+    if (options?.reviewEnv && !checking()) {
+      this.reviewEnv = new ReviewEnv(options, cx);
+      reviewForms.add(this);
+      cx.spawn(async cx => {
+        for (;;) if (await nextCommand() === "save") this.reviewEnv.save(cx);
+      });
+      return;
+    }
     if (options?.sourceControl || options?.diff) {
       if (checking()) return;
       enableDiffPreviews();
       loadProjectIcons(cx);
-      const open = ({ root, on, file }, cx, line = 0) => {
-        const space = activeSpace();
-        if (space) this.navigate(space, { root, on, file }, { line, character: 0 }, cx);
+      const open = (doc, cx, line = 0, reviewText) => {
+        const space = activeSpace(), session = reviews()?.mode?.(space?.id);
+        if (!space) return;
+        if (doc.diff?.kind === "review") {
+          if (session?.id !== doc.diff.commit || !this.selected()) return;
+          const entry = session.fileAt(doc.file);
+          doc = entry && worktreeDocument(session, entry);
+          if (!doc) return;
+        }
+        if (session && !worktreeFile(session, doc)) return;
+        const { root, on, file } = doc;
+        this.navigate(space, { root, on, file }, { line, character: 0, reviewText }, cx);
       };
       if (options.diff) {
         this.document = options;
         this.bindDocument();
-        this.diff = new SplitDiff(options, open, cx);
+        this.diff = new SplitDiff(options, open, cx, () => this.pin());
+        this.diff.readOnly = () => this.reviewLocked() || !!this.activeReview()?.advancing;
+        if (options.diff.kind === "review") reviewTabs.add(this);
+        else if (options.diff.reviewId) {
+          reviewForms.add(this);
+          this.worktreeDiffVersion = checkoutRevision(this.activeReview());
+        }
         cx.timer.every(5000, cx => {
-          if (!options.diff.commit && !this.diff.request && this.selected() && window()?.active !== false) this.diff.refresh(cx);
+          if (!options.diff.commit && !this.diff.request && this.selected() && !this.reviewLocked() && window()?.active !== false)
+            this.diff.refresh(cx);
         });
       } else this.control = new SourceControl(sourceLocation, openDiff, open, cx);
       cx.spawn(async cx => {
         for (;;) {
           const command = await nextCommand();
+          if (this.reviewCommand(command, cx)) continue;
           if (command === "focus") (this.control ?? this.diff).handle.focus();
           if (command === "refresh_changes" && this.control) this.control.refresh(cx, true);
           if (!this.diff || !this.selected()) continue;
-          if (command === "refresh_diff") this.diff.refresh(cx);
+          if (command === "refresh_diff") {
+            if (pendingReviewMode?.pane === this.paneId) {
+              const { full, line } = pendingReviewMode;
+              pendingReviewMode = null;
+              this.diff.setFull(full, cx);
+              if (line != null) this.diff.seek(line, cx);
+            }
+            this.diff.refresh(cx);
+          }
           if (command === "next_change" || command === "previous_change") this.diff.step(command === "next_change" ? 1 : -1, cx);
         }
       });
@@ -422,11 +630,14 @@ export default class Files extends View {
     // copy handles its requests, even with multiple editor panes visible.
     if (props()?.searchBridge) {
       this.searchBridge = true;
+      if (!checking()) this.reviewBridge = globalThis[reviewsBridge] = {
+        open: openReview, dismiss: dismissReview, canAdvance, renderMermaid: payload => renderMermaid(payload),
+      };
       if (!checking()) cx.spawn(async cx => {
         for (;;) {
           const command = await nextCommand();
           if (command === "search-project") {
-            const view = [...editors].find(v => v.selected());
+            const view = [...editors].find(v => v.selected() && !v.reviewLocked());
             const range = view?.edit?.state.selected_range();
             const query = range ? view.source.slice(range.start, range.end) : "";
             if (query && !/[\r\n]/.test(query)) setShared("project-search.toggle-ask", { query, at: Date.now() });
@@ -437,6 +648,12 @@ export default class Files extends View {
             if (!request) continue;
             setShared("project-search.result", null);
             if (space?.id !== request.space || Date.now() - request.at > 10000) continue;
+            const api = reviews(), session = api?.mode?.(space.id);
+            if (session) {
+              openReviewResult(session, request, cx, this.navigate.bind(this));
+              continue;
+            }
+            if (api?.isReviewFolder?.(request.doc.root, request.doc.on)) continue;
             this.navigate(space, request.doc, request.target, cx);
             // A second hit in the focused document doesn't switch tabs.
             run("files-code.search-focus");
@@ -456,6 +673,7 @@ export default class Files extends View {
     cx.spawn(async cx => {
       for (;;) {
         const command = await nextCommand();
+        if (this.reviewCommand(command, cx)) continue;
         if (command === "reopen" && this.document && this.selected() && this.file !== this.document.file) {
           this.show(this.document.file, cx);
         }
@@ -508,12 +726,13 @@ export default class Files extends View {
       }
       this.show(first, cx, null, false, initial);
       cx.timer.every(5000, cx => {
-        if (!this.selected() || !this.rich) return;
+        if (!this.selected() || !this.rich || this.reviewLocked()) return;
         if (!this.picture) this.refreshLanguageServer(cx);
         if (window()?.active !== false) this.refreshDocument(cx);
       });
       return;
     }
+    this.reviewScroll = VirtualListScrollHandle.new();
     loadProjectIcons(cx);
     this.refresh(cx);
     cx.timer.every(500, cx => this.refreshIfDue(cx));
@@ -530,12 +749,16 @@ export default class Files extends View {
     const { root, file, on, diff } = this.document;
     if (known) {
       if (known.root === root && known.file === file && known.on === on &&
-          known.diff?.kind === diff?.kind && known.diff?.commit === diff?.commit) this.paneId = pane.pane;
+          known.diff?.kind === diff?.kind && known.diff?.commit === diff?.commit) {
+        this.paneId = pane.pane;
+        this.spaceId = f.space;
+      }
       return;
     }
     const tab = activeSpace()?.tabs.find(t => t.id === pane.tab);
     if (tab?.name !== (diff ? diffName(this.document) : absolute(root, file))) return;
     this.paneId = pane.pane;
+    this.spaceId = f.space;
     const live = new Set(panes().map(p => p.pane));
     const next = Object.fromEntries(Object.entries(index).filter(([id]) => live.has(id)));
     const doc = { root, file, on };
@@ -553,16 +776,50 @@ export default class Files extends View {
   refreshDocument(cx) {
     const rich = this.rich, edit = this.edit;
     if (!rich || this.checkingDisk) return;
+    const session = this.activeReview(), version = session?.version;
+    if (session?.advancing) return;
     if (!this.picture) rich.git.refresh(cx);
     if (edit.dirty || edit.saving) return;
     this.checkingDisk = true;
     cx.spawn(async cx => {
       try {
-        const result = await readDocument(edit.path, this.on);
+        const result = await readDocument(edit.path, this.on, session?.worktree);
+        if (session?.advancing || session?.version !== version || this.activeReview() !== session) return;
         if (this.rich !== rich || edit.dirty || edit.saving || result.error || result.raw === edit.raw) return;
         const pos = cursorPosition(this.source, edit.state.selected_range().start);
         this.show(this.file, cx, pos, false, result);
       } finally { this.checkingDisk = false; }
+    });
+  }
+
+  // An in-place fast-forward keeps pane IDs and paths. Re-read clean files
+  // on their next render, even on remote hosts and for deleted or binary files.
+  refreshWorktree(session, cx) {
+    const version = checkoutRevision(session) ?? 0;
+    if (!session?.worktree || session.advancing || !this.file || this.root !== session.worktree ||
+        (this.on ?? null) !== (session.context.on ?? null) || (this.loadedVersion ?? 0) === version ||
+        this.loadingVersion === version || this.edit?.dirty || this.edit?.saving) return;
+    this.loadingVersion = version;
+    const request = this.openRequest;
+    const valid = () => this.openRequest === request && this.activeReview() === session && !session.advancing &&
+      (checkoutRevision(session) ?? 0) === version && !this.edit?.dirty && !this.edit?.saving;
+    cx.spawn(async cx => {
+      try {
+        await cx.sleep(0);
+        if (!valid()) return;
+        const result = await readDocument(absolute(this.root, this.file), this.on, session.worktree);
+        if (!valid()) return;
+        if (this.edit && !result.error && result.raw === this.edit.raw) {
+          this.loadedVersion = version;
+          this.rich?.git.refresh(cx);
+          return;
+        }
+        const pos = this.edit && cursorPosition(this.source, this.edit.state.selected_range().start);
+        this.show(this.file, cx, pos, false, result);
+      } finally {
+        if (this.loadingVersion === version) this.loadingVersion = null;
+        cx.notify();
+      }
     });
   }
 
@@ -610,18 +867,28 @@ export default class Files extends View {
   selected() { return Boolean(this.paneId && this.paneId === focused()?.pane); }
 
   searchFolder(folder) {
-    const f = focused(), on = this.on ?? null;
+    const f = focused(), session = this.activeReview();
+    const on = (session ? session.context.on : this.on) ?? null;
     // Files can show a remote checkout while the shell runs locally.
     setShared("project-search.ask", { at: Date.now(), ...(folder ? { folder, on } : {}), tree: {
-      cwd: this.root, on, space: f?.space, pane: f?.pane, from: f?.cwd,
+      cwd: session?.worktree ?? this.root, on, space: f?.space, pane: f?.pane, from: f?.cwd,
     } });
     run("project-search.open");
+  }
+
+  searchButton(t) {
+    return h_flex().id("files-search").size(23).flex_none().items_center().justify_center().rounded(4)
+      .cursor_pointer().text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
+      .accessibility_label("Search in Project").tooltip("Search in Project (⌘⇧F)")
+      .on_click((_e, cx) => { cx.stop_propagation(); this.searchFolder(); })
+      .child(svg("mods/workspace-chrome/search.svg").size(15).flex_none());
   }
 
   openFile(file, cx, pin = false) {
     const context = this.context, space = activeSpace();
     if (!context?.cwd || !space || !this.current(context)) return;
     const { cwd: root, on } = context, path = absolute(root, file);
+    if (context.reviewId && !worktreeFile(this.activeReview(), { root, on, file })) return;
     const key = JSON.stringify([space.id, on, path]);
     this.requestedFile = key;
     const existing = filePane(space, path, on);
@@ -642,7 +909,7 @@ export default class Files extends View {
     const request = { origin, context, space: space.id, pane: existing?.pane, path, props: { root, on, file }, pin };
     this.readingFiles.set(key, request);
     cx.spawn(async cx => {
-      const result = await readDocument(path, on);
+      const result = await readDocument(path, on, context.reviewId && root);
       if (this.readingFiles.get(key) !== request) return;
       request.result = result;
       this.openReadyFiles(cx);
@@ -753,6 +1020,7 @@ export default class Files extends View {
   }
 
   refreshIfDue(cx) {
+    if (showReviewTree(this.activeReview())) return;
     const active = window()?.active !== false, context = this.context;
     const refocused = active && this.windowActive === false;
     this.windowActive = active;
@@ -791,7 +1059,8 @@ export default class Files extends View {
   setListing(path, listing, context) {
     if (path && !this.folders.has(path)) return false;
     if (!listing && !path) throw new Error("Folder is no longer available");
-    const entries = listing?.entries ?? [];
+    let entries = listing?.entries ?? [];
+    if (context.reviewId && !path) entries = entries.filter(item => !privateReviewPath(item.name));
     if (listing?.repo) context.repositories.add(path);
     else context.repositories.delete(path);
     let used = 0;
@@ -808,7 +1077,7 @@ export default class Files extends View {
   async loadFolders(paths, context) {
     const { cwd, on } = context;
     const previous = paths.map(path => this.entries.get(path));
-    const listings = await Promise.all(paths.map(path => directory(path ? absolute(cwd, path) : cwd, on)));
+    const listings = await Promise.all(paths.map(path => directory(path ? absolute(cwd, path) : cwd, on, !!context.reviewId)));
     if (!this.current(context)) return false;
     // Apply in expansion order so the total limit doesn't depend on I/O timing.
     let changed = false;
@@ -821,6 +1090,7 @@ export default class Files extends View {
   }
 
   refresh(cx) {
+    if (showReviewTree(this.activeReview())) return;
     const place = location(this.context), { cwd, on } = place, next = JSON.stringify(place);
     const visiting = next !== this.context?.key;
     if (visiting) {
@@ -832,6 +1102,8 @@ export default class Files extends View {
       this.recentTrees.delete(next);
       if (this.context) {
         this.saved.set(this.context.key, this.folders);
+        if (place.reviewId && this.context.reviewId === place.reviewId && this.context.cwd === cwd)
+          this.saved.set(next, this.folders);
         this.context.watch?.pending?.cancel();
         // Keep listings and Git marks for a few recent locations. Never reuse
         // a watch or an in-flight request, even on a quick round trip.
@@ -993,6 +1265,7 @@ export default class Files extends View {
     this.releaseDocument(!discard); this.plain = false;
     if (!refreshing) this.imageOptions = null;
     const request = this.openRequest = {};
+    this.loadedVersion = checkoutRevision(this.activeReview()) ?? 0;
     this.lookup = null; this.message = null;
     this.file = path; this.fileError = null;
     this.publishBufferMark();
@@ -1001,8 +1274,9 @@ export default class Files extends View {
     if (!path || !cx) return;
     const context = this.context, root = this.root, on = this.on;
     const key = this.keyFor(path);
-    const display = ({ raw, error, imageOnly }, cx) => {
+    const display = ({ raw, error, imageOnly, blocked }, cx) => {
       if (request !== this.openRequest || !this.current(context)) return;
+      if (blocked) { this.fileError = error; cx.notify(); return; }
       let draft = readDraft(key);
       if (draft && diskText(draft.raw, draft.value) === raw) {
         localStorage.removeItem(key);
@@ -1025,6 +1299,16 @@ export default class Files extends View {
       this.edit = new FileEdit(absolute(root, path), on, raw, key, draft,
         (value, cx) => this.bufferChanged(value, cx), cx => { this.publishBufferMark(); this.enrich(cx); });
       this.edit.file = path;
+      this.edit.readOnly = () => this.reviewLocked();
+      const edit = this.edit;
+      edit.verify = async () => {
+        const session = this.activeReview();
+        if (!session?.branch) return;
+        const version = session.version;
+        const changed = () => session.advancing || this.activeReview() !== session || session.version !== version;
+        if (!changed()) await checkReviewFile(session.worktree, edit.path, edit.on, session.branch);
+        if (changed()) throw new Error("Review updating. Check the file and save again.");
+      };
       this.source = this.edit.state.value();
       // A new tab can open directly at the requested line. Avoid drawing the
       // beginning of the file and scheduling a second render just to jump.
@@ -1033,6 +1317,7 @@ export default class Files extends View {
         target = jump.target;
         pendingJump = null;
       }
+      target = reviewJump(target, this.source);
       const projectFile = /\.py[wi]?$/i.test(path)
         ? fileIndex()[this.paneId]?.projectFile ?? this.document?.file ?? path : null;
       this.previewKey = JSON.stringify([on, root, path, projectFile, settings().dark]);
@@ -1058,7 +1343,11 @@ export default class Files extends View {
       cx.notify();
     };
     if (initial) display(initial, cx);
-    else cx.spawn(async cx => display(await readDocument(absolute(root, path), on), cx));
+    else {
+      const review = this.activeReview();
+      const reviewRoot = review?.worktree ?? (reviews()?.isReviewFolder?.(root, on) ? root : null);
+      cx.spawn(async cx => display(await readDocument(absolute(root, path), on, reviewRoot), cx));
+    }
   }
 
   refreshLanguageServer(cx) {
@@ -1206,6 +1495,7 @@ export default class Files extends View {
   }
 
   reveal(target, cx) {
+    target = reviewJump(target, this.source);
     if (isSvg(this.file) && (target.markdown || target.image)) {
       if (!this.picture) this.togglePreview(cx);
       return;
@@ -1229,6 +1519,8 @@ export default class Files extends View {
 
   navigate(space, doc, target, cx, preferredPane) {
     const { root, on, file, projectFile } = doc, path = absolute(root, file);
+    const review = reviews()?.mode?.(space.id);
+    if (review && !worktreeFile(review, doc)) return;
     pendingJump = null;
     if (this.rich && this.on === doc.on && pathKey(this.edit.path) === pathKey(path)
         && (!preferredPane || preferredPane === this.paneId)) {
@@ -1446,8 +1738,16 @@ export default class Files extends View {
   }
 
   close() {
+    reviewForms.delete(this);
+    this.openRequest = null;
+    if (this.reviewEnv) return this.reviewEnv.close();
+    this.snapshot?.view?.close();
+    this.snapshot = null;
+    if (this.reviewBridge && globalThis[reviewsBridge] === this.reviewBridge) delete globalThis[reviewsBridge];
     if (this.control) { this.control.close(); return; }
-    if (this.diff) { this.diff.close(); return; }
+    if (this.diff) { reviewTabs.delete(this); this.diff.close(); return; }
+    this.reviewTree?.close();
+    this.reviewScroll?.release();
     if (this.serverMenu) { this.serverMenu.close(); return; }
     this.lookup = null;
     this.find?.release();
@@ -1460,6 +1760,105 @@ export default class Files extends View {
       else localStorage.removeItem(this.resumeKey);
     }
     this.releaseDocument(true);
+  }
+
+  activeReview() {
+    return reviews()?.mode?.(this.spaceId ?? focused()?.space);
+  }
+
+  reviewLocked(session = this.activeReview()) {
+    if (!session) return false;
+    if (!this.document) return !session.branch || !session.worktree;
+    const { diff } = this.document;
+    if (diff?.kind === "review" || (diff?.reviewId && diff.reviewId !== session.id)) return true;
+    return !worktreeFile(session, { ...this.document, currentFile: this.file });
+  }
+
+  reviewCommand(command, cx) {
+    if (!this.document) return false;
+    const session = this.activeReview();
+    if (!session || !this.reviewLocked(session) || this.document.diff?.commit === session.id) return false;
+    const view = this.snapshot?.id === session.id && this.snapshot.view;
+    if (view && this.selected()) {
+      if (command === "focus") view.handle.focus();
+      if (command === "next_change" || command === "previous_change") view.step(command === "next_change" ? 1 : -1, cx);
+    }
+    // The hidden editor keeps its selection and draft, but receives no edits.
+    return true;
+  }
+
+  reviewDocumentView(session, cx) {
+    const doc = this.document, path = reviewPath(session, { ...doc, currentFile: this.file });
+    if (!session.comparison && path === ".env" && (session.env === "available" || session.env === "ready") && !doc.diff) {
+      const t = theme();
+      return v_flex().size_full().items_center().justify_center().gap(10).bg(t.background).text_color(t.muted)
+        .child("The original .env stays in your project.")
+        .child(div().id("review-env-open").cursor_pointer().text_color(t.accent).on_click(() => session.openEnv())
+          .child(session.env === "ready" ? "Edit worktree .env" : "Copy .env to worktree…"));
+    }
+    if (this.snapshot?.id !== session.id || this.snapshot.path !== path ||
+        (!this.snapshot.view && this.snapshot.version !== session.version)) {
+      const previous = this.snapshot;
+      const next = this.snapshot = { id: session.id, path, version: session.version };
+      reviewForms.add(this);
+      cx.spawn(async cx => {
+        await cx.sleep(0);
+        previous?.view?.close();
+        if (this.snapshot !== next) return;
+        try {
+          const entry = path && await session.resolveFile(path);
+          if (this.snapshot !== next) return;
+          if (this.activeReview() !== session || session.version !== next.version) { this.snapshot = null; return; }
+          if (entry) next.view = new SplitDiff(reviewDocument(session, entry, true), null, cx, () => this.pin());
+          else next.error = "This file is outside the review snapshot.";
+        } catch (error) { next.error = String(error?.message ?? error); }
+        cx.notify();
+      });
+    }
+    if (this.snapshot.view) return this.snapshot.view.render(cx);
+    const t = theme();
+    return v_flex().size_full().px(20).gap(10).items_center().justify_center().bg(t.background).text_color(t.muted)
+      .child(session.prefix + " #" + session.number + " · Read only")
+      .child(this.snapshot.error || "Opening file…")
+      .when(!!this.snapshot.error, el => el.child(div().id("return-local").text_color(t.accent).cursor_pointer()
+        .on_click(() => session.exit()).child("Exit " + session.prefix)));
+  }
+
+  fileModes(session, active, t) {
+    const here = () => location(this.context);
+    if (!active || !session.branch || !session.worktree) return reviewModes(session, active, t, here, true);
+    return worktreeModes(session, showReviewTree(session), t, here, review => {
+      if (review) fileWorktrees.delete(session);
+      else fileWorktrees.add(session);
+    });
+  }
+
+  reviewPanel(session, cx, t, dark) {
+    if (this.reviewTree?.session !== session || this.reviewTree.version !== session.version) {
+      const previous = this.reviewTree;
+      previous?.close();
+      this.reviewTree = new ReviewTree(session, this.reviewScroll, previous?.session === session ? previous : null);
+      this.requestedFile = null;
+      this.actions.reset();
+      this.actions.clearSelection();
+    }
+    const current = fileIndex()[focused()?.pane];
+    this.reviewTree.select(current ? reviewPath(session, current) : null, cx);
+    const version = session.version;
+    const active = () => version === session.version && showReviewTree(session) && reviews()?.current(location(this.context)) === session;
+    return v_flex().id("files-review").size_full().min_h(0).rounded(10).overflow_hidden()
+      .track_focus(this.handle).bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(13)
+      .child(h_flex().h(42).flex_none().px(12).gap(6).items_center().border_b(1).border_color(t.border)
+        .child(div().font_semibold().child("Files"))
+        .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).tooltip(session.title).child(session.repo))
+        .when(!!session.branch && !session.comparison, el => el.child(this.searchButton(t)))
+        .child(div().id("files-review-changes").flex_none().text_size(12).cursor_pointer().text_color(t.accent)
+          .tooltip("Open in Changes").hover(s => s.text_color(t.foreground)).child("Changes")
+          .on_click(() => { if (active()) openReview(session, false); })))
+      .child(this.fileModes(session, true, t))
+      .child(this.reviewTree.render(cx, t, dark, (file, cx, pin) => {
+        if (active()) openDiff(reviewDocument(session, file, true), cx, pin);
+      }));
   }
 
   back(cx) {
@@ -1475,6 +1874,12 @@ export default class Files extends View {
   }
 
   checkTreeChange(form) {
+    const review = this.activeReview();
+    if (review && (this.reviewLocked(review) || form.context?.reviewId !== review.id ||
+        form.context.cwd !== review.worktree || !this.current(form.context)))
+      throw new Error("Exit review mode to change local files.");
+    if (review && (!form.parent && privateReviewPath(form.input?.value() ?? form.path?.split("/").pop()) ||
+        privateReviewPath(form.path))) throw new Error("Use the review’s .env editor for this file.");
     if (form.action !== "rename" && form.action !== "move" && form.action !== "delete") return;
     const from = absolute(form.context.cwd, form.path);
     for (const view of editors) {
@@ -1544,6 +1949,7 @@ export default class Files extends View {
     for (const entry of this.gitTree.children(prefix, this.entries.get(prefix) ?? [])) {
       if (out.length >= TOTAL) break;
       const path = prefix ? `${prefix}/${entry.name}` : entry.name, open = this.folders.has(path);
+      if (this.context?.reviewId && privateReviewPath(path)) continue;
       if (!entry.ghost) this.visiblePaths.push(path);
       const full = pathKey(absolute(this.root, path)), linkedPath = entry.target && pathKey(entry.target);
       const dirty = unsaved.files.get(full) ?? unsaved.files.get(linkedPath);
@@ -1553,7 +1959,7 @@ export default class Files extends View {
         const children = strongerMark(this.gitTree.folders.get(path), unsaved.folders.get(full));
         mark = strongerMark(mark, children);
       }
-      const color = mark ? treeColor(mark, t, dark) : ignored ? t.muted : null;
+      const review = this.reviewPaths?.has(path) && this.reviewPrefix;
       const dragging = Boolean(this.press?.drag), target = this.target;
       const row = h_flex().id(`file-${path}`).h(28).flex_none().pl(8 + depth * 18).pr(8).gap(7).items_center().rounded(7).hover(s => s.bg(t.hover))
         .when(!entry.ghost && this.actions.selection?.has(path), el => el.bg(t.selected))
@@ -1571,14 +1977,8 @@ export default class Files extends View {
         .when(entry.ghost, el => el.on_mouse_down("right", (_e, cx) => this.actions.openMenu(path, entry.dir, cx, true))
           .when(entry.dir, folder => folder.on_click((_e, cx) => this.toggle(path, cx))))
         .child(entry.dir ? svg(`mods/files-code/chevron-${open ? "down" : "right"}.svg`).size(12).flex_none().text_color(t.dim) : div().w(12).flex_none())
-        .child(image(projectIcon(path, dark, entry.dir, open)).size(16).flex_none())
-        .child(div().flex_1().min_w(0).truncate().when(Boolean(color), el => el.text_color(color))
-          .when(entry.ghost, el => el.line_through()).child(entry.name))
-        .when(Boolean(mark), el => el.child(h_flex().w(14).flex_none().items_center().justify_center()
-          .when(Boolean(dirty), badge => badge.tooltip("Unsaved changes"))
-          .child(entry.dir ? div().size(6).rounded(3).bg(color).opacity(0.4)
-            : div().text_size(11).font_semibold().text_color(color).opacity(0.8).child(mark))));
-      out.push(this.actions.anchor(row, path));
+        .child(image(projectIcon(path, dark, entry.dir, open)).size(16).flex_none());
+      out.push(this.actions.anchor(treeStatus(row, entry, mark, t, dark, { dirty, ignored, review }), path));
       if (entry.dir && open) this.rows(path, depth + 1, out, t, dark, unsaved, ignored);
     }
     return out;
@@ -1626,13 +2026,46 @@ export default class Files extends View {
   }
 
   render(cx) {
+    if (this.reviewEnv) return this.reviewEnv.render(cx);
     if (this.control) return this.control.render(cx, fileIndex()[focused()?.pane]);
-    if (this.diff) {
-      if (!this.paneId) this.bindDocument();
-      return this.diff.render(cx);
-    }
     if (this.searchBridge) return div();
     if (this.serverMenu) return this.serverMenu.render(theme());
+    const mode = !checking() && this.activeReview();
+    if (!this.document && showReviewTree(mode)) return this.reviewPanel(mode, cx, theme(), settings().dark);
+    if (this.document && mode && this.reviewLocked(mode)) {
+      if (this.document.diff?.commit !== mode.id) return this.reviewDocumentView(mode, cx);
+    }
+    if (this.diff) {
+      if (!this.paneId) this.bindDocument();
+      const { diff, file } = this.document;
+      if (mode && diff?.reviewId === mode.id && !diff.commit && !mode.advancing &&
+          this.worktreeDiffVersion !== checkoutRevision(mode)) {
+        this.worktreeDiffVersion = checkoutRevision(mode);
+        this.diff.refresh(cx);
+      }
+      if (mode && diff?.kind === "review" && mode.id === diff.commit) {
+        if (reviews()?.get(diff.commit) !== mode)
+          return div().p(12).text_color(theme().muted).child(mode.worktreeError ?? "Restoring review…");
+        // Restored tabs can mount before the snapshot is ready. Files outside
+        // Changes are indexed lazily, when their own tab first becomes visible.
+        const restored = this.restoredReview !== mode;
+        this.restoredReview = mode;
+        if (restored && this.diff.error && !this.diff.reviewFile) {
+          const version = mode.version;
+          cx.spawn(async cx => {
+            await cx.sleep(0);
+            if (mode.version !== version || this.diff.closed) return;
+            if (!mode.fileAt(file)) {
+              try { await mode.resolveFile(file); } catch { /* Show the missing file in the diff. */ }
+            }
+            if (this.activeReview() === mode && mode.version === version)
+              this.diff?.setFull(!!diff.full || mode.fileAt(file)?.status === "unchanged", cx);
+          });
+        }
+      }
+      return this.diff.render(cx);
+    }
+    if (this.document && mode) this.refreshWorktree(mode, cx);
     this.edit?.configureSave(cx);
     if (this.rich && languageChanged(this.rich)) this.refreshLanguageServer(cx);
     if (this.document) {
@@ -1647,6 +2080,32 @@ export default class Files extends View {
       else this.refreshIfDue(cx);
     }
     const t = theme(), font = settings();
+    const api = reviews();
+    const active = !this.document && this.context && api?.current(this.context);
+    if (showReviewTree(active)) return this.reviewPanel(active, cx, t, font.dark);
+    if (this.markedReview !== active || this.markedVersion !== active?.version) {
+      this.markedReview = active;
+      this.markedVersion = active?.version;
+      this.reviewPaths = null;
+      if (active && !active.comparison) {
+        this.reviewPrefix = active.prefix;
+        this.reviewPaths = new Set();
+        for (const { filename } of active.files) {
+          let path = filename;
+          while (path && !this.reviewPaths.has(path)) {
+            this.reviewPaths.add(path);
+            path = parentOf(path);
+          }
+        }
+      }
+    }
+    if (this.reviewTree) {
+      this.reviewTree.close();
+      this.reviewTree = null;
+    }
+    const here = this.document ? { cwd: this.root, on: this.on, space: focused()?.space } : this.context;
+    const latest = here && api?.latest(here);
+    const match = this.file && latest?.fileAt(this.file);
     const branch = !this.document && shared("code-status.branch");
     const showBranch = branch?.name && branch.space === activeSpace()?.id && branch.pane === focused()?.pane
       && branch.terminal === focused()?.terminal && (!this.context?.machine || (branch.on === this.on && branch.cwd
@@ -1671,18 +2130,26 @@ export default class Files extends View {
           .tooltip("Go Back (Ctrl+-)").on_click((_e, cx) => this.back(cx)).child("←")))
         .when(!this.document, el => el.child(div().font_semibold().child("Files")))
         .child(div().flex_1().min_w(0).truncate().text_right().text_size(12).text_color(t.dim)
-          .when(Boolean(this.root), el => el.tooltip(this.root)).child(this.file ?? (this.root?.split(/[\\/]/).pop() || this.root) ?? ""))
+          .when(Boolean(this.root), el => el.tooltip(this.root)).child(this.file ?? active?.repo ?? (this.root?.split(/[\\/]/).pop() || this.root) ?? ""))
         .when(Boolean(this.actions && this.root), el => el
+          .when(!latest && !!api?.available(here), row => row.child(h_flex().id("files-open-reviews").size(23)
+            .flex_none().items_center().justify_center().rounded(4).cursor_pointer().text_color(t.muted)
+            .hover(s => s.bg(t.hover).text_color(t.foreground)).tooltip("Git reviews…")
+            .on_click(() => { if (api.available(location(this.context))) api.openPicker(); })
+            .child(svg("mods/gitverse/pull.svg").size(15))))
           .child(this.actions.toolbar("file", t))
           .child(this.actions.toolbar("folder", t))
-          .child(h_flex().id("files-search").size(23).flex_none().items_center().justify_center().rounded(4)
-            .cursor_pointer().text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
-            .accessibility_label("Search in Project").tooltip("Search in Project (⌘⇧F)")
-            .on_click((_e, cx) => {
-              cx.stop_propagation();
-              this.searchFolder();
-            })
-            .child(svg("mods/workspace-chrome/search.svg").size(15).flex_none())))
+          .child(this.searchButton(t)))
+        .when(!!match && (match.status !== "unchanged" || mode === latest), el => el.child(div().id("file-open-review")
+          .flex_none().rounded(5).px(7).py(4).text_size(12).text_color(t.accent).bg(t.raised).cursor_pointer()
+          .tooltip(latest.comparison?.label ?? "Show this file with review changes").hover(s => s.bg(t.hover))
+          .child(latest.prefix + " #" + latest.number).on_click((_e, cx) => {
+            if (!this.selected() || reviews()?.latest(here) !== latest || latest.fileAt(match.filename) !== match) return;
+            if (mode === latest && worktreeFile(mode, this.document)) {
+              fileWorktrees.delete(mode);
+              openDiff(reviewDocument(mode, match, true), cx);
+            } else api.activate(latest.id, true, true, match.filename);
+          })))
         .when(Boolean(this.edit), el => el.child(h_flex().id("open-file-find").size(24).flex_none()
           .items_center().justify_center().rounded(4).cursor_pointer().text_color(this.find?.visible ? t.accent : t.muted)
           .hover(s => s.bg(t.hover).text_color(t.foreground)).accessibility_label("Find in file")
@@ -1735,6 +2202,9 @@ export default class Files extends View {
       // Fallback for native shortcuts when macOS omits the key-up under Command.
       .on_modifiers_changed(syncSelection)
       .child(this.actions ? this.actions.anchor(header, "") : header)
+      .when(!this.document && !!latest, el => el.child(this.fileModes(latest, !!active, t)))
+      .when(!!active && (active.env === "available" || active.env === "ready"), el =>
+        el.child(reviewEnvRow(active, t, font.dark, () => this.activeReview() === active)))
       .when(Boolean(this.actions && this.context?.machine), el => el.child(this.hostSelector(t)))
       .when(Boolean(showBranch), el => el.child(h_flex().h(26).flex_none().px(12).gap(6).items_center().border_b(1)
         .border_color(t.border).text_color(t.accent).tooltip("Git branch: " + branch.name)

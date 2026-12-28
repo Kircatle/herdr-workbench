@@ -6,7 +6,6 @@ const { createHash } = require("node:crypto");
 const { runInNewContext } = require("node:vm");
 const { gunzipSync } = require("node:zlib");
 
-const cache = "cache/markdown-editor/mermaid/";
 const home = path.resolve(__dirname, "../..");
 const keyFor = (source, dark) => createHash("sha256").update("13.0.0:1:" + dark + ":" + source).digest("hex");
 
@@ -67,7 +66,12 @@ function staticSvg({ svg, width, height }) {
   return svg.replace(/^<svg\b[^>]*>/, tag => "<svg" + size + tag.slice(4).replace(/ (?:width|height)="[^"]*"/g, ""));
 }
 
-async function render({ sources, dark }) {
+async function render({ sources, dark, review }) {
+  if (review != null && !/^review-[a-z0-9_]{8}$/.test(review)) return null;
+  const cache = "cache/markdown-editor/" + (review ?? "mermaid") + "/";
+  // A review owns a private temporary directory. Never recreate it after
+  // the overlay closes, even if the renderer is still working.
+  if (review && !fs.lstatSync(path.join(home, cache.slice(0, -1)), { throwIfNoEntry: false })?.isDirectory()) return null;
   let mermaid;
   const results = [];
   for (const source of sources) {
@@ -81,7 +85,7 @@ async function render({ sources, dark }) {
         const svg = staticSvg(await mermaid.render("diagram", source));
         size = header.exec(svg);
         if (!size) throw new Error("Invalid Mermaid SVG");
-        fs.mkdirSync(path.dirname(dest), { recursive: true, mode: 0o700 });
+        if (!review) fs.mkdirSync(path.dirname(dest), { recursive: true, mode: 0o700 });
         const tmp = dest + "." + process.pid;
         fs.writeFileSync(tmp, svg, { mode: 0o600 });
         fs.renameSync(tmp, dest);

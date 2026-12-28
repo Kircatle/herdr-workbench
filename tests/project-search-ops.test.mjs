@@ -12,6 +12,7 @@ test("undo follows project and machine even when the outstanding replacement fin
   let finish;
   const ops = {
     base: path => path.split("/").pop(),
+    under: (root, path) => root + "/" + path,
     replace: () => new Promise(resolve => { finish = resolve; }),
     restore: async (on, files) => { restored.push([on, files[0].abs]); return { restored: 1, missed: [] }; },
   };

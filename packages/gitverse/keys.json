@@ -1,0 +1,5 @@
+{
+  "global": {
+    "cmd-alt-g": "mod.open:gitverse"
+  }
+}

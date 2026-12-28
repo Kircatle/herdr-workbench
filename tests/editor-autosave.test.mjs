@@ -69,6 +69,26 @@ test("the layout defaults to saving on editor focus loss and exposes all four sa
   assert.deepEqual(pref.choices.map(choice => choice.value), ["after_delay", "on_focus_change", "on_window_change", "off"]);
 });
 
+test("Entering review mode shields an existing draft from manual saves, blur and pending timers", async () => {
+  for (const mode of ["after_delay", "on_focus_change", "on_window_change", "off"]) {
+    const h = editor({ mode });
+    h.type("pending local edits");
+    let review = true;
+    h.file.readOnly = () => review;
+    h.app.active = false;
+    h.app.pane = "pr";
+    h.blur();
+    h.tick(1500);
+    h.file.save(h.cx);
+    assert.deepEqual(h.writes, []);
+    assert.equal(h.file.dirty, true);
+    review = false;
+    h.file.save(h.cx);
+    await h.finish();
+    assert.equal(h.disk(), "pending local edits");
+  }
+});
+
 test("Markdown and source edits debounce into a single guarded save with original line endings", async () => {
   for (const [path, on] of [["note.md", null], ["main.py", null], ["app.ts", "remote"]]) {
     const raw = "\uFEFFfirst\r\nsecond\r\n";

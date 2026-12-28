@@ -28,9 +28,10 @@ test("Mermaid renders SVG offline without child processes and caches each theme 
   const permission = ["--permission", "--experimental-permission"].find(flag => process.allowedNodeEnvironmentFlags.has(flag));
   const args = permission ? [permission, "--allow-fs-read=" + home, "--allow-fs-write=" + home] : [];
   args.push(join(mod, "mermaid.cjs"));
-  const render = (dark, ...sources) => JSON.parse(execFileSync(process.execPath, args, {
-    env: { ...process.env, PATH: "" }, input: JSON.stringify({ dark, sources }), encoding: "utf8", timeout: 10000,
+  const request = payload => JSON.parse(execFileSync(process.execPath, args, {
+    env: { ...process.env, PATH: "" }, input: JSON.stringify(payload), encoding: "utf8", timeout: 10000,
   }));
+  const render = (dark, ...sources) => request({ dark, sources });
   const flow = "flowchart LR\n A[Начало] --> B[Конец]\n click A \"https://example.org\"";
   const [first, invalid, last, pie] = render(true, flow, "flowchart TD\n A --> [",
     "sequenceDiagram\n A->>B: Hello", 'pie\n "OK" : 1\n "Error" : 2');
@@ -52,6 +53,16 @@ test("Mermaid renders SVG offline without child processes and caches each theme 
   const [light] = render(false, flow);
   assert.ok(light.path && light.path !== first.path);
   assert.notEqual(svg(first), svg(light));
+
+  const preview = { dark: true, sources: [flow], review: "review-1234abcd" };
+  const temp = join(home, "cache/markdown-editor", preview.review);
+  mkdirSync(temp, { mode: 0o700 });
+  const [picture] = request(preview);
+  assert.ok(picture.path.startsWith("cache/markdown-editor/" + preview.review + "/"));
+  assert.match(svg(picture), /Начало/);
+  rmSync(temp, { recursive: true });
+  assert.equal(request(preview), null);
+  assert.equal(request({ ...preview, review: "../mermaid" }), null);
 
   // A saved file may have a BOM and CRLF even though editor offsets never do.
   const prefix = "# 🗺️\n~~~mermaid\n", source = "flowchart LR\n A --> B\n";

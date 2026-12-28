@@ -11,6 +11,7 @@
 Click a space to switch to it. To group related spaces, right-click one and choose **New folder…**, then drag the others onto the folder. The folder button beside **Spaces** creates an empty group on the active space’s machine. These folders exist only in Herdr. Your project files stay where they are.
 
 - Drag spaces or folders to reorder them on the same machine. Worktrees follow their checkout. **Next Space** follows the new order. A new space on a project you filed joins its folder automatically.
+- Right-click a project and choose **New worktree**. [Worktree settings](../packages/spaces/RECIPE.md#worktree-settings) controls which files and folders new checkouts copy or link, including review worktrees.
 - Click a folder to fold it. The count shows how many spaces it holds. A dot flags waiting agents and finished or unread replies. The command palette offers **Fold All Folders** and **Unfold All Folders**.
 - Right-click a folder to add a subfolder, rename it or remove it. Removing it moves its contents up one level and leaves terminals running.
 - Right-click a space or folder for **Color & Icon…**. Choose a color and symbol, paste an emoji or SVG, or import an image. Below 160 px wide, the sidebar keeps the icons and status dots on a compact rail.

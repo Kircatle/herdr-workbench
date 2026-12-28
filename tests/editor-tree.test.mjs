@@ -206,6 +206,7 @@ test("Files colors names and right-hand indicators together, including drafts an
   const docs = { draft: { on: null, unsaved: { path: "/repo/src/draft", kind: "M" } } };
   const files = view(new URL("main.js", folder), {
     ...git, absolute, div: element, h_flex: element, image: element, svg: element, projectIcon() {},
+    ...functionsFrom(new URL("tree-status.js", folder), { div: element, h_flex: element }, ["treeStatus"]),
     panes: () => [{ pane: "draft" }], shared: () => docs,
   });
   Object.assign(files, {

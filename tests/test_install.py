@@ -120,7 +120,23 @@ class InstallTests(unittest.TestCase):
         used = {b["content"]["mod"] for b in blocks(layout) if "mod" in b.get("content", {})}
         # The menus open these dialogs on demand, outside the layout tree.
         required = (used - {"workspace-chrome"}) | {"new-menu-code", "space-new", "remote"}
+        self.assertEqual(expected["global"]["cmd-alt-g"], "mod.open:gitverse")
+        for entry in ("pull.svg", "merge.py", "api.js", "branches.js", "project.js", "review.js", "ui.js",
+                      "accounts.js", "credentials.py", "hosts.js", "rail.js", "provider.js", "bitbucket.js",
+                      "origins.js", "workspace.js", "gitverse-diff.js", "snapshots.js", "batch.js", "published.js",
+                      "refresh.js", "sync.js", "comparisons.js", "updates.js",
+                      "review-cache.js", "cache-data.js", "cache-owners.js", "cache-store.js", "cache_store.py",
+                      "bitbucket-server.js", "github.js", "gitlab.js", "diff-syntax.js", "diff-scroll.js",
+                      "review-markdown.js", "review-media.js"):
+            self.assertTrue((profile / "mods/gitverse" / entry).is_file(), entry)
+        self.assertEqual((editor / "syntax.js").read_bytes(), (profile / "mods/gitverse/syntax.js").read_bytes())
         self.assertEqual({p.name for p in (profile / "mods").iterdir()}, required)
+        worktree, = (b for b in blocks(layout) if b["id"] == "worktree-settings")
+        self.assertEqual(worktree["content"]["mod"], "worktree-code")
+        self.assertTrue(worktree["hidden"])
+        self.assertFalse(layout["options"]["worktree_settings"]["set"]["on"][worktree["id"]]["hidden"])
+        for entry in ("main.js", "mod.json", "setup.py", "setup.js", "create.js", "settings.js", "rules.js"):
+            self.assertTrue((profile / "mods/worktree-code" / entry).is_file(), entry)
         spaces, = (b["content"] for b in blocks(layout) if b["id"] == "spaces")
         self.assertEqual(spaces["mod"], "spaces-sidebar")
         sidebar = profile / "mods/spaces-sidebar"
@@ -176,7 +192,7 @@ class InstallTests(unittest.TestCase):
                       "codicons/discard.svg", "codicons/go-to-file.svg"):
             self.assertTrue((assets / entry).is_file(), entry)
         search = profile / "mods/project-search"
-        for entry in ("editor-menu.js", "comment.js", "tree-menu.js", "tree-desktop.js", "tree_files.py", "LICENSE.txt", "NOTICE.txt",
+        for entry in ("editor-menu.js", "comment.js", "comment.svg", "tree-menu.js", "tree-desktop.js", "tree_files.py", "LICENSE.txt", "NOTICE.txt",
                       "assets/open.svg", "assets/copy.svg", "assets/file-plus.svg", "assets/clipboard.svg", "assets/trash.svg"):
             self.assertTrue((editor / entry).is_file(), entry)
         for helper in ("app-config.js", "external-apps.js"):

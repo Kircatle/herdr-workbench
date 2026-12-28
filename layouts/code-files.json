@@ -2,6 +2,20 @@
   "id": "root",
   "title": "Herdr Workbench",
   "options": {
+    "git_accounts": {
+      "kind": "switch",
+      "label": "Git accounts",
+      "description": "Show the server and token editor beside the project. Accounts apply to all workspaces.",
+      "default": false,
+      "set": { "on": { "git-accounts": { "hidden": false } } }
+    },
+    "worktree_settings": {
+      "kind": "switch",
+      "label": "Worktree settings",
+      "description": "Show the copy and symlink rules for new worktrees, including PRs. Saved rules apply across projects.",
+      "default": false,
+      "set": { "on": { "worktree-settings": { "hidden": false } } }
+    },
     "auto_save": {
       "kind": "choice",
       "label": "Auto Save",
@@ -67,6 +81,12 @@
               "content": { "mod": "code-tabs", "props": { "rail": "skillshare" } }
             },
             {
+              "id": "git-reviews",
+              "type": "block",
+              "size": { "px": 40 },
+              "content": { "mod": "gitverse", "props": { "rail": true } }
+            },
+            {
               "id": "workspace-tools",
               "type": "block",
               "content": { "mod": "code-tabs", "props": { "rail": "workspace" } }
@@ -121,6 +141,22 @@
           "min": 160,
           "max": 600,
           "hidden": false
+        },
+        {
+          "id": "git-accounts",
+          "type": "block",
+          "hidden": true,
+          "size": { "px": 380 },
+          "min": 340,
+          "content": { "mod": "gitverse", "props": { "accounts": true, "sidebar": true } }
+        },
+        {
+          "id": "worktree-settings",
+          "type": "block",
+          "hidden": true,
+          "size": { "px": 380 },
+          "min": 340,
+          "content": { "mod": "worktree-code", "props": { "settings": true, "sidebar": true } }
         },
         {
           "id": "work-center",

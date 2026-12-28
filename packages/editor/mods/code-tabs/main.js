@@ -89,24 +89,60 @@ function label(tab, lead) {
   return (tab.name === prog || !tab.named) && telling ? live : base;
 }
 
+const reviews = () => globalThis[Symbol.for("herdr.git-reviews")];
+const reviewMode = space => space && reviews()?.mode?.(space.id);
+const reviewFolder = (path, machine) => path && reviews()?.isReviewFolder?.(path, machine);
+
+// Older layouts and reviews without a local checkout can still have tabs
+// for different snapshots in one space. Keep those tabs and their drafts.
+function reviewTabs(space, session, documents) {
+  const tabs = space?.tabs ?? [];
+  if (!session || !tabs.length) return tabs;
+  const live = panes();
+  return tabs.filter(tab => {
+    const own = live.filter(p => p.tab === tab.id);
+    return !own.length || own.some(p => {
+      const diff = documents[p.pane]?.diff;
+      return diff?.kind !== "review" || diff.commit === session.id;
+    });
+  });
+}
+
+function reviewLabel(session, opening, t) {
+  const { prefix, number, head, shortSha, preparing, worktree, worktreeError } = session;
+  const name = prefix + " #" + number;
+  const details = [name, head, shortSha].filter(Boolean).join(" · ");
+  const status = preparing ? "Preparing worktree…" : worktreeError;
+  const retry = worktreeError && session.terminal && !preparing ? "Use + → Terminal to retry." : null;
+  return div().id("review-mode").flex_none().px(8).text_size(12).font_semibold().text_color(t.accent)
+    .tooltip([details, session.branch, worktree, status, retry].filter(Boolean).join("\n"))
+    .child(opening ? "Opening " + name + "…" : name);
+}
+
 // Core can inherit a live shell's cwd itself. An editor pane has no shell,
 // so keep the last terminal directory separately for each space.
 const folderKey = space => "last-terminal-folder:" + space.id;
+const terminalMachine = address => address.includes("/") ? address.split("/")[0] : null;
 
 function rememberFolder(space) {
   const focus = focused();
   if (!space || focus?.space !== space.id || !focus.pane || !focus.terminal || !focus.cwd) return;
-  const machine = focus.terminal.includes("/") ? focus.terminal.split("/")[0] : null;
-  if (machine === space.machine && localStorage.getItem(folderKey(space)) !== focus.cwd)
+  const machine = terminalMachine(focus.terminal);
+  if (machine === space.machine && !reviewFolder(focus.cwd, machine) && localStorage.getItem(folderKey(space)) !== focus.cwd)
     localStorage.setItem(folderKey(space), focus.cwd);
 }
 
 async function newTerminal(space) {
+  const session = reviewMode(space);
+  if (session) return session.terminal?.();
   const args = space ? { space: space.id } : {};
   const focus = focused();
-  if (space && focus?.space === space.id && !focus.terminal) {
-    const doc = shared("files-code.documents")?.[focus.pane];
-    const folder = localStorage.getItem(folderKey(space)) || ((doc?.on ?? null) === space.machine && doc?.root);
+  // A review shell can outlive the mode. Don't inherit its worktree in Local.
+  const fromReview = focus?.terminal && reviewFolder(focus.cwd, terminalMachine(focus.terminal));
+  if (space && focus?.space === space.id && (!focus.terminal || fromReview)) {
+    const doc = !focus.terminal && shared("files-code.documents")?.[focus.pane];
+    const folder = [localStorage.getItem(folderKey(space)), (doc?.on ?? null) === space.machine && doc?.root,
+      fromReview && space.folder].find(path => path && !reviewFolder(path, space.machine));
     if (folder) {
       // The directory may have been deleted while the editor was open.
       // Omitting folder keeps Herdr's normal fallback in that case.
@@ -231,8 +267,12 @@ export default class Tabs extends View {
     if (this.menu) return this.menu.render(t);
     if (this.rail) return renderRail(this.rail, t, layout());
     const space = spaces().find(p => p.active);
+    shared("git-reviews.changed");
+    const review = reviewMode(space);
     if (!checking()) rememberFolder(space);
-    const shown = space?.tabs ?? [];
+    const opening = space && reviews()?.opening?.(space.id);
+    const documents = shared("files-code.documents") ?? {};
+    const shown = reviewTabs(space, review, documents);
     const active = shown.findIndex(tab => tab.active);
     const selected = shown[active]?.id;
     const root = layout(), rail = find(root, "activity-bar"), w = window();
@@ -267,7 +307,6 @@ export default class Tabs extends View {
     const kinds = shared("files-code.tabs") ?? {};
     const button = (id, label, action) => div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(6).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
       .on_mouse_down("left", stop).on_click(action).child(label);
-    const documents = shared("files-code.documents") ?? {};
     const dark = settings().dark;
     const item = (c, i) => {
       const lead = panes().find(p => p.tab === c.id && p.program?.agent) ?? panes().find(p => p.tab === c.id);
@@ -341,6 +380,7 @@ export default class Tabs extends View {
       .when(rail, el => el.child(h_flex().flex_none().items_center().gap(8).pl(4).pr(18)
         .child(image("frame/welcome/herdr.png").size(20).rounded(5))
         .child(div().text_size(13.5).font_semibold().text_color(t.foreground).child("Herdr"))))
+      .when(!!(opening || review), el => el.child(reviewLabel(opening ?? review, !!opening, t)))
       .child(h_flex().id("tab-scroll").flex_1().min_w(0).h_full().items_center().gap(3).overflow_x_scrollbar().track_scroll(this.scroll)
         .on_size_change((_size, cx) => { if (active >= 0) { this.scroll.scroll_to_item(active); cx.notify(); } })
         .children(shown.map(item)))

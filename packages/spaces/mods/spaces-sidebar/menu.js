@@ -69,7 +69,8 @@ function change(fn) {
 function rows(p, apps, adminer) {
   const tg = p.target ?? {};
   const m = model.load();
-  const worktree = (action, size) => () => openOverlay({ mod: "worktree", kind: "dialog", ...size, props: { space: tg.id, action } });
+  const worktree = (action, size) => () => openOverlay({ mod: action === "new" ? "worktree-code" : "worktree",
+    kind: "dialog", ...size, props: { space: tg.id, action } });
   const target = { id: tg.id, folder: p.menu === "folder", nested: Boolean(tg.nested) };
   const appearance = () => [
     { label: "Color & Icon…", icon: "layers",
@@ -92,7 +93,7 @@ function rows(p, apps, adminer) {
     return [
       { label: "Rename", icon: "square-pen", hint: shortcut("space.rename", tg.id), act: () => run("space.rename", { id: tg.id }) },
       ...(tg.git ? [
-        { label: "New worktree", icon: "git-branch", act: worktree("new", small) },
+        { label: "New worktree", icon: "git-branch", act: worktree("new", { width: 480, height: 310 }) },
         { label: "Open worktree", icon: "git-branch", act: worktree("open", { width: 560, height: 480 }) },
       ] : []),
       ...(tg.git === "linked" ? [{ label: "Remove worktree", icon: "git-branch", act: worktree("remove", small) }] : []),

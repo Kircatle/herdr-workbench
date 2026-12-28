@@ -70,7 +70,16 @@ const clip = (s, most = 60) => (s.length > most ? `${s.slice(0, most)}…` : s);
 // A theme color, see-through.
 const tint = (color, alpha) => (/^#[0-9a-f]{6}$/i.test(color ?? "") ? color + alpha : color);
 const fileKey = (path) => `\n${path}`;
-const placeKey = ({ on, cwd }) => `${on ?? ""}\n${cwd ?? ""}`;
+const placeKey = ({ on, cwd, review, space }) => review
+  ? JSON.stringify([space, review.id, on ?? null, cwd]) : `${on ?? ""}\n${cwd ?? ""}`;
+const reviews = () => globalThis[Symbol.for("herdr.git-reviews")];
+const activeReview = () => reviews()?.mode?.(focused()?.space) ?? null;
+const reviewFolder = (path, on) => Boolean(path && reviews()?.isReviewFolder?.(path, on));
+const reviewChange = () => reviews()?.mode && shared("git-reviews.changed");
+// Validate paths again before listing matches or applying saved edits.
+const privateRoot = /^(?:\.env|\.herdr-env-[^/]*|\.herdr-[a-f0-9]{16}(?:[a-f0-9]{16})?)(?:\/|$)/i;
+const reviewFile = path => typeof path === "string" && !privateRoot.test(path) && !/^[a-z]:\/|[\0\\]/i.test(path) &&
+  path.split("/").every(part => part && part !== "." && part !== ".." && part.toLowerCase() !== ".git");
 function findBlock(node, id) {
   if (!node || !id) return null;
   if (node.id === id) return node;
@@ -253,6 +262,10 @@ export default class ProjectSearch extends View {
   // The shown tab owns the search, even when a panel has the keyboard. Read the last terminal's
   // live folder when the editor is focused, or use the tab's first terminal on a fresh visit.
   location() {
+    // A review owns the whole space, including pinned searches. Never fall
+    // through to the checkout while its separate worktree is being prepared.
+    const review = activeReview();
+    if (review) return { cwd: review.worktree || null, on: review.context.on ?? null, review, space: focused()?.space };
     if (this.fixed) return this.fixed;
     const space = spaces().find((s) => s.active), f = focused();
     const tree = this.tree;
@@ -267,7 +280,7 @@ export default class ProjectSearch extends View {
     // position when a match takes us from a subdirectory to its project root.
     if (!terminals.length && tab && f?.tab === tab) {
       const doc = shared("files-code.documents")?.[f.pane];
-      if (doc?.root) {
+      if (doc?.root && !reviewFolder(doc.root, doc.on)) {
         const on = doc.on ?? null;
         if (this.ctx?.root === doc.root && this.ctx.on === on && this.origin) return this.origin;
         return { cwd: doc.root, on };
@@ -280,6 +293,20 @@ export default class ProjectSearch extends View {
     const last = terminals.find((p) => p.pane === this.held.get(tab));
     const first = terminals.find((p) => p.cwd);
     return { cwd: pane?.cwd || (pane && f.cwd) || last?.cwd || first?.cwd || space?.folder || null, on: space?.machine ?? null };
+  }
+
+  here(at = this.location()) {
+    return this.where === placeKey(at) && this.review === at.review;
+  }
+
+  // Commands and old overlays may arrive between a mode change and a draw.
+  // Only the live review can edit its own prepared worktree. A pinned
+  // search or a terminal visiting the same folder cannot opt into that.
+  readOnly() {
+    const session = activeReview();
+    if (!session && !this.review) return reviewFolder(this.ctx?.root, this.ctx?.on);
+    return !session?.worktree || session !== this.review || this.ctx?.root !== session.worktree ||
+      this.ctx.on !== (session.context.on ?? null) || !this.here();
   }
 
   // The top folder of the repository `cwd` is in, or null. Spelled as `cwd` is, where it can
@@ -300,10 +327,12 @@ export default class ProjectSearch extends View {
 
   // Follows the focused pane: when it is in another project, that one is searched.
   place(cx) {
-    const at = this.location(), where = placeKey(at);
-    if (where === this.where || checking()) return;
-    this.where = where;
-    this.origin = at;
+    const at = this.location();
+    if (this.here(at) || checking()) return;
+    this.where = placeKey(at);
+    if (this.review !== at.review) this.pending = null;
+    this.review = at.review;
+    if (!at.review) this.origin = at;
     const turn = ++this.placing;
     this.placed = false;
     this.ctx = null;
@@ -311,12 +340,13 @@ export default class ProjectSearch extends View {
     this.next = false;
     this.halt(cx);
     this.after(cx, async (cx) => {
-      const top = at.cwd ? await this.top(at.cwd, at.on) : null;
+      const top = at.review || !at.cwd ? at.cwd : await this.top(at.cwd, at.on);
       if (turn !== this.placing) return;
-      if (where !== placeKey(this.location())) return this.place(cx);
-      const root = top ?? at.cwd, key = root ? `${at.on ?? ""}\n${root}` : null;
+      if (!this.here()) return this.place(cx);
+      const root = top ?? at.cwd, key = at.review ? this.where : placeKey({ on: at.on, cwd: root });
       // Outside a repository nothing says where the project ends: the search waits for Enter.
-      this.ctx = root ? { key, root, on: at.on, name: root.split("/").pop() || root, repo: Boolean(top), auto: Boolean(top) && !(!at.on && root === home()) } : null;
+      const name = at.review ? `${at.review.prefix} #${at.review.number}` : root?.split("/").pop() || root;
+      this.ctx = root ? { key, root, on: at.on, name, repo: Boolean(top), auto: Boolean(top) && !(!at.on && root === home()) } : null;
       this.placed = true;
       const requested = this.searchWhenPlaced;
       this.searchWhenPlaced = false;
@@ -330,12 +360,13 @@ export default class ProjectSearch extends View {
     const a = shared(ASK);
     if (!a || a.at === this.seen) return;
     this.seen = a.at;
-    if (Date.now() - a.at <= FRESH) this.tree = a.tree ?? null;
+    const review = activeReview();
+    if (!review && Date.now() - a.at <= FRESH && !reviewFolder(a.tree?.cwd, a.tree?.on)) this.tree = a.tree ?? null;
     this.after(cx, async (cx) => {
       if (shared(ASK)?.at === a.at) setShared(ASK, null);
-      if (this.seen !== a.at || Date.now() - a.at > FRESH) return;
-      this.pending = a;
+      if (this.seen !== a.at || Date.now() - a.at > FRESH || review !== activeReview()) return;
       this.place(cx);
+      this.pending = a;
       this.answer(cx);
       cx.notify();
     });
@@ -348,7 +379,7 @@ export default class ProjectSearch extends View {
     this.pending = null;
     let any = false;
     if (typeof a.query === "string" && a.query) { this.query.set_value(a.query); any = true; }
-    if (typeof a.to === "string") { this.to.set_value(a.to); this.opt.replacing = true; any = true; }
+    if (typeof a.to === "string" && !this.readOnly()) { this.to.set_value(a.to); this.opt.replacing = true; any = true; }
     if (typeof a.folder === "string" && c && (a.on ?? null) === c.on) {
       const top = ops.under(c.root, "");
       const under = a.folder === c.root ? "" : a.folder.startsWith(top) ? a.folder.slice(top.length) : null;
@@ -382,11 +413,12 @@ export default class ProjectSearch extends View {
 
   // The search as the fields say it now.
   options() {
-    const o = this.opt;
+    const o = this.opt, replacing = o.replacing && !this.readOnly();
     return {
       query: this.query.value(), cs: o.cs, word: o.word, regex: o.regex, ignored: o.details && o.ignored,
       include: o.details ? this.include.value() : "", exclude: o.details ? this.exclude.value() : "",
-      replacing: o.replacing, to: o.replacing ? this.to.value() : "",
+      worktree: Boolean(this.review || reviewFolder(this.ctx?.root, this.ctx?.on)),
+      replacing, to: replacing ? this.to.value() : "",
     };
   }
 
@@ -400,7 +432,7 @@ export default class ProjectSearch extends View {
   }
 
   canReplace() {
-    return this.fresh() && this.result.o.replacing && !this.busy;
+    return this.fresh() && this.result.o.replacing && !this.busy && !this.readOnly() && this.here();
   }
 
   // A field changed, by typing or by a command.
@@ -434,7 +466,7 @@ export default class ProjectSearch extends View {
     }
     const want = this.want();
     if (this.running) {
-      this.next = this.running !== want;
+      this.next = this.search?.stopped || this.running !== want;
       if (this.next) this.halt(cx);
       return;
     }
@@ -445,15 +477,15 @@ export default class ProjectSearch extends View {
       // Whatever happens, the search is over: nothing may leave it "running". An answer that
       // another search, another project or a cleared field has overtaken is not read, nor one
       // that was stopped: it is cut short.
-      const stale = () => run.stopped || this.next || this.ctx !== c || !this.query.value();
-      const found = await ops.find(c.root, c.on, o, stale, run.id).catch((e) => ({ error: String(e?.message ?? e) }));
+      const stale = () => run.stopped || this.next || this.ctx !== c || !this.query.value() || !this.here();
+      const found = stale() ? { stale: true } : await ops.find(c.root, c.on, o, stale, run.id).catch((e) => ({ error: String(e?.message ?? e) }));
       this.running = null; this.search = null;
       // Stopped, then asked for as it was (typed and taken back): it is run again.
       const again = this.next || (run.stopped && this.ctx === c && Boolean(this.query.value()));
       this.next = false;
       if (again) return this.go(cx);
       // Cleared, or another project, meanwhile.
-      if (!found.stale && this.ctx === c && this.query.value()) this.take(found, { want, o, root: c.root, on: c.on, repo: c.repo });
+      if (!found.stale && !stale()) this.take(found, { want, o, root: c.root, on: c.on, repo: c.repo });
       cx.notify();
     });
   }
@@ -475,6 +507,10 @@ export default class ProjectSearch extends View {
       return;
     }
     this.error = null;
+    if (this.review || reviewFolder(of.root, of.on)) {
+      const files = found.files.filter(f => reviewFile(f.path));
+      found = { ...found, files, count: files.reduce((n, f) => n + f.matches.length, 0) };
+    }
     this.result = { ...found, ...of, revision: ++this.revision };
     const paths = new Set(found.files.map((f) => f.path));
     this.folded = new Set([...this.folded].filter((path) => paths.has(path)));
@@ -532,7 +568,7 @@ export default class ProjectSearch extends View {
   // positions use zero-based line numbers and UTF-16 character offsets.
   open(f, m) {
     const r = this.result, space = focused()?.space;
-    if (!r || !space || this.where !== placeKey(this.location())) return;
+    if (!r?.files.includes(f) || !space || !this.here() || r.root !== this.ctx?.root || r.on !== this.ctx.on) return;
     this.cursor = m ? m.id : fileKey(f.path);
     this.remember();
     const target = m ? { line: m.line - 1, character: Math.max(0, m.start), length: Math.max(0, m.end - m.start) }
@@ -589,17 +625,22 @@ export default class ProjectSearch extends View {
   }
 
   // Replaces one match (`path`, `id`), the matches listed of one file (`path`), or all listed.
-  replace(path, id, cx) {
-    if (!this.canReplace()) return;
+  replace(path, id, cx, expected = this.result) {
+    if (expected !== this.result || !this.canReplace()) return;
     const r = this.result, plan = this.plan(path, id);
     if (!plan.length) return notify({ title: "Nothing to replace", body: "What these matches become is not known here" });
-    // While it runs there is nothing to take back: not the replace before it either.
-    const project = this.ctx.key;
-    this.undos.delete(project);
+    const c = this.ctx, project = c.key, changed = reviewChange();
     this.busy = "Replacing…";
-    this.remember();
     cx.notify();
     cx.spawn(async (cx) => {
+      if (c !== this.ctx || r !== this.result || changed !== reviewChange() || !this.here() || this.readOnly() ||
+          r.root !== c.root || r.on !== c.on ||
+          plan.some(f => this.review ? !reviewFile(f.path) : reviewFolder(ops.under(r.root, f.path), r.on))) {
+        this.busy = null;
+        return cx.notify();
+      }
+      this.undos.delete(project);
+      this.remember();
       const done = await ops.replace(r.root, r.on, plan, (n) => { if (plan.length > 1) { this.busy = `Replacing… ${num(n)} of ${num(plan.length)}`; cx.notify(); } });
       this.busy = null;
       const n = done.changed.reduce((sum, f) => sum + f.count, 0);
@@ -649,14 +690,20 @@ export default class ProjectSearch extends View {
   }
 
   // Takes the last replace back, once.
-  unreplace(cx) {
+  unreplace(cx, expected = this.ctx) {
     this.place(cx);
-    const project = this.ctx?.key, u = this.undos.get(project);
-    if (!u || this.busy) return;
-    this.undos.delete(project);
+    const c = this.ctx, project = c?.key, u = this.undos.get(project);
+    if (!u || this.busy || expected !== c || this.readOnly()) return;
+    const changed = reviewChange();
     this.busy = "Undoing…";
     cx.notify();
     cx.spawn(async (cx) => {
+      if (c !== this.ctx || changed !== reviewChange() || !this.here() || this.readOnly() || u.on !== c.on ||
+          u.files.some(f => this.review ? !reviewFile(f.path) || f.abs !== ops.under(c.root, f.path) : reviewFolder(f.abs, u.on))) {
+        this.busy = null;
+        return cx.notify();
+      }
+      this.undos.delete(project);
       const done = await ops.restore(u.on, u.files);
       this.busy = null;
       if (done.restored) notify({ title: `Put ${count(done.restored, "file", "files")} back`, body: "as before the replace" });
@@ -667,13 +714,17 @@ export default class ProjectSearch extends View {
   }
 
   target(r) {
-    return { panel: this.panelId, revision: r.revision, root: r.root, on: r.on ?? null };
+    // A hidden panel can miss both entering and leaving a review while its
+    // confirmation is open. Include the mode change in the menu's revision.
+    const changed = reviewChange();
+    const revision = changed == null ? r.revision : `${r.revision}@${changed}`;
+    return { panel: this.panelId, revision, root: r.root, on: r.on ?? null };
   }
 
   // The menu is this mod again, as a popup (menu.js).
   menu(f, m) {
     const r = this.result;
-    if (!r) return;
+    if (!r?.files.includes(f) || !this.here()) return;
     this.cursor = m ? m.id : fileKey(f.path);
     const replace = this.canReplace() && this.plan(f.path, m?.id).length > 0;
     // A popup is as tall as its items; height is only the most.
@@ -686,7 +737,7 @@ export default class ProjectSearch extends View {
   act(q, cx) {
     this.place(cx);
     const r = this.result;
-    if (!r || q.panel !== this.panelId || q.revision !== r.revision ||
+    if (!r || q.panel !== this.panelId || q.revision !== this.target(r).revision ||
         q.root !== r.root || q.on !== r.on || r.want !== this.want()) return;
     if (q.op === "replace-all") return this.replace(null, null, cx);
     const f = r.files.find((o) => o.path === q.path), m = q.id ? f?.matches.find((o) => o.id === q.id) : null;
@@ -729,7 +780,7 @@ export default class ProjectSearch extends View {
       return this.show(rows.some((r) => r.key === this.cursor) ? this.cursor : rows[0].key);
     }
     if (name === "tab" || name === "back-tab") {
-      const shown = ["query", this.opt.replacing && "to", this.opt.details && "include", this.opt.details && "exclude"].filter(Boolean);
+      const shown = ["query", this.opt.replacing && !this.readOnly() && "to", this.opt.details && "include", this.opt.details && "exclude"].filter(Boolean);
       const at = shown.indexOf(this.field), by = name === "tab" ? 1 : -1;
       this.inputs()[shown[(Math.max(0, at) + by + shown.length) % shown.length]].focus();
     }
@@ -806,25 +857,26 @@ export default class ProjectSearch extends View {
   }
 
   form(t) {
-    const o = this.opt, bad = Boolean(this.error?.pattern);
+    const o = this.opt, bad = Boolean(this.error?.pattern), editable = !this.readOnly();
     const field = (state, name) => Input.new(state).h(26).flex_1().min_w(60).px(8).rounded(6).border_1()
       .border_color(name === "query" && bad ? t.blocked : this.field === name ? t.accent : t.input).bg(t.background).text_size(12.5).text_color(t.foreground);
-    const can = this.canReplace() && this.result.count > 0;
+    const r = this.result, can = this.canReplace() && r.count > 0;
     return v_flex().id("ps-form").flex_none().px(8).pt(8).pb(6).gap(6)
       .child(h_flex().gap(3).items_center()
-        .child(this.icon(t, "ps-replacing", o.replacing ? ICON.down : ICON.right, o.replacing ? "Hide the replace row" : "Replace", (cx) => {
+        .when(editable, el => el.child(this.icon(t, "ps-replacing", o.replacing ? ICON.down : ICON.right, o.replacing ? "Hide the replace row" : "Replace", (cx) => {
+          if (this.readOnly()) return;
           o.replacing = !o.replacing;
           this.keep();
           if (o.replacing) this.to.focus(); else this.query.focus();
           this.go(cx);
-        }, { size: 22, glyph: 12 }))
+        }, { size: 22, glyph: 12 })))
         .child(field(this.query, "query"))
         .child(this.button(t, "ps-cs", "Aa", "Match case", (cx) => this.flip("cs", cx), { on: o.cs }))
         .child(this.button(t, "ps-word", "ab", "Match whole words", (cx) => this.flip("word", cx), { on: o.word }))
         .child(this.button(t, "ps-regex", ".*", "Regular expression", (cx) => this.flip("regex", cx), { on: o.regex })))
-      .when(o.replacing, (el) => el.child(h_flex().gap(3).items_center().pl(25)
+      .when(editable && o.replacing, (el) => el.child(h_flex().gap(3).items_center().pl(25)
         .child(field(this.to, "to"))
-        .child(this.icon(t, "ps-all", ICON.all, can ? "Replace all" : "Replace all: when the search is done", () => this.askAll(), { off: !can }))))
+        .child(this.icon(t, "ps-all", ICON.all, can ? "Replace all" : "Replace all: when the search is done", () => { if (r === this.result) this.askAll(); }, { off: !can }))))
       .when(o.details, (el) => el.child(v_flex().gap(6).pl(25)
         .child(field(this.include, "include"))
         .child(field(this.exclude, "exclude"))
@@ -839,10 +891,11 @@ export default class ProjectSearch extends View {
   // One line under the fields: what the list is, or why there is none.
   status(t) {
     const r = this.result, c = this.ctx, o = this.opt, query = this.query.value();
-    const undo = this.undos.get(c?.key);
+    const undo = !this.readOnly() && this.undos.get(c?.key);
     const waiting = Boolean(this.running) || (Boolean(c?.auto) && Boolean(query) && !this.fresh() && !this.error);
     let text = "", color = t.dim;
-    if (!c) text = this.placed ? "No folder to search" : "";
+    if (this.review && !this.review.worktree) text = this.review.worktreeError || "Search is unavailable until the review worktree is ready.";
+    else if (!c) text = this.placed ? "No folder to search" : "";
     else if (this.busy) text = this.busy;
     else if (this.error && !waiting) { text = this.error.pattern ? `Not a pattern: ${this.error.text}` : this.error.text; color = t.blocked; }
     else if (!query) text = `In ${c.on ? `${c.on}: ` : ""}${c.name}`;
@@ -854,7 +907,7 @@ export default class ProjectSearch extends View {
     }
     return h_flex().id("ps-status").h(26).flex_none().pl(12).pr(8).gap(4).items_center().border_b(1).border_color(t.border)
       .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(color).tooltip(text).child(text))
-      .when(Boolean(undo) && !this.busy, (el) => el.child(this.button(t, "ps-undo", "Undo replace", `Put back the ${count(undo.count, "match", "matches")} last replaced`, (cx) => this.unreplace(cx))))
+      .when(Boolean(undo) && !this.busy, (el) => el.child(this.button(t, "ps-undo", "Undo replace", `Put back the ${count(undo.count, "match", "matches")} last replaced`, (cx) => this.unreplace(cx, c))))
       .child(this.icon(t, "ps-details", ICON.more, o.details ? "Hide the filters" : "Filter the files searched", (cx) => {
         o.details = !o.details;
         this.keep();
@@ -865,9 +918,9 @@ export default class ProjectSearch extends View {
 
   // A row's own buttons, shown while the pointer is on it.
   tools(t, f, m, can) {
-    const id = m ? m.id : fileKey(f.path);
+    const r = this.result, id = m ? m.id : fileKey(f.path);
     return h_flex().flex_none().gap(1).items_center()
-      .when(can, (el) => el.child(this.icon(t, `ps-r-${id}`, ICON.replace, m ? "Replace" : "Replace in this file", (cx) => this.replace(f.path, m?.id ?? null, cx), { size: 20, glyph: 12 })))
+      .when(can, (el) => el.child(this.icon(t, `ps-r-${id}`, ICON.replace, m ? "Replace" : "Replace in this file", (cx) => this.replace(f.path, m?.id ?? null, cx, r), { size: 20, glyph: 12 })))
       .child(this.icon(t, `ps-x-${id}`, ICON.x, "Dismiss", () => this.dismiss(f, m), { size: 20, glyph: 12 }));
   }
 

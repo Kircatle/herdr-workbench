@@ -89,9 +89,18 @@ function spaceLocations(sp, ps) {
     if (id !== undefined && p.cwd && !cwdBySpace.has(id)) cwdBySpace.set(id, p.cwd);
   }
   const locations = new Map();
+  const reviews = globalThis[Symbol.for("herdr.git-reviews")];
+  const path = value => value?.replace(/\\/g, "/").replace(/\/$/, "");
   for (const s of sp) {
-    const cwd = cwdBySpace.get(s.id) || s.folder;
-    locations.set(s.id, { cwd, key: JSON.stringify([s.machine ?? null, cwd]) });
+    // A review space belongs to the checkout it was created for, even when
+    // the first terminal changes directory or a file takes its place.
+    const info = reviews?.spaceInfo ? reviews.spaceInfo(s.id) : reviews?.mode?.(s.id);
+    const review = info?.worktree && path(info.worktree) === path(s.folder) &&
+      (info.context?.on ?? null) === (s.machine ?? null) && info.context?.space !== s.id;
+    const cwd = review ? s.folder : cwdBySpace.get(s.id) || s.folder;
+    const loc = { cwd, key: JSON.stringify([s.machine ?? null, cwd]) };
+    if (review) loc.review = { source: info.context?.space };
+    locations.set(s.id, loc);
   }
   return { spaceByTab, locations };
 }
@@ -734,16 +743,25 @@ export default class Spaces extends View {
     // A render can see a new space or a cd before the timer does. Never
     // file it using a result left by a previous occupant of the folder.
     const list = sp.map((w, i) => {
-      const { key } = loc(w);
+      const { key, review } = loc(w);
       const current = this.at[w.id] === key;
       const known = current && key in this.git;
       const failed = current && !known && this.unsure.has(key);
-      if (!this.shown.has(w.id) && (known || failed || now - (this.born[w.id] ??= now) > 1500)) this.shown.add(w.id);
-      return { w, i, known, failed, g: known ? this.git[key] : null };
+      if (!this.shown.has(w.id) && (review || known || failed || now - (this.born[w.id] ??= now) > 1500)) this.shown.add(w.id);
+      return { w, i, known, failed, review, g: known ? this.git[key] : null };
     });
     const byId = new Map(list.map((r) => [r.w.id, r]));
     const mains = new Set(list.filter((r) => r.g && !r.g.linked).map((r) => r.g.repo));
-    const nested = (r) => Boolean(r.g?.linked && mains.has(r.g.repo));
+    const gitNested = (r) => Boolean(r.g?.linked && mains.has(r.g.repo));
+    // The project may have several open spaces. Prefer the one that
+    // launched the review, keeping Git's existing links across worktrees.
+    for (const r of list) {
+      const source = byId.get(r.review?.source);
+      if (!source || source.review || gitNested(source) || (source.w.machine ?? null) !== (r.w.machine ?? null)) continue;
+      r.parent = source.w.id;
+      source.hasReview = true;
+    }
+    const nested = (r) => Boolean(r.parent) || gitNested(r);
     const keys = {};
     for (const r of list) keys[r.w.id] = r.known ? this.projectKey(r.w, loc(r.w)) : null;
     this.keys = keys;
@@ -767,7 +785,7 @@ export default class Spaces extends View {
         // folder. Once filed, a space never moves on its own.
         if (loc(r.w).cwd) continue;
       }
-      const main = nested(r) ? list.find((o) => o.g && !o.g.linked && o.g.repo === r.g.repo && model.has(m, o.w.id)) : null;
+      const main = byId.get(r.parent) ?? (gitNested(r) ? list.find((o) => o.g && !o.g.linked && o.g.repo === r.g.repo && model.has(m, o.w.id)) : null);
       if (!main || !model.moveSpace(m, r.w.id, { folder: model.folderOf(m, main.w.id)?.id ?? null, after: main.w.id })) model.admit(m, r.w.id, keys[r.w.id]);
     }
     // A loose space that went into a filed project (a cd) joins that project's folder. Only a change
@@ -809,17 +827,17 @@ export default class Spaces extends View {
       const on = machineOf(id) ?? "";
       return !live.has(id) && listed.has(on) && now - (this.readySince[on] ?? Infinity) > QUIET;
     });
-    model.save(m);
-
+    let reveal;
     const placed = new Set(); // repos whose worktrees are listed (under the first of its spaces)
     const node = (id) => {
       const r = byId.get(id);
       if (!r || nested(r)) return null;
-      let kids = [];
-      if (r.g && !r.g.linked && !placed.has(r.g.repo)) {
-        placed.add(r.g.repo);
-        kids = list.filter((k) => nested(k) && k.g.repo === r.g.repo);
-      }
+      const first = r.g && !r.g.linked && !placed.has(r.g.repo);
+      if (first) placed.add(r.g.repo);
+      const kids = first || r.hasReview ? list.filter((k) => k.parent ? k.parent === id :
+        first && gitNested(k) && k.g.repo === r.g.repo) : [];
+      const active = r.review && r.w.active ? r : kids.find(k => k.review && k.w.active);
+      if (active) reveal = { id: active.w.id, folder: model.folderOf(m, id)?.id, machine: r.w.machine ?? null };
       return { r, kids };
     };
     this.tree = m;
@@ -838,6 +856,13 @@ export default class Spaces extends View {
       const n = model.has(m, r.w.id) ? null : node(r.w.id);
       if (n) top.push(n);
     }
+    // Expose a newly selected review once. A manual fold afterwards sticks.
+    if (reveal && (this.reviewAt?.id !== reveal.id || this.reviewAt.folder !== reveal.folder)) {
+      for (let id = reveal.folder; id; id = model.parentOf(m, id)) model.setFolded(m, id, false);
+      this.folded.delete(reveal.machine);
+    }
+    this.reviewAt = reveal;
+    model.save(m);
 
     // The real order: the sidebar's, within each machine's block. Write a machine's order only when
     // this screen's own order for it changes, never because the real order changed (e.g. another
@@ -1327,7 +1352,7 @@ export default class Spaces extends View {
   // `at`: the row's place. { node: the space it's drawn under (itself, or its repo's for a worktree
   // row), kids: the worktree spaces under that one, folder, first/last: of its node's rows,
   // closes: the last row of its folder }.
-  row({ w, i, g, tree }, t, at) {
+  row({ w, i, g, tree, review }, t, at) {
     const on = w.active;
     const d = this.drag, o = this.over;
     const aimed = o?.on === "space" && o.id === at.node;
@@ -1384,8 +1409,9 @@ export default class Spaces extends View {
             .child(icon ? spaceTile(icon, fill) : letterMark(label, fill))
             .when(sessions > 0, el => el.child(this.sessionBadge(sessions, urgent, on, t)))))
           .when(!tree && !letters && !icon, el => el.child(this.dotMark(emoji, fill, sessions > 0 ? this.sessionBadge(sessions, urgent, on, t, "dot") : null)))
-          .child(div().flex_initial().min_w(compact ? 32 : SIDE_MIN).truncate().text_color(on ? t.foreground : t.muted).child(text))
-          .child(g ? this.gitTail(g, tree, w.name, t, w.id, compact) : div().flex_1())
+          .child(div().flex_initial().min_w(compact ? 32 : SIDE_MIN).truncate().text_color(on ? t.foreground : t.muted)
+            .when(!!review, el => el.id("review-" + w.id).tooltip(label)).child(text))
+          .child(g && !(review && (g.branch === "(detached)" || /^herdr\/(?:pr|mr)-/.test(g.branch))) ? this.gitTail(g, tree, w.name, t, w.id, compact) : div().flex_1())
           // A dev container's stacks have a button of their own, after the project's.
           .when(own.some((s) => !s.dev), el => el.child(this.stackButton(w, own.filter((s) => !s.dev), t, "stack")))
           .when(own.some((s) => s.dev), el => el.child(this.stackButton(w, own.filter((s) => s.dev), t, "dev")))

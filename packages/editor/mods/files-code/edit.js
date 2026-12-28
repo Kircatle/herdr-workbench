@@ -119,13 +119,13 @@ export class FileEdit {
   }
 
   tryAutoSave(cx) {
-    if (this.closed || !this.edited || this.error || this.confirmDiscard) return;
+    if (this.closed || !this.edited || this.error || this.confirmDiscard || this.readOnly?.()) return;
     if (this.autoSave !== saveMode()) return this.configureSave(cx);
     if (this.autoSave !== "off") this.save(cx, "auto");
   }
 
   toggleComment() {
-    if (!this.closed && this.comment) toggleComment(this.state, this.comment);
+    if (!this.closed && this.comment && !this.readOnly?.()) toggleComment(this.state, this.comment);
   }
 
   commentKey(e, cx) {
@@ -141,7 +141,7 @@ export class FileEdit {
   }
 
   save(cx, reason = "manual") {
-    if (this.closed) return;
+    if (this.closed || this.readOnly?.()) return;
     this.cancelAutoSave();
     if (this.saving) {
       if (this.queuedSave !== "manual") this.queuedSave = reason;
@@ -154,6 +154,8 @@ export class FileEdit {
     cx.notify();
     cx.spawn(async cx => {
       try {
+        const verification = this.verify?.();
+        if (verification) await verification;
         await writeFile(this.path, this.on, text, expected);
         this.raw = text; this.base = value;
         if (this.closed) return;

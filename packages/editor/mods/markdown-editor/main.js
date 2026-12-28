@@ -29,6 +29,7 @@ export default class MarkdownEditor extends View {
       supports: path => isDiagram(path) || /\.(?:md|markdown|mdown|mkd|mkdn|mdx)$/i.test(path),
       label: path => isDiagram(path) ? "Diagram" : "Markdown",
       create: (edit, cx, focus, options) => new MarkdownView(edit, cx, focus, options),
+      reviewDiagrams: render => new Diagrams(render, null, true),
     };
     cx.spawn(async () => {
       for (;;) if (await nextCommand() === "toggle") run("files-code.markdown");

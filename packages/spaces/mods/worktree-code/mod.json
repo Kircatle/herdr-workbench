@@ -1,0 +1,9 @@
+{
+  "place": "none",
+  "title": "Worktree settings",
+  "overlay": { "kind": "dialog", "width": 520, "height": 560 },
+  "palette": [
+    { "title": "Worktree settings…", "command": "mod.open", "args": { "name": "worktree-code" },
+      "group": "Settings", "words": "worktree copy link symlink env venv" }
+  ]
+}

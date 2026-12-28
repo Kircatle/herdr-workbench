@@ -41,6 +41,14 @@ export function args(o) {
   if (o.ignored) a.push("--no-ignore");
   // Git's own folder is never searched, at any depth (a submodule, a worktree).
   for (const g of ["!.git/", ...globs(o.include, false), ...globs(o.exclude, true)]) a.push("--glob", g);
+  if (o.worktree) {
+    // Keep external rg settings (including --follow) out of review searches.
+    // Exclusions come last so explicit includes cannot expose private copies.
+    const hex = "[0-9a-f]".repeat(16);
+    a.push("--no-config", "--no-follow");
+    for (const file of [".git", ".env", ".herdr-env-*", ".herdr-" + hex, ".herdr-" + hex + hex])
+      a.push("--iglob", "!/" + file);
+  }
   // A `$` is a group only in a pattern: in plain text it is a dollar.
   if (o.replacing) a.push("--replace", o.regex ? o.to : o.to.replace(/\$/g, "$$$$"));
   a.push("--regexp", o.query, "--", "./");

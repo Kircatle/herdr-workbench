@@ -3,8 +3,29 @@ import { helperCall, withInput } from "./input.js";
 
 // Status and patch reads must not take the index lock or wake the folder watch.
 const read = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false"];
-async function git({ root, on }, args, { write = false, allow = [] } = {}) {
-  const result = await exec("git", ["--literal-pathspecs", ...(write ? [] : read), ...args], { cwd: root, on });
+const reviewBranch = repo => repo.reviewBranch ?? repo.diff?.reviewBranch;
+const privateName = path => /^\.(?:env|herdr-env-[\s\S]*|herdr-(?:[0-9a-f]{16}){1,2})$/i.test(path);
+const privateFile = file => privateName(file.path) || privateName(file.original);
+// Exclude the environment copy and in-flight private saves in Git itself.
+// These fixed pathspecs are the only calls where pathspec magic is enabled.
+const excludes = [".env", ".herdr-env-*", ...[16, 32].map(n => ".herdr-" + "[0-9a-f]".repeat(n))]
+  .map(name => ":(top,glob,icase,exclude)" + name);
+
+async function verifyWorktree(repo) {
+  const branch = reviewBranch(repo);
+  if (branch) {
+    const location = await git(repo, ["rev-parse", "--show-toplevel", "--symbolic-full-name", "HEAD"]);
+    if (location.trimEnd() !== repo.root + "\nrefs/heads/" + branch)
+      throw new Error("The review worktree or its branch changed. Reopen the review.");
+  }
+  if (repo.canWrite && !repo.canWrite()) throw new Error("Source Control changed. Review the changes again.");
+}
+
+async function git(repo, args, { write = false, allow = [], excludePrivate = false } = {}) {
+  const { root, on } = repo;
+  if (write) await verifyWorktree(repo);
+  const options = excludePrivate ? [] : ["--literal-pathspecs"];
+  const result = await exec("git", [...options, ...(write ? [] : read), ...args, ...(excludePrivate ? excludes : [])], { cwd: root, on });
   if (result.code && !allow.includes(result.code))
     throw new Error((result.stderr || result.stdout).trim() || "Git failed");
   return result.stdout;
@@ -55,7 +76,14 @@ export function parseStatus(output) {
 }
 
 async function readStatus(repo) {
-  return parseStatus(await git(repo, ["status", "--porcelain=v2", "--branch", "-z", "--renames", "--untracked-files=all"]));
+  const snapshot = parseStatus(await git(repo, ["status", "--porcelain=v2", "--branch", "-z", "--renames", "--untracked-files=all"]));
+  if (reviewBranch(repo)) {
+    if (snapshot.branch !== reviewBranch(repo)) throw new Error("The review branch changed. Reopen the review.");
+    snapshot.working = snapshot.working.filter(file => !privateFile(file));
+    // Keep already staged files visible so the user can unstage them.
+    snapshot.privateStaged = snapshot.staged.some(privateFile);
+  }
+  return snapshot;
 }
 
 const numstat = ["--numstat", "-z", "--no-ext-diff", "--no-textconv", "--submodule=short"];
@@ -76,7 +104,7 @@ function lineCounts(records, start = 0) {
 
 async function trackedCounts(repo, files, options) {
   if (!files.length) return;
-  const output = await git(repo, ["diff", ...options, ...numstat, "--"]);
+  const output = await git(repo, ["diff", ...options, ...numstat, "--"], { excludePrivate: !!reviewBranch(repo) });
   const counts = lineCounts(output.split("\0"));
   for (const file of files) Object.assign(file, counts.get(file.path));
 }
@@ -138,6 +166,7 @@ export async function commitFiles(repo, id) {
 const paths = file => file.original && file.status === "R" ? [file.original, file.path] : [file.path];
 
 export async function patch(repo, kind, file, commit) {
+  if (reviewBranch(repo) && privateFile(file)) throw new Error("Private environment files are excluded from review changes.");
   const options = ["--no-ext-diff", "--no-textconv", "--no-color", "--full-index", "--submodule=short", "--unified=50000",
     "--src-prefix=a/", "--dst-prefix=b/"];
   const config = ["-c", "diff.suppressBlankEmpty=false", "-c", "diff.relative=false"];
@@ -153,9 +182,11 @@ export async function patch(repo, kind, file, commit) {
 }
 
 export async function changeIndex(repo, kind, file) {
+  const stage = kind !== "staged" && !!reviewBranch(repo);
+  if (stage && file && privateFile(file)) throw new Error("Private environment files cannot be staged in this review.");
   const args = kind !== "staged" ? ["add", "-A"]
     : repo.head ? ["restore", "--staged"] : ["rm", "--cached", "-r"];
-  return git(repo, [...args, "--", ...(file ? paths(file) : ["."])], { write: true });
+  return git(repo, [...args, "--", ...(file ? paths(file) : ["."])], { write: true, excludePrivate: stage && !file });
 }
 
 // Keep the entire preimage as context. For a reverse apply, the preimage
@@ -191,10 +222,13 @@ export async function applyChange(doc, expected, index, revert) {
   if (reverse) args.push("--reverse");
   if (!revert) args.push("--cached");
   // Use the editor's private stdin transport for remote projects as well.
-  await withInput(oneChange(expected, index, reverse), stage => helperCall([
-    "analyze", stage, doc.on ?? "", doc.root, "30", "-IBc",
-    "import subprocess,sys; sys.exit(subprocess.call(['git', *sys.argv[1:]]))", ...args
-  ]));
+  await withInput(oneChange(expected, index, reverse), async stage => {
+    await verifyWorktree(doc);
+    return helperCall([
+      "analyze", stage, doc.on ?? "", doc.root, "30", "-IBc",
+      "import subprocess,sys; sys.exit(subprocess.call(['git', *sys.argv[1:]]))", ...args
+    ]);
+  });
 }
 
 export async function discard(repo, file, expected) {
@@ -205,11 +239,19 @@ export async function discard(repo, file, expected) {
 
 export async function commitChanges(repo, message, all) {
   const latest = await readStatus(repo);
+  if (latest.privateStaged) throw new Error("Unstage private environment files before committing.");
   const list = files => JSON.stringify(files.map(({ path, status, original, submodule }) => [path, status, original, submodule]));
   if (!message.trim() || latest.head !== repo.head || latest.branch !== repo.branch || latest.conflicts.length ||
       !(all ? latest.working : latest.staged).length ||
       list(latest.staged) !== list(repo.staged) || (all && list(latest.working) !== list(repo.working)))
     throw new Error("The change list is out of date. Review it again before committing.");
-  if (all) await changeIndex(repo, "working");
+  if (all) {
+    await changeIndex(repo, "working");
+    if (reviewBranch(repo)) {
+      const staged = await readStatus(repo);
+      if (staged.privateStaged || staged.head !== latest.head || staged.conflicts.length)
+        throw new Error("The index changed. Review the staged files before committing.");
+    }
+  }
   await git(repo, ["commit", "-m", message.trim()], { write: true });
 }

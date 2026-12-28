@@ -122,6 +122,15 @@ export default class WorkspaceStatus extends View {
     const space = spaces().find(s => s.active), focus = focused();
     const pane = focus?.pane && panes().find(p => p.pane === focus.pane);
     const doc = pane?.mod === "files-code" && shared("files-code.documents")?.[pane.pane];
+    const review = doc && globalThis[Symbol.for("herdr.git-reviews")]?.mode?.(space?.id);
+    if (review && (!review.branch || doc.diff?.kind === "review" || doc.root !== review.worktree)) {
+      // Review comparisons remain pinned to the provider's original SHA.
+      // Normal files below use the worktree's live branch and interpreter.
+      this.activeDocument = this.pythonContext = this.pythonProject = null;
+      this.branchContext = null;
+      this.branch = [review.head, review.shortSha, "Review snapshot"].filter(Boolean).join(" · ");
+      return;
+    }
     this.activeDocument = doc;
     let cwd = pane?.cwd || focus?.cwd || space?.folder, on = space?.machine ?? null;
     if (doc) {

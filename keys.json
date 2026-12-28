@@ -4,6 +4,7 @@
     "cmd-shift-n": "mod.open:remote",
     "cmd-shift-u": "mod.open:agent-usage",
     "cmd-alt-o": "mod.open:openspec-reader",
+    "cmd-alt-g": "mod.open:gitverse",
     "cmd-shift-f": "project-search.toggle",
     "f4": "project-search.next",
     "shift-f4": "project-search.prev"

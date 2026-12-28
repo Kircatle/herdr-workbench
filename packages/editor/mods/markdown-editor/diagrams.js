@@ -16,9 +16,10 @@ async function cached(key) {
 }
 
 export class Diagrams {
-  constructor(render, file) {
+  constructor(render, file, temporary = false) {
     this.render = render;
     this.file = file;
+    this.temporary = temporary;
     this.items = new Map();
   }
 
@@ -45,7 +46,7 @@ export class Diagrams {
       else if (source.length > 50000) this.items.set(source, { error: "Diagram exceeds 50,000 characters" });
       else {
         const key = keyFor(source, dark);
-        const item = recent.get(key);
+        const item = !this.temporary && recent.get(key);
         if (item) this.items.set(source, item);
         else if (diagram !== editing) queue.set(source, { source, key, at: diagram.at });
       }
@@ -67,7 +68,7 @@ export class Diagrams {
 
   accept(job, result, dark) {
     if (this.closed || dark !== this.dark || !this.needed.has(job.source)) return;
-    if (result?.path) {
+    if (!this.temporary && result?.path) {
       recent.set(job.key, result);
       if (recent.size > 128) recent.delete(recent.keys().next().value);
     }
@@ -79,7 +80,7 @@ export class Diagrams {
     const batch = this.queue.splice(0, 8), dark = this.dark;
     this.busy = true;
     cx.spawn(async cx => {
-      const hits = await Promise.all(batch.map(job => cached(job.key)));
+      const hits = this.temporary ? batch.map(() => null) : await Promise.all(batch.map(job => cached(job.key)));
       if (this.closed) return;
       const missing = [];
       if (dark === this.dark) {
