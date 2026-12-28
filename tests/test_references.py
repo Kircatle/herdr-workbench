@@ -53,10 +53,10 @@ class ReferenceTests(unittest.TestCase):
         self.path.write_text("def old(): pass\n", encoding="utf-8")
         self.text = 'def setup(): pass\n"😀"; setup()\n'
 
-    def request(self, options, column=4, mode="references"):
+    def request(self, options, column=4, mode="references", helper=HELPER):
         packet = {"mode": mode, "line": 0, "character": column,
                   "sourceLine": self.text.split("\n")[0], "text": self.text}
-        result = subprocess.run([sys.executable, "-IB", str(HELPER), "--query", str(self.root),
+        result = subprocess.run([sys.executable, "-IB", str(helper), "--query", str(self.root),
                                  str(self.path), json.dumps(options)], text=True,
                                 input=json.dumps(packet), capture_output=True, timeout=35)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -127,6 +127,84 @@ class ReferenceTests(unittest.TestCase):
         self.assertEqual([(Path(i["path"]).name, i["line"], i["character"], i["length"]) for i in result["items"]],
                          [("core.py", 0, 4, 5), ("core.py", 1, 6, 5),
                           ("consumer.py", 0, 17, 5), ("consumer.py", 1, 0, 5)])
+
+    @unittest.skipUnless(provider.has_typescript(), "TypeScript unavailable")
+    def test_javascript_definitions_for_untyped_mod_methods(self):
+        self.path = self.root / "preview.js"
+        self.path.write_text("// saved version", encoding="utf-8")
+        (self.root / "jsconfig.json").write_text('{"compilerOptions":{"checkJs":true}}', encoding="utf-8")
+        (self.root / "main.js").write_text(
+            "export class Files {\n  async jump() {}\n  render() {}\n}\n", encoding="utf-8")
+        types = self.root / "gpui-kit.d.ts"
+        types.write_text('declare module "gpui-kit" {\n  interface Context { notify(): void }\n}\n'
+                         'declare module "herdr" { function notify(): void }', encoding="utf-8")
+        self.text = """export class Preview {
+  constructor(owner) { this.owner = owner }
+  render(cx) {
+    this.jump = null
+    "😀"; this.owner.jump(cx)
+    cx?.notify()
+    this.owner.render()
+    this.render()
+    const other = {}
+    other.jump()
+    this.owner.missing()
+    // this.owner.jump()
+  }
+}
+"""
+        session = provider.LspSession()
+        self.addCleanup(session.close)
+
+        def go(line, name, mode="definition"):
+            source = self.text.splitlines()[line]
+            request = {"mode": mode, "line": line, "character": provider.utf16_size(source[:source.index(name)]),
+                       "sourceLine": source, "text": self.text}
+            return provider.document_request(session, request, self.root, self.path, {"builtin": "typescript"}, [])
+
+        jump = {"path": str(self.root / "main.js"), "line": 1, "character": 8, "length": 4}
+        self.assertEqual(go(4, "jump"), jump)
+        self.assertEqual(go(4, "jump", "navigate"), jump)
+        self.assertEqual(go(5, "notify"), {"path": str(types), "line": 1, "character": 22, "length": 6})
+        for mode in ("definition", "navigate"):
+            matches = go(6, "render", mode)
+            self.assertTrue(matches["definitions"])
+            self.assertEqual([(Path(item["path"]).name, item["sourceLine"]) for item in matches["items"]],
+                             [("preview.js", "  render(cx) {"), ("main.js", "  render() {}")])
+        self.assertEqual(go(7, "render"), {"path": str(self.path), "line": 2, "character": 2, "length": 6})
+        self.assertIsNone(go(9, "jump"))
+        self.assertIsNone(go(10, "missing"))
+        self.assertIsNone(go(11, "jump"))
+
+    @unittest.skipUnless(provider.has_typescript(), "TypeScript unavailable")
+    def test_mod_prefers_its_own_declarations_and_can_use_the_editors_copy(self):
+        editor = self.root / "editor"
+        editor.mkdir()
+        for script in (HELPER, HELPER.with_name("typescript.cjs")):
+            (editor / script.name).write_bytes(script.read_bytes())
+        mod = self.root / "sample"
+        mod.mkdir()
+        (mod / "mod.json").write_text("{}", encoding="utf-8")
+        self.path = mod / "main.js"
+        self.text = 'import { spaces } from "herdr"; spaces()'
+        self.path.write_text(self.text, encoding="utf-8")
+        for directory in (editor, mod):
+            with self.subTest(directory=directory):
+                types = directory / "gpui-kit.d.ts"
+                types.write_text('declare module "herdr" { function spaces(): void }', encoding="utf-8")
+                result = self.request({"builtin": "typescript"}, self.text.rindex("spaces"), "definition",
+                                      helper=editor / HELPER.name)
+                self.assertEqual(result["path"], str(types))
+
+    @unittest.skipUnless(provider.has_typescript(), "TypeScript unavailable")
+    def test_javascript_esm_import_without_extension(self):
+        (self.root / "package.json").write_text('{"type":"module"}', encoding="utf-8")
+        (self.root / "lib.js").write_text("export function setup() {}", encoding="utf-8")
+        self.path = self.root / "main.js"
+        self.text = 'import { setup } from "./lib"; setup()'
+        self.path.write_text(self.text, encoding="utf-8")
+        self.assertEqual(self.request({"builtin": "typescript"}, self.text.rindex("setup"), "definition"),
+                         {"path": str(self.root / "lib.js"), "line": 0, "character": 16, "length": 5})
 
     @unittest.skipUnless(provider.has_typescript(), "TypeScript unavailable")
     def test_typescript_finds_importers_with_and_without_a_config(self):

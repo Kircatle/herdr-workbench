@@ -651,11 +651,13 @@ def lookup(path, root, line, character, text, mode, override, extra, buffered, s
                 return None
             raise ValueError("TypeScript language tools require Node.js.")
         helper = extra[0] if extra else Path(__file__).with_name("typescript.cjs").read_text()
+        # Remote helpers run from source and cannot use the desktop's type files.
+        editor_types = [] if extra else [str(Path(__file__).with_name("gpui-kit.d.ts").absolute())]
         if session is not None:
             if not session.proc or session.proc.poll() is not None or session.backend != "typescript":
                 session.close()
                 session.backend = "typescript"
-                session.proc = subprocess.Popen([node, "-e", helper, str(path), "--serve"], cwd=Path.home(),
+                session.proc = subprocess.Popen([node, "-e", helper, str(path), "--serve", *editor_types], cwd=Path.home(),
                                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
             timer = Timer(24, session.abort)
             timer.daemon = True
@@ -676,7 +678,7 @@ def lookup(path, root, line, character, text, mode, override, extra, buffered, s
             finally:
                 timer.cancel()
         result = subprocess.run([str(node), "-e", helper, str(path), str(line), str(character), mode,
-                                 "buffer" if buffered else "disk"], cwd=Path.home(), input=text if buffered else None,
+                                 "buffer" if buffered else "disk", *editor_types], cwd=Path.home(), input=text if buffered else None,
                                 capture_output=True, text=True, timeout=24)
         if result.returncode:
             raise ValueError(next(iter(result.stderr.strip().splitlines()), "TypeScript lookup failed."))
@@ -714,12 +716,13 @@ def document_request(session, request, root, path, override, extra):
     try:
         # Resolve both steps on the project machine in the same session. A
         # modifier click on a definition should not jump back to itself.
-        if mode == "navigate":
-            target = lookup(path, root, row, col, text, "definition", override, extra, True, session)
-            if not points_to_click(target, path, row, col):
-                return target
+        action = "definition" if mode == "navigate" else mode
+        result = lookup(path, root, row, col, text, action, override, extra, True, session)
+        if action == "definition" and result and result.get("definitions"):
+            return {"definitions": True, **reference_items(result, path, text, session.documents)}
+        if mode == "navigate" and points_to_click(result, path, row, col):
             mode = "references"
-        result = lookup(path, root, row, col, text, mode, override, extra, True, session)
+            result = lookup(path, root, row, col, text, mode, override, extra, True, session)
     finally:
         dot = session.completion_context.get("predictedDot")
         if dot is not None and path.as_uri() in session.documents:

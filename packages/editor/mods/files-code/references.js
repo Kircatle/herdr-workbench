@@ -36,6 +36,7 @@ export class ReferencePeek {
     this.end = this.first + 1;
     this.highlight = [character, character + token.length];
     this.items = result.items;
+    this.definitions = result.definitions;
     this.truncated = result.truncated;
     this.groups = groupReferences(this.items, origin.doc.root);
     this.tree = VirtualListScrollHandle.new();
@@ -224,9 +225,10 @@ export class ReferencePeek {
       .child(div().max_w(this.width * 0.3).truncate().font_semibold().text_color(t.foreground)
         .tooltip(selected.path).child(group.name))
       .child(div().min_w(0).truncate().text_color(t.muted).child(group.folder))
-      .child(div().flex_none().text_color(t.foreground).child("– References (" + this.items.length + (this.truncated ? "+" : "") + ")"))
+      .child(div().flex_none().text_color(t.foreground).child((this.definitions ? "– Possible definitions (" : "– References (")
+        + this.items.length + (this.truncated ? "+" : "") + ")"))
       .child(div().flex_1())
-      .child(button("go-to-file", "Open reference (Enter)", cx => this.open(cx)))
+      .child(button("go-to-file", this.definitions ? "Open definition (Enter)" : "Open reference (Enter)", cx => this.open(cx)))
       .child(button("close", "Close (Esc)", cx => preview.closePeek(cx)));
     return v_flex().id("references-peek").absolute().top(this.end * preview.rowHeight).left(this.left)
       .w(this.width).h(this.height).border_y(1).border_color(t.accent).bg(colors.background).overflow_hidden().cursor_default()

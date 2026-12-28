@@ -163,6 +163,20 @@ test("empty and failed lookups leave navigation and the original editor intact",
   assert.equal(e.jumps[0].pos, items[0]);
 });
 
+test("ambiguous definitions open a picker and only the chosen destination enters navigation history", async () => {
+  const e = editor({ query: () => ({ definitions: true, items: [items[0], items[2]] }) });
+  e.view.jump(e.cx);
+  await e.settle();
+  assert.equal(e.view.rich.references.definitions, true);
+  assert.equal(e.jumps.length, 0);
+  e.key("down");
+  await e.settle();
+  e.key("enter");
+  assert.equal(e.jumps[0].pos, items[2]);
+  e.view.back(e.cx);
+  assert.equal(e.jumps[1].pane, "p");
+});
+
 test("Cmd-click on a declaration previews its references, while Cmd-click on a use opens its definition", async () => {
   for (const platform of ["macos", "linux"]) {
     const e = editor({ platform, query: packet => packet.line === 0 ? { items } : items[0] });

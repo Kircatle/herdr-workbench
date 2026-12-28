@@ -2,7 +2,8 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const [file, row, col, mode, input] = process.argv.slice(1);
+const [file, row, col, mode, input, types] = process.argv.slice(1);
+const editorTypes = row === "--serve" ? col : types;
 let buffer, version = 0;
 const packages = [
   ...["/Applications", path.join(os.homedir(), "Applications")].map(dir =>
@@ -17,6 +18,7 @@ if (!library) {
 }
 const ts = require(library);
 const dir = path.dirname(file);
+const javascript = /\.(?:[cm]?js|jsx)$/i.test(file);
 
 // Without a config the current file only pulls in its dependencies. Include
 // possible importers for references, keeping loose-folder scans bounded.
@@ -63,8 +65,23 @@ function projectSettings(referencesRoot) {
       files = [...new Set([...parsed.fileNames, file])];
       projectReferences = parsed.projectReferences;
     }
+  } else if (javascript) {
+    // Inferred JS projects often use extensionless imports even in ESM packages.
+    options.module = ts.ModuleKind.Preserve ?? ts.ModuleKind.ESNext;
+    options.moduleResolution = ts.ModuleResolutionKind.Bundler ?? ts.ModuleResolutionKind.NodeJs;
   }
-  const truncated = !config && referencesRoot ? addProjectFiles(referencesRoot, files) : false;
+  // A mod checkout may not have been opened by Herdr yet. Use the editor's
+  // generated declarations only when the mod has no copy of its own.
+  const root = config ? path.dirname(config) : dir;
+  const main = path.join(root, "main.js");
+  const mod = javascript && ts.sys.fileExists(path.join(root, "mod.json")) && ts.sys.fileExists(main);
+  const truncated = !config && referencesRoot ? addProjectFiles(mod ? root : referencesRoot, files) : false;
+  if (mod) {
+    const local = path.join(root, "gpui-kit.d.ts");
+    const types = ts.sys.fileExists(local) ? local : editorTypes;
+    if (types && ts.sys.fileExists(types) && !files.includes(types)) files.push(types);
+    if (!config && !files.includes(main)) files.push(main);
+  }
   return { config, options, files, projectReferences, truncated };
 }
 let project = projectSettings(), checked = Date.now();
@@ -81,6 +98,33 @@ const service = ts.createLanguageService({
     return text === undefined ? undefined : ts.ScriptSnapshot.fromString(text);
   },
 });
+
+// JavaScript often passes a view or context through an untyped parameter.
+// Search actual members in the current program only when TS has lost the
+// receiver's type. A method call must not land on a same-named data field.
+function memberDefinitions(program, source, offset) {
+  const token = ts.getTouchingPropertyName(source, offset);
+  const access = token.parent;
+  if (!ts.isIdentifier(token) || !ts.isPropertyAccessExpression(access) || access.name !== token) return null;
+  const checker = program.getTypeChecker();
+  if (!(checker.getTypeAtLocation(access.expression).flags & ts.TypeFlags.Any)) return null;
+  if (ts.isIdentifier(access.expression) && !checker.getSymbolAtLocation(access.expression)) return null;
+  const call = ts.isCallExpression(access.parent) && access.parent.expression === access;
+  const items = [];
+  // Exclude dependencies and TypeScript's standard libraries, but keep local .d.ts files.
+  for (const item of service.getNavigateToItems(token.text, undefined, undefined, false, true)) {
+    if (item.name !== token.text || !["method", "property", "getter", "setter"].includes(item.kind)) continue;
+    const target = program.getSourceFile(item.fileName);
+    const name = ts.getTokenAtPosition(target, item.textSpan.start).parent.name;
+    if (!name || !ts.isIdentifier(name) || name.text !== token.text) continue;
+    if (call && item.kind !== "method" && !checker.getTypeAtLocation(name).getCallSignatures().length) continue;
+    items.push({ path: item.fileName, ...target.getLineAndCharacterOfPosition(name.getStart(target)),
+      length: name.getWidth(target) });
+  }
+  if (items.length > 1) return { definitions: true, items };
+  return items[0] ?? null;
+}
+
 function query(row, col, mode, text, root) {
   if (text !== buffer) { buffer = text; version++; }
   if (mode === "references" || Date.now() - checked > 2000) { project = projectSettings(root); checked = Date.now(); }
@@ -123,17 +167,17 @@ function query(row, col, mode, text, root) {
       return item;
     });
     return items;
-  } else {
-    const [match] = service.getDefinitionAtPosition(file, offset) || [];
-    let result = null;
-    if (match) {
-      const target = service.getProgram().getSourceFile(match.fileName) ||
-        ts.createSourceFile(match.fileName, ts.sys.readFile(match.fileName), ts.ScriptTarget.Latest);
-      result = { path: match.fileName, ...target.getLineAndCharacterOfPosition(match.textSpan.start),
-        length: match.textSpan.length };
-    }
-    return result;
   }
+  const [match] = service.getDefinitionAtPosition(file, offset) || [];
+  if (!match) return javascript ? memberDefinitions(program, source, offset) : null;
+  let target = program.getSourceFile(match.fileName);
+  if (!target) {
+    const contents = ts.sys.readFile(match.fileName);
+    if (contents === undefined) return null;
+    target = ts.createSourceFile(match.fileName, contents, ts.ScriptTarget.Latest);
+  }
+  return { path: match.fileName, ...target.getLineAndCharacterOfPosition(match.textSpan.start),
+    length: match.textSpan.length };
 }
 
 if (row === "--serve") {
