@@ -1,12 +1,21 @@
 # Editor
 
-`files-code` provides the Files panel and the editor. The panel lists the project of the focused pane: a terminal's folder, an editor tab's project, or the space's folder. Open a file from it, change it, and run it in a terminal split below. File tabs live in the [tab bar](tab-bar.md), and the language server and Python environment pickers in the [status bar](status-bar.md).
+Click **Files** on the left activity bar to browse the focused project. Open a file, edit it and run its tests in a terminal split. Files, terminals and agents share the [tab bar](tab-bar.md). By default, switching from the editor to the terminal [saves your edits](#editing).
 
 ![The Files panel with planner.py marked as modified, and the editor reviewing that change inline, with the committed line in red and the new lines in green.](screenshots/mod-files-code.png)
 
-*A change reviewed inline. The project in the pictures is a demo.*
+| To do this | Start here |
+| --- | --- |
+| Open a file at a failing test | [Follow a terminal link](#terminal-links) or jump to a [definition or reference](#find-all-references). |
+| Find or replace text | [Find in file](#find-in-file) includes drafts. [Project Search](#project-search) reads saved files on the project machine. |
+| Review a document | Edit [Markdown](#markdown), render [Mermaid](#mermaid-diagrams) offline or inspect an [image or SVG](#image-previews). |
+| Work from a spec | Open [OpenSpec Reader](#openspec-reader), [compare revisions](#review-a-git-diff) or [start an agent](#start-or-link-an-agent). |
+| Review code | Check a change [inline](#git-changes), stage a block in [Source Control](#source-control) or [open a pull request](#pull-and-merge-requests). |
+| Set up completions | Choose the [language server and Python environment](status-bar.md) in the status bar. |
 
 ## Files panel
+
+The tree follows the focused terminal’s folder or editor tab’s project. It falls back to the space’s folder. In an [SSH space](#other-machines), check the machine above the tree before editing.
 
 - **Loading projects.** You can open files as soon as the root folder appears. Git marks follow as the scan finishes. Files keeps the last five trees in memory so you can return to an expanded folder while it checks for changes.
 - **Git marks.** Modified files show an amber **M**. Untracked files show a green **U**, which changes to **A** when you stage them. Deleted files show a red **D** and conflicts show a red **!**. Git-ignored names appear dimmed.
@@ -34,7 +43,7 @@ The Python 3 helper shared with Markdown caches previews in `cache/markdown-edit
 
 Markdown files open in the formatted view. Use **Source** and **Markdown** above the page, or choose **Markdown: Toggle Rendered View** in the command palette. The `markdown-editor` mod renders the current buffer, including unsaved edits. Use **A−** and **A+** to change the reading size.
 
-![A rendered field notebook with a route table, equipment checklist and photo archive instructions.](screenshots/mod-markdown-editor.png)
+![The Trailhead README with an editable route table, Mermaid flowchart and highlighted Python code.](screenshots/mod-markdown-editor.png)
 
 - Click any line to show its Markdown and edit it. Click another line to render the first one again. Press **Esc**, click **Done** or click an empty margin to return to reading. Your edits stay in the document. **+ Paragraph** adds space at the end of the page.
 - Click a link to open a web page in the browser or a text file in Herdr. Relative paths start in the document’s folder on the same machine. A link such as `guide.md#installation` jumps to the heading, while `app.py#L42` opens line 42. Use **←** in the editor header to return. **Option-click** on macOS or **Alt-click** elsewhere to edit the link.
@@ -97,11 +106,11 @@ Expand the arrow beside Find or press **Cmd+Option+F** or **Ctrl+H** to open Rep
 
 ## OpenSpec Reader
 
-Click **OpenSpec** below **Changes** or press **Cmd+Option+O** to read the focused project’s `openspec/` directory in the center. Your tabs and side panels stay in place. **Active** shows task progress, **Specs** lists requirements and scenarios, and **Archived** loads past changes on demand. A narrow window replaces the list with a dropdown.
+Click **OpenSpec** on the left activity bar or press **Cmd+Option+O** to read the focused project’s `openspec/` directory in the center. Your tabs and side panels stay in place. **Active** shows task progress, **Specs** lists requirements and scenarios, and **Archived** loads past changes on demand. The list becomes a dropdown when the reader is less than 760 px wide.
 
-![OpenSpec in the center of a demo workspace with Files still open and tasks beside the list of changes.](screenshots/mod-openspec-reader.png)
+![OpenSpec showing three of seven tasks complete for offline maps, grouped by route details, map storage and field tests.](screenshots/mod-openspec-reader.png)
 
-Choose **Open file** to edit the document in Workbench. The editor reuses an existing tab for that file. Reopen the reader to resume at the selected document and section. **Back to tabs**, **Esc** or another click on **OpenSpec** returns to the previous tab. You can also select a different tab. When writing a comment, **Esc** closes the comment box first.
+Choose **Open file** to edit the document in Workbench. The editor reuses an existing tab for that file. Reopen the reader to resume at the selected document and section. **Back to tabs**, **Esc** or another click on **OpenSpec** returns to the previous tab. You can also select a different tab. When writing a comment, **Esc** closes the comment box first. With the reader focused, **Cmd+W** dismisses it or cancels the agent form.
 
 The reader shares the editor’s Markdown formatting, code colors, tables, checkboxes, images and [Mermaid diagrams](#mermaid-diagrams). Use **A−** and **A+** to resize text. **Copy** copies the code without the fences. On a diagram, **Source** shows the code and **Diagram** restores the preview. A broken diagram shows the error and its source. Use **1:1** and **Fit** for wide diagrams.
 
@@ -139,15 +148,30 @@ The agent runs on the project machine. In a local space mapped to an SSH project
 
 Browsing leaves project files unchanged. The reader watches local documents and polls remote projects every ten seconds while visible. It runs a shell, Git, `awk` and `find` on the project machine through Herdr. Browsing works without the OpenSpec CLI.
 
-Hover a block to comment on it, or copy a passage and click **Ask**. Ask checks the clipboard for a quote from the current document. **Add** saves a comment locally for review. **Send now** or **Send all** submits the text to an agent through `hc send`.
+Hover a block to comment on it, or copy a passage and click **Ask**. Ask checks the clipboard for a quote from the current document. **Add** keeps a comment in a local queue for that project, even across restarts. **Send now** or **Send all** submits the text to an agent through `hc send`.
 
 ## Project search
 
+![Project Search previews a rename in six matches and selects the method name in the Python editor.](../packages/editor/preview.png)
+
 Click the magnifier in **Files** to search the project shown in the tree. **Find in Folder…** limits the search to a folder until you press **Esc** or click **×**. This restores your previous include filter unless you edited it during the search. **Cmd+Shift+F** toggles Search and Files and can start a search from one line of selected text. Install ripgrep (`rg`) on the machine that holds the files. In a Git repository, results update as you type. In other folders, press **Enter**.
 
-Each group shows the file’s icon, name and match count. Click the name to fold the group. Click a match to open its tab with the matched text selected, or use **F4** and **Shift+F4** to step through matches. Press **Esc** in a search field or the results list, or click **×** in the header, to clear the query and return to Files. To keep the query when switching panels, use **Cmd+Shift+F**.
+Each group shows the file’s icon, name and match count. Click the name to fold the group. Click a match to open its tab with the matched text selected.
 
-Search reads saved files. Expand the arrow beside the query to preview replacements, or use **…** to filter paths and include ignored files. Replace writes to disk and applies only to listed matches, up to 2,000 results and 500 matching lines per file. **Undo replace** restores the last replacement for the project on that machine if the files still match what Search wrote.
+| Key | Action |
+| --- | --- |
+| **Alt+↑** / **Alt+↓** | Recall older or newer queries. Search keeps up to 30 recent queries locally. |
+| **Tab** / **Shift+Tab** | Move between visible fields. |
+| **↓** | Move from the query to the results. |
+| **F4** / **Shift+F4** | Open the next or previous match in the editor. |
+| **Cmd+Shift+F** | Switch panels and keep the query. |
+| **Esc** in Search or **×** in its header | Clear the query and return to Files. |
+
+Use **…** to include ignored files or filter paths. Separate patterns with commas. For example, include `*.py` and exclude `./build, .venv` to skip the top-level build folder and virtual environments at any depth.
+
+Expand the arrow beside the query to preview replacements. Replace one match, one file’s matches or all listed results. **Replace All** asks for confirmation. Search reads and writes **saved files** directly, even with Auto Save off. It skips a file if a selected match has changed. Results stop at 2,000 matches and 500 matching lines per file.
+
+**Undo replace** restores files that still match the output of the last replacement for this project and machine. Undo history lives in memory and shares a limit of 24 million characters across projects, counting both original and replacement text. A large replacement can exceed the limit or displace earlier undo entries.
 
 ## Find all references
 
@@ -182,20 +206,38 @@ Local and remote files, including rendered Markdown, save when the editor loses 
 
 ## Git changes
 
-![planner.py in the editor with change markers beside lines 14 and 15, and the file marked M in the Files panel.](screenshots/editor.png)
-
 Click a marker beside the line numbers to review a change in the editor. The arrows step through changes, the revert icon restores the committed lines as one undoable edit, and **Esc** closes the view. **Alt+F3** and **Shift+Alt+F3** open the next and previous change from the cursor.
 
 ### Source Control
 
-Click **Changes** on the left icon bar. Each repository has its own branch, commit message and file groups. The panel reads saved files on the project machine. Save editor changes first.
+![Source Control with three modified or new files, the local commit graph and a split comparison of planner.py against the index.](screenshots/source-control.png)
+
+Click **Changes** on the left activity bar. The panel lists the project and up to 12 direct submodules. Each repository has its own branch, commit message and file groups. The panel reads saved files on the project machine. Save editor changes first.
 
 - Click a file under **Changes** to compare the index with the working tree. **Staged Changes** compares HEAD with the index. A partially staged file appears in both groups. Click the file icon in the toolbar to edit the working copy.
 - Each comparison opens in a read-only preview tab. Opening a file from **Files** replaces the active comparison. If the file is already open, its editor gets focus and the comparison closes. Double-click the comparison tab to keep it open.
-- The left column shows the old lines in red and the right shows the new lines in green. The columns scroll together. Use the arrows or **Alt+F3** and **Shift+Alt+F3** to move between changes.
+- The left column shows the old lines in red and the right shows the new lines in green. The columns scroll together. Use the arrows, **F7** or **Shift+F7** to move between changes. The editor’s **Alt+F3** and **Shift+Alt+F3** bindings also work here.
 - Hover over a file and click **+** to stage it or **−** to unstage it. The group buttons act on the entire repository. For modified text files, the same controls between the columns act on one block. To discard a change on disk, select its colored row, click the revert icon and confirm. Discarding on disk cannot be undone in the editor.
-- Enter a message and click **Commit** to commit staged changes. With nothing staged, confirm **Commit All** to include unstaged and untracked files. The dropdown also offers **Commit All** when some files are staged. Commits stay local to the project machine.
+- Enter a message and click **Commit** to commit staged changes. With nothing staged, confirm **Commit All** to include unstaged and untracked files. The dropdown also offers **Commit All** when some files are staged. Git can run repository hooks. Commits stay local to the project machine.
 - **Graph** shows the latest 40 commits along the current branch’s first-parent history. Click a commit to see its files, then a file to compare it with the parent revision.
+
+### Pull and merge requests
+
+Before opening untrusted code, check [Worktree settings](../packages/spaces/RECIPE.md#worktree-settings). By default, a new review worktree gets a private copy of the untracked root `.env` and links to existing `.venv` and `venv` directories. Code you run there can read copied secrets and modify the shared environments.
+
+Open [Git reviews](../packages/gitverse/RECIPE.md) with **Cmd+Option+G**. Select a request and choose **Open in Files** to browse the reviewed tree or **Open in Changes** for a side-by-side diff. Herdr normally opens a [review space](tab-bar.md#review-tabs) with a shell in its own worktree on the project machine.
+
+![PR 42 open in Changes with the Worktree tab beside it and the reviewed changes in a split diff.](../packages/gitverse/preview.png)
+
+| View | What you’re looking at |
+| --- | --- |
+| **PR** or **MR** in Files and Changes | The reviewed revision. Switch between **File** and **Split** in the same comparison tab. In Changes, use **Commits** or **All changes** to inspect an individual commit or update. |
+| **Worktree** in Files and Changes | Your editable copy. **Edit** opens the working file when available. Click the request number in the editor to return to the comparison. Stage and commit local edits under **Changes → Worktree**. |
+| **Project Search** | Saved files in the worktree from either view. Search and staging in the review exclude the root `.env` and its temporary files. Terminal commands can still stage them. |
+
+Historical comparisons are read-only. Return to **All changes** for comments or editing. Selecting an older GitVerse comparison can fetch missing commits from the matching origin. [How comparisons work](../packages/gitverse/RECIPE.md#compare-commits-and-updates)
+
+If the worktree is unavailable, the diff opens read-only in the original space. Search waits for the worktree. No review shell starts.
 
 ## Autocomplete
 
@@ -235,13 +277,15 @@ Completions, hover, highlighting, definitions and references use the packages of
 
 ## Other machines
 
-In a space on another machine, the panel lists that machine's files and the editor reads and saves them there through `hc`. A local stand-in folder made by [Remote Machines](remote.md) shows the machine's folder too, with a switch at the top of the panel between the machine and this computer, a button to choose a local folder, and one to return to where the tree started.
+In an SSH space, **Files** starts on the remote machine. This also works when a [local agent works over SSH](remote.md) from a stand-in folder. Select **This computer** above the tree to browse locally. Use the folder button to choose another local directory and the home button to return to the starting folder.
+
+Files remembers the machine and folder per space. Each open tab keeps its own machine when you switch the tree. The editor reads and saves remote files through `hc`. The magnifier in Files searches the tree’s project, even when your terminal runs on a different machine.
 
 ## Keys and commands
 
 The keys are in `keys.json` under `mod:files-code`. **Cmd+S** and **Ctrl+S** save, **Ctrl+Minus** goes back, and **Alt+F3** and **Shift+Alt+F3** step through changes. Keep the Find and Replace keys in `mod:files-code > Input` as well. The editor handles **F12**, **Shift+F12**, **Alt+Left** and **Ctrl+Space** itself. The command palette groups Find in File, Replace in File, Show Completions, Go to Definition, Find All References, Go Back, Show Next Change and Show Previous Change under Files.
 
-To install the editor on its own, see [Dependencies and layout placement](../README.md#dependencies-and-layout-placement).
+For installation, see the [Editor recipe](../packages/editor/RECIPE.md#built-from) and [package keymap](../packages/editor/keys.json).
 
 ---
 

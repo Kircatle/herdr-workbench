@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -21,6 +22,13 @@ def blocks(node):
 
 
 class GalleryTests(unittest.TestCase):
+    def test_readme_mod_catalog_matches_packages(self):
+        readme = (REPO / "README.md").read_text(encoding="utf-8")
+        mods = [path for path in (REPO / "packages").glob("*/mods/*") if path.is_dir()]
+        links = re.findall(r"\[`?([\w-]+)`?\]\((packages/[\w-]+/mods/[\w-]+)/?\)", readme)
+        self.assertCountEqual(links, [(path.name, path.relative_to(REPO).as_posix()) for path in mods])
+        self.assertIn(f"{len(mods)} mods", readme)
+
     def test_recipes_previews_and_shortcuts(self):
         shortcuts = {}
         packages = sorted((REPO / "packages").glob("*/mods"))

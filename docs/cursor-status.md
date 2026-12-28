@@ -1,35 +1,33 @@
 # Cursor CLI Status
 
-Herdr lists an agent once its program reports its status. Cursor CLI doesn't, so its sessions stay ordinary terminals. The hook script in `integrations/cursor` reports for it, from the hook events Cursor sends.
+The optional [Cursor hook](../integrations/cursor) reports CLI session events to Herdr. A session gets a Cursor icon in the tab bar and the [Agents list](agents.md). A spinner marks work in progress. If you switch away before the reply arrives, Herdr can show a notification and a **Done** dot.
 
-<img src="screenshots/integration-cursor.png" alt="A Cursor session listed under Done in the Agents panel, and Herdr's notification that Cursor finished in elevation-profile." width="360">
+<img src="screenshots/integration-cursor.png" alt="A Cursor session listed under Done and a notification that Cursor finished in elevation-profile" width="360">
 
-*A Cursor session that finished while you were elsewhere, and the notice Herdr shows for it.*
-
-| Cursor hook event | Herdr status |
+| Cursor hook event | Status sent to Herdr |
 | --- | --- |
-| `sessionStart` | idle |
-| `beforeSubmitPrompt` | working |
-| `stop`, completed | done |
-| `stop`, aborted | idle |
-| `stop`, error | error |
-| `sessionEnd` | cleared |
-
-With the status, the session gets the Cursor icon in the Agents panel and the tab bar, a spinner while it works, and Herdr's notice when it finishes. The panel's [usage limits](agents.md#usage-limits) then cover Cursor too.
-
-- **Only in Herdr.** The script acts only in a terminal that herdr-core started, and does nothing elsewhere.
-- **The main session.** Background agents and subagents are ignored, so they don't change the session's status.
-- **Queued prompts.** A follow-up queued while Cursor works keeps the session working until the last prompt finishes. The script remembers each terminal's latest prompt in `~/.cursor/herdr-state/turns.sqlite3` and skips the `stop` of an earlier one. Removing a follow-up from the queue sends no event, so before skipping, the script reads the screen with `hc read` and reports the `stop` when Cursor waits for input with nothing queued.
-- **Where it writes.** The status goes to the session's terminal. When Cursor runs the hook without one, the script finds the terminal of the Cursor process that started it.
-- **Quiet.** It answers Cursor with an empty result and ignores its own errors, so a hook never stops Cursor.
+| `sessionStart` | Idle |
+| `beforeSubmitPrompt` | Working |
+| `stop`, completed | Done |
+| `stop`, aborted | Idle |
+| `stop`, error | Error |
+| `sessionEnd` | Cleared |
 
 ## Install
 
-On macOS, run `python3 install.py --cursor` from the repository folder. It copies the script and adds the hooks to `~/.cursor/hooks.json`, keeping the hooks you have.
+For **just the hook** on macOS, make sure `python3` and `hc` are on PATH.
 
-To install by hand, copy [herdr-status.py](../integrations/cursor/herdr-status.py) to `~/.cursor/`, and append the four entries from [hooks.json](../integrations/cursor/hooks.json) to their matching event lists in `~/.cursor/hooks.json`. If you have no hooks file yet, copy the supplied one as is.
+1. Copy [herdr-status.py](../integrations/cursor/herdr-status.py) to `~/.cursor/herdr-status.py`.
+2. Add the four commands from [hooks.json](../integrations/cursor/hooks.json) to the matching event lists in `~/.cursor/hooks.json`. Keep existing entries and skip duplicates. If you have no hooks file yet, copy the supplied file as is.
+3. Start a new Cursor CLI session in Herdr. Send a prompt and check that the row shows **Working**. Switch tabs, wait for the reply and return to the agent from **Done**.
 
-Cursor CLI sessions started afterwards use the hooks. The script needs `python3`. Its way of finding a detached session's terminal looks for macOS terminal names (`ttys…`).
+If you are also installing or updating Workbench, `python3 install.py --cursor` copies the script and merges the hook entries. **This command also installs Workbench and can replace matching mods, the layout and shortcuts.** The gallery installer’s `--add` mode leaves Cursor untouched.
+
+## What the hook accesses
+
+- **Session status.** The script looks for `HC_TERMINAL_ID` and ignores background agents and subagents. It writes the status to the session’s terminal. For a detached hook, it checks the parent processes for a macOS terminal name such as `ttys001`. It returns an empty result to Cursor.
+- **Queued prompts.** The script records terminal, session and generation identifiers and the latest state in `~/.cursor/herdr-state/turns.sqlite3`. Prompt text stays out of this database. If a previous turn finishes while a new prompt is queued, the status stays **Working**. To detect a follow-up removed from the queue, the script can read the current terminal screen with `hc read`.
+- **Quota checks.** The hook itself only reports status. Independently, the [Agents list](agents.md#usage-limits) can read the signed-in Cursor token from macOS Keychain and query Cursor’s API for eligible local sessions. This can happen even with **Check online** turned off in the [Agent Usage dashboard](agents.md#agent-usage).
 
 ---
 

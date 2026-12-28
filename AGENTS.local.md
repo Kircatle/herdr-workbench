@@ -149,8 +149,9 @@ in the footer to review changes before choosing Commit and push or Sync
 both ways. When updating the panel, keep the existing `skillshare-toggle`
 and `skillshare-panel` nodes in the `code-files` layout.
 
-In `code-files`, `skillshare-toggle` follows `code-tabs` and
-`skillshare-panel` sits between `work-center` and `sidebar`. The library is
+In `code-files`, `skillshare-toggle` uses `code-tabs` in the left
+`activity-bar`. It toggles `skillshare-panel` between `work-center`
+and `sidebar` independently of Files. The library is
 `~/.config/skillshare/skills`. It uses merge mode with three targets,
 Codex (`~/.agents/skills`), Cursor (`~/.cursor/skills`) and Claude Code
 (`~/.claude/skills`). Use Sync after adding or removing skills. Cursor

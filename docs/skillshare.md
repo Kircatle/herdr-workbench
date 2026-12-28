@@ -1,13 +1,18 @@
 # Skillshare in Herdr
 
-Workbench includes the original [Skillshare panel](https://github.com/runkids/skillshare/tree/41be242745a2a1005016de427991a5e517f3ea0d/herdr/skillshare-mod)
-(version 0.38.6) in the `code-files` layout. Install and configure the
-[Skillshare CLI](https://github.com/runkids/skillshare#installation) on
-each machine where you manage skills.
+Use **Skillshare** to inspect a skill, see which tools need an update and sync
+your library. Workbench opens the panel beside the active tab. Click the
+Skillshare icon on the left to hide or reopen it independently of Files.
 
-Open **Skillshare** on the left icon bar. The panel follows the current space's
-machine and the focused terminal's folder. In a Skillshare project, switch
-between **Project** and **Global**, or choose **All** to see both libraries.
+![Skillshare Overview beside a rendered README, with two changes to sync and an available update](../packages/skillshare/preview.png)
+
+Install and configure the [Skillshare CLI](https://github.com/runkids/skillshare#installation)
+on each machine where you manage skills. Check the location in the header
+before making changes. The panel follows the current space’s machine and
+the focused terminal’s folder. If you chose **This computer** for a
+[remote project](remote.md#remote-machines), Skillshare runs locally.
+In a Skillshare project, switch between **Project** and **Global**, or choose
+**All** to see both libraries.
 
 - **Overview** shows which tools need a sync. **Sync** applies pending
   changes to those tools.
@@ -16,6 +21,22 @@ between **Project** and **Global**, or choose **All** to see both libraries.
   preview, update, enable, disable or uninstall it.
 - **Machines** shows the CLI version, sync status and any warnings for
   each machine. You can update the CLI here.
+
+## Install and sync a skill
+
+1. Open **Library → +**. Choose the destination and enter a repository URL
+   or `owner/repo`. Use a URL without embedded credentials. The panel keeps
+   the six most recent sources in Herdr’s shared state.
+2. If the repository offers multiple skills, choose which ones to install.
+   Skillshare audits the selection. **Replace** overwrites a skill with
+   the same name, including local edits.
+3. If the audit stops installation, review the findings. With an agent
+   available, you can ask it to investigate. Check the recipient and text
+   before choosing **Send**. This submits the message to the agent through
+   `hc send`. The agent may share the findings with its provider.
+4. After installation, click **Sync** to apply pending changes to your
+   configured tools. Review the scope first. Sync can also update native
+   hook files, MCP settings and plugins.
 
 ## Move a library to another computer
 
@@ -33,27 +54,29 @@ on the original computer. Use the repository URL without embedded credentials.
 
 ## Publishing changes to Git
 
-The panel no longer commits or pushes changes when you install or update
-skills or click **Sync**. If you keep your global library in Git, click
-the repository at the bottom of the panel to review changed files and
-see how many commits are waiting to push or pull.
+Installing or updating skills and using **Sync** leave Git publishing to
+you. If you keep your global library in Git, click the repository at the
+bottom of the panel to see changed paths and commits waiting to push or
+pull. The dialog lists up to 40 paths. Check the full diff in your source
+repository before publishing, including edits made outside the panel.
 
 With an upstream branch configured, use **Commit and push** to publish
 local changes. **Sync both ways** commits local changes, merges changes
-from the remote, pushes the result and syncs your tools. Review the whole
-list first, including any files you edited outside the panel.
+from the remote, pushes the result and syncs your tools. If it pauses on
+conflicts, applying your choices continues the push.
 
 ## Layout and panel updates
 
-To add the panel to a custom layout, copy [the mod folder](../packages/skillshare/mods/skillshare)
-into the profile's `mods` directory. Place the `skillshare-panel` node from
-[code-files.json](../layouts/code-files.json) before the right sidebar,
-outside the Files and Changes stack. Workbench uses `code-tabs` to draw
-`skillshare-toggle` in the left icon bar. For a standalone button beside
-your tabs, use a 118 px block with `{"mod":"skillshare","props":{"role":"toggle"}}`.
+Workbench bundles the original [Skillshare panel](https://github.com/runkids/skillshare/tree/41be242745a2a1005016de427991a5e517f3ea0d/herdr/skillshare-mod)
+(version 0.38.6). The version in the header belongs to the CLI on the
+selected machine. See the [Skillshare recipe](../packages/skillshare/RECIPE.md#built-from)
+for standalone placement and the optional toggle beside the tabs.
 
-When a newer release is available, **Update panel** in the header updates
-the installed mod and keeps your layout and other mods in place.
+While visible, the panel refreshes inventory about every 20 seconds,
+checks upstream skills and agents about every ten minutes and checks
+GitHub for panel releases hourly. **Update panel** downloads the release
+and replaces the installed mod on this computer. The previous files are
+backed up in the mod folder. Local edits do not carry over.
 
 ---
 

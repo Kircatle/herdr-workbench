@@ -1,27 +1,33 @@
 # Status Bar
 
-`code-status` runs along the bottom of the window. It describes the focused file or terminal, and opens the pickers for the language server and the Python environment.
+Check the branch of the focused file or terminal at the bottom of the window. On the right, choose the [language server](#language-server) and [Python environment](#python-environment) for the project. Click **commands** to open the command palette.
 
 <img src="screenshots/mod-code-status.png" alt="Select Python environment dialog listing Automatic and the project's .venv, above the status bar showing This computer, branch main, 3 agents with 1 needing you, LSP BasedPyright, and Python 3.13.0 (.venv)." width="680">
 
-*The Python environment picker, and the status bar with the middle left out.*
+| Indicator | What it shows |
+| --- | --- |
+| **Machine** | The space’s machine. In a [local space mapped to SSH](remote.md), this reads **This computer** while the branch and language tools can refer to the remote project. |
+| **Branch** | The Git branch of the focused file or terminal, or `HEAD @` and a short commit ID when detached. Herdr checks it every four seconds while the window is visible. |
+| **Agents** | The number of agents and how many are waiting for you. |
+| **LSP** | The active language server for a supported file. In a Python project you can also open this picker from a terminal. |
+| **Python** | The detected or selected virtual environment. Hover for its interpreter path. |
+| **Commands** | Your current global shortcut for the command palette, if assigned. |
 
-- **Machine:** **This computer**, or the machine the space lives on.
-- **Branch:** the Git branch of the focused file or terminal, or `HEAD @` and a commit when detached. It updates every few seconds while the window is visible.
-- **Agents:** how many there are, and how many need you.
-- **LSP:** the language server of the focused source file. Click it for the picker.
-- **Python:** the interpreter and environment of the focused Python project. Click it for the picker.
-- **Commands:** the key that opens the command palette, as you have it bound.
+In a [review comparison](tab-bar.md#review-tabs), **Review snapshot** identifies the reviewed branch and revision. The pickers stay hidden. Open an editable file in the worktree to see its live branch and available language tools.
 
 ## Language server
 
-Click the **LSP** indicator at the bottom right of a source file, or use **Select Language Server** in the command palette. The choice applies at once to open files of the same language in the same project, on the same machine. It controls completions, hover, definitions, [references](editor.md#find-all-references) and semantic highlighting where the server supports them. The picker marks missing executables as **Not installed**. Choose **Automatic** to restore the project's default. The servers and the order of **Automatic** are described in [Editor](editor.md#language-servers).
+Click **LSP** or choose **Select Language Server** in the command palette. Type part of a server name or command to filter the list. Pick a row or use the arrow keys and **Enter**. If a server says **Not installed**, install it on the machine holding the project.
+
+The choice applies immediately to open files of the same language in this project on this machine. It controls completions, hover, definitions, [references](editor.md#find-all-references) and semantic highlighting where the server supports them. Choose **Automatic** to restore the [default server order](editor.md#language-servers).
 
 ## Python environment
 
-In a Python project, click the Python version and environment name at the bottom right, or **Select Python environment** if nothing is selected, or use **Python: Select Environment** in the command palette. Pick a virtual environment from the project folder, browse to another folder, or enter its path. For SSH projects, enter the path on the remote machine. The editor remembers your choice per project and machine, and uses its installed packages for completions, hover, highlighting, definitions and references. Choose **Automatic** to return to the project's `.venv` or the configured server default.
+Click the Python version or **Select Python environment**, or choose **Python: Select Environment** in the command palette. Pick a virtual environment in the project, enter its folder or interpreter path, or use **Browse folders…** on a local machine. For SSH projects, enter a path on the remote machine. The environment must contain `pyvenv.cfg` and a Python interpreter.
 
-To install the status bar on its own, see [Dependencies and layout placement](../README.md#dependencies-and-layout-placement). The language server picker belongs to `files-code`, so install that too.
+The editor remembers your choice per project and machine and uses the environment’s installed packages for language features. **Automatic** uses the project’s `.venv` or the configured server default. The picker leaves existing terminal sessions unchanged.
+
+The [Editor recipe](../packages/editor/RECIPE.md#built-from) explains where to place `code-status`. Keep `files-code` installed for the language server picker, Python helper and icons.
 
 ---
 

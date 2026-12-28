@@ -1,48 +1,47 @@
 # New Space and Remote Machines
 
-Two dialogs open projects: `space-new` for a folder on this computer, and `remote` for a folder on another machine. Both work in any layout.
+Press **Cmd+N** for a folder on this computer or **Cmd+Shift+N** for a project over SSH. With a remote project you can keep your agent running locally or start it on the host. Both options open a new space.
 
 ## New space
 
-<img src="screenshots/new-space.png" alt="New space dialog with choices for a home folder, existing folder, new folder, or remote folder" width="470">
+<img src="screenshots/new-space.png" alt="New space dialog with choices for a home folder, existing folder, new folder or remote folder" width="470">
 
-*The dialog that **Cmd+N** opens.*
+Choose **New space…** in the command palette or the tab bar’s **+** menu, or click **+** beside **Spaces**. Press a number to choose immediately, or use **↑** and **↓** followed by **Enter**.
 
-- **Home folder** opens a space in your home folder. **Enter** chooses it.
-- **Open folder…** picks an existing folder with the system's folder picker.
-- **New folder…** makes a folder with `mkdir -p` under a parent folder, shown below the name. **Change…** picks another parent, and the dialog remembers it.
-- **Folder for a remote machine…** hands over to [Work on a machine](#remote-machines).
-- **1** to **4** choose a row, and **Up** and **Down** move.
+| Key | Choice | What opens |
+| --- | --- | --- |
+| **1** or **Enter** on the first row | **Home folder** | A terminal in your home folder |
+| **2** | **Open folder…** | The system folder picker |
+| **3** | **New folder…** | A name field and parent folder. **Change…** chooses a parent and remembers it. |
+| **4** | **Folder for a remote machine…** | The [machine picker](#remote-machines) |
 
-Open it with **Cmd+N**, **New space…** in the command palette or the tab bar's **+** menu, or the **+** above Spaces. On native Windows, use **Open folder…** for an existing folder: **New folder…** runs the Unix command `mkdir -p`, so create the folder in Explorer first.
+**New folder…** here creates a directory with `mkdir -p`. On native Windows, create the directory in Explorer and use **Open folder…**. The folder button in [Spaces](spaces.md#organize-spaces) creates a group in Herdr and leaves the filesystem alone.
 
 ## Remote machines
 
-<img src="screenshots/mod-remote.png" alt="Work on a machine dialog: machine build-box, folder Home (/root), run on This computer, and a Start list with Terminal, Claude Code, Codex, and Cursor." width="470">
+<img src="screenshots/mod-remote.png" alt="Work on a machine with build-box selected, its home folder open and This computer selected under Run on" width="470">
 
-*Starting work on the machine `build-box`, with agents on this computer.*
+*In this example the files are on build-box. The terminal or agent runs locally.*
 
-Add a machine first with **Add machine**, **Add…** in the dialog, or `hc machine add my-server` with your own SSH alias. Then open **Work on a machine…** and choose:
+1. Open **Work on a machine…** in the command palette or press **Cmd+Shift+N**. If needed, click **Add…** or run `hc machine add my-server` with your SSH alias. Herdr connects over SSH and copies herdr-core to that machine.
+2. Choose the **Machine** and **Folder**. **Home** uses the remote home directory. **Open folder…** and **New folder…** browse the host using a Unix shell. Each directory lists up to 500 subfolders. Creating a folder runs `mkdir -p` on the host.
+3. Choose **Run on**. The shortcut defaults to **This computer**. The **+** next to a remote machine in [Spaces](spaces.md#start-a-space) selects that host for execution.
+4. Under **Start**, press **Enter** for a terminal or choose an installed agent. Number keys **1–9** launch agents when the folder name field has no focus. The list reflects the machine you selected under **Run on**.
 
-- **Machine:** one of the machines `hc` knows. The dialog shows new ones as they are added.
-- **Folder:** the machine's home, an existing folder from a browser of the machine's folders, or a new folder made there.
-- **Run on:** where terminals and agents run, as below.
-- **Start:** a terminal, or one of the installed agents with **1** to **9**. Every start makes a new space.
+| Run on | Terminal and agent | Files in Workbench |
+| --- | --- | --- |
+| **This computer** | Local, in a folder containing instructions for the agent to use `hc` over SSH. Run remote commands through `hc` yourself in an ordinary shell. | Opens the project on the remote machine. The local folder contains no checkout. |
+| **The host’s name** (e.g. **build-box**) | On that machine, in the selected project directory. This also avoids creating a Unix-style local folder on native Windows. | Opens the same remote project. |
 
-| Run on | What happens |
-| --- | --- |
-| **This computer** | The terminal or agent runs here, in a stand-in folder under `~/.herdr/remote/`. Its `AGENTS.md`, which `CLAUDE.md` and `GEMINI.md` import, tells agents to read, edit and run things on the machine through `hc`. The Files panel shows the folder on the machine. |
-| **The machine** | Herdr starts the terminal or agent in the folder on the machine, in a space that lives there. Use this from native Windows to avoid the local Unix stand-in folder. |
+### What stays on this computer
 
-The stand-in folder is `~/.herdr/remote/<machine>` for the machine's home, or `~/.herdr/remote/<machine>@<folder>` for another folder. The dialog rewrites its `AGENTS.md` each time, and asks agents to check before anything destructive on the machine.
+With **This computer**, the launcher creates `~/.herdr/remote/<machine>` for the host’s home or `~/.herdr/remote/<machine>@<folder-slug>` for another folder. It saves the host and remote path in Herdr’s shared `remote.folders` map and refreshes `AGENTS.md`, `CLAUDE.md` and `GEMINI.md` there. Local edits to these instruction files can be replaced the next time you start a space.
 
-Open it with **Cmd+Shift+N**, **Work on a machine…** in the command palette, the last row of **New space**, or a machine's **+** in [Spaces](spaces.md). The folder browser expects a Unix shell on the machine.
+[Files](editor.md#files-panel) and Project Search can edit the remote project through Herdr’s connection. The [Skillshare panel](skillshare.md) follows the machine running the space, so it stays local in this mode. An agent working through `hc` can read and modify remote files and send project content to its provider.
 
 ## Keys
 
-The keys are in `keys.json` under `global`: `"cmd-n": "mod.open:space-new"` and `"cmd-shift-n": "mod.open:remote"`. On Linux and Windows, choose your own, such as `ctrl-shift-n`.
-
-To install the dialogs on their own, see [Dependencies and layout placement](../README.md#dependencies-and-layout-placement).
+The [Spaces keymap](../packages/spaces/keys.json) binds `cmd-n` to `mod.open:space-new` and `cmd-shift-n` to `mod.open:remote` globally. On Linux and Windows, choose available keys for your setup. For a standalone install, keep both dialogs together as described in the [Spaces recipe](../packages/spaces/RECIPE.md#built-from).
 
 ---
 

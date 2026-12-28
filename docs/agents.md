@@ -1,22 +1,34 @@
 # Agents and Limits
 
-`agents-limits` lists the agents of every space in the right sidebar: the terminals whose program reports its status to Herdr. It started as Herdr's Agents panel and adds the usage left for Codex and Cursor.
+The right sidebar has two views of your agents. **Agents** below Spaces lists sessions that report their status to Herdr. **Agent usage** above Spaces tracks subscription limits and opens the dashboard, even after you close a session.
+
+[Find a reply](#return-to-an-answer) · [Follow tasks](#agent-tasks) · [Check remaining limits](#usage-limits) · [Open the dashboard](#agent-usage) · [Set up collection](#on-a-new-machine) · [GigaCode activity](#gigacode-activity-and-estimates)
+
+## Read the Agents list
 
 <img src="screenshots/mod-agents-limits.png" alt="Trailhead agents with one waiting, one marked unread and one working through a three-step checklist." width="390">
 
-*Three agents in three states. The agents in the pictures are demo terminals that report status the way agent CLIs do.*
+*Demo sessions in Trailhead. One agent needs input, another has a reply and a third is checking elevation data.*
 
-- **By urgency.** Agents are grouped under **Needs you**, **Done**, **Working** and **Idle**, the most urgent first. Done means an agent finished while you weren't looking, and it turns idle once you look.
-- **By space.** Open the sort menu at the top and select **By space** to group agents by space.
-- **A row.** The program's icon, the space and the agent's task or tab name, the time since its state last changed, and its status: **Needs you**, a dot when done, a spinner while working, a ring when idle.
-- **Sub-agents** an agent started with `hc run` sit under it. Click the parent’s icon or chevron to fold them. A blocked helper opens the list automatically.
-- **Pinned agents** stay in a group of their own at the top. Pin from the row menu or on hover. Herdr saves the pin on the terminal with `hc label` so other clients see it too. If saving fails, the row moves back.
-- **Jump.** Click an agent to show its terminal. A sub-agent without a pane opens as a peek over the tab.
+Open the sort menu beside **Агенты** (Agents) and choose **Priority** or **By space**. Each row shows the program, task or tab name and time in its current state. Click a row to show the terminal.
+
+| Status | What to look for | What it means |
+| --- | --- | --- |
+| **Needs you** | Label or **!** | The agent or a helper is waiting for your input. |
+| **Done** | Solid dot | A reply arrived while you were away, or you marked it unread. |
+| **Working** | Spinner | The agent is active. A checklist may show its current step. |
+| **Idle** | Hollow ring | A finished reply has been seen or the agent is ready for a prompt. |
+
+- **Helpers** started with `hc run` sit under their parent. Click the parent’s icon or chevron to fold them. A blocked helper opens the list automatically. Click a helper without a pane to peek at its terminal.
+- **Pinned agents** stay at the top in either order. Pin from the row menu or on hover. Herdr saves the pin on the terminal with `hc label` so other clients see it too. If saving fails, the row moves back.
+- **Compact view.** Drag the sidebar below 160 px wide for a numbered list with status marks. Click **»** at the bottom of the list to expand it. The bottom button on the left activity bar hides or shows the entire right sidebar.
+
+### Row and terminal menus
+
 - **Right-click an agent** to focus it, rename its pane, copy its terminal address or copy its working directory when available.
 - **Right-click inside a terminal** to copy selected text, paste, select all, search or manage that pane. If the program takes right-clicks, use **Shift+right-click** to open the menu and choose **Use Herdr Right-Click Menu** to switch back.
 - **Copy in Codex** also works on text selected inside the conversation or prompt. The menu keeps Copy available because only Codex knows whether it has a selection. Hold **Shift** while dragging to select with Herdr instead.
 - **Close.** An idle agent with a pane, no pin and no unread mark has a close button on hover and a **Close** menu item. Closing ends its terminal. The group menus still support closing Idle, Working or a space’s agents in bulk. They skip pinned and manually marked agents. Check the count before clicking.
-- **The rail.** **»** at the top folds the sidebar to a narrow rail and back to its width.
 
 ## Return to an answer
 
@@ -51,28 +63,49 @@ Hover over a Codex or Cursor entry to see the percentage left and the local rese
 - **Codex** limits come from the log of the session itself, read every 30 seconds, on macOS or Linux, also for a session on another machine. Sessions that share one Codex app server work too. Sessions of the same account share the latest figures.
 - **Cursor** limits come from Cursor's API with the token in the macOS Keychain, every two minutes. Sessions on other machines and sessions started with their own API key or endpoint are skipped.
 
-The lookup runs `limits.py` with `python3`. It also shares the Cursor reading with Agent Usage, including the signed-in member's spending and billing cycle when available.
+The lookup runs `limits.py` with `python3` on the machine running the session. It shares the Cursor reading with Agent Usage, including the signed-in member’s spending and billing cycle when available. **The Agents list makes this request independently of the dashboard’s online settings.** See [Cursor CLI Status](cursor-status.md) for the optional session hook.
 
-To install the panel on its own, see [Dependencies and layout placement](../README.md#dependencies-and-layout-placement). Folding reads and resizes the layout node `sidebar`.
+The [Agent Usage package](../packages/agent-usage/RECIPE.md#built-from) includes both the list (`agents-limits`) and the widget and dashboard (`agent-usage`).
 
 ## Agent Usage
 
-Click a reading above **Spaces** or press <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>U</kbd> to open the dashboard. Click **Agent usage** to fold the sidebar widget. The dashboard has its own **Hide limits** button.
+Click a reading above **Spaces** or press **Cmd+Shift+U**. Click the **Agent usage** heading to fold the widget. The dashboard has its own **Hide limits** button. Both choices persist and leave collection running.
+
+![Agent Usage dashboard showing subscription usage and a breakdown of activity](../packages/agent-usage/preview.png)
+
+**Read a forecast.** Each bar shows the percentage **used**. The tick marks an even pace through that quota window. Hover for the age of the reading and reset time. Weekly and monthly projections count 08:00 to midnight local time and use at least a day of elapsed time to smooth the initial estimate. Overnight usage still contributes to totals. Short windows such as five hours use clock time.
+
+**Explore activity.** Click a project to filter the report. Changing the period keeps the selected project. Press **Esc** to clear the filter, then **Esc** again to close the dialog. **R** refreshes the data and **H** switches between **Hide names** and **Show names**.
+
+### Reporting periods
 
 Press **1–4** for the last 24 hours, 7 days, 30 days or all history. **Today** (**8**) shows usage since local midnight by hour and compares completed hours with the same hours yesterday. If any selected records lack timestamps, Today shows one daily total.
 
-**This week** (**5**) starts on Monday, **This month** (**6**) on the first and **This quarter** (**7**) on 1 January, April, July or October. Calendar periods run from local midnight through the current reading. The change indicator compares the same number of complete days from the start of the preceding period when enough history is available. Changing the period keeps the selected project. Provider quota windows and the GigaCode sidebar summary keep their own dates.
+**This week** (**5**) starts on Monday, **This month** (**6**) on the first and **This quarter** (**7**) on 1 January, April, July or October. Calendar periods run from local midnight through the current reading. The change indicator compares the same number of complete days from the start of the preceding period when enough history is available. Provider quota windows and the GigaCode sidebar summary keep their own dates.
 
-Each quota window has a separate forecast. The dashboard breaks down activity by machine, project and model. For Cursor team accounts, the plan and paid budget can reset on different dates. Paid history appears when the events for the current cycle add up to the reported spend. Matching CLI session metadata assigns charges to projects. Unmatched charges still count toward the account total.
+### What each provider reports
+
+| Agent | Dashboard data |
+| --- | --- |
+| Claude Code | Activity and costs from session files. **Set up Claude** connects the status line for weekly and five-hour limits. |
+| Codex | Activity, estimated costs and rate limits from sessions, with optional CLI quota checks. |
+| GitHub Copilot CLI | Session activity and monthly allowance from the cache or optional CLI checks. |
+| Antigravity CLI | Local usage. Limits require an online check. |
+| Cursor CLI | Included plan and individual team spending cap, with separate resets. Paid history covers the current billing cycle. |
+| OpenCode | Session activity and costs from local data. |
+| GigaCode | Tokens, requests, tool performance and [estimated ruble costs](#gigacode-activity-and-estimates). |
+
+For Cursor, paid history appears when the cycle’s events add up to the reported spend. The collector matches session metadata on connected machines to assign actual charges to projects and machines. A local agent using a remote project counts on the computer running the CLI. Unmatched charges stay in account totals. API cost estimates and actual charges remain separate.
 
 ### On a new machine
 
-1. Install Node.js 18+ locally and on connected machines you want to include. Open **Agent Usage → Settings → Collection** to choose agents and devcontainers. **Simple mode** shows local quota checks, forecasts and live GigaCode activity.
-2. In **Subscriptions**, use **Show** to choose the visible quotas. The Workbench sidebar initially hides Claude, Copilot and Antigravity. Hiding a quota leaves collection enabled.
-3. **Check online** is optional. The [full macOS install](../README.md#set-up-another-mac) enables it for Codex and Cursor, preserving any choice already saved for each provider. Press **R** in the dashboard to refresh. The Agents panel can still supply Cursor readings while its CLI is running.
-4. If **Additional sources** lists a second Codex reading, link it to Codex only after confirming both readings use the same account. Links depend on the host and login.
+1. Install Node.js 18+ locally and on connected machines you want to include. For database-backed collectors, use Node with `node:sqlite` or put `sqlite3` on PATH.
+2. Open **Agent Usage → Settings → Collection** to choose agents and whether Docker should look for Claude Code and Codex sessions in devcontainers. These switches start enabled. **Simple mode** pauses full scans here and on connected machines while keeping local limits, forecasts and GigaCode summaries.
+3. In **Subscriptions**, use **Show** to choose the visible quotas. Workbench initially hides Claude, Copilot and Antigravity limits in the widget and dashboard. Hiding a quota leaves collection enabled.
+4. **Check online** is optional. The [full macOS install](install.md#setting-up-another-mac) enables it for Codex and Cursor, preserving any choice already saved for each provider. Codex can check connected machines in full mode. Cursor checks the signed-in account on this Mac. Press **R** to refresh.
+5. In **Additional sources**, link readings only after confirming they use the same account. Each quota window uses the freshest linked reading. Unlink Copilot CLI before switching accounts on a host because the CLI does not identify the login.
 
-The collector keeps history and caches in `~/.local/state/herdr-usage`. Herdr stores preferences and recent readings in its own profile. The installer includes only the initial preferences in the layout. It leaves account links, usage data and API credentials on the machine.
+The collector reads selected CLI files and databases. It keeps history and caches in `~/.local/state/herdr-usage` and copies the collector to `~/.cache/herdr-agent-usage` on remote machines. Herdr stores preferences and recent readings in its profile. The layout carries only initial preferences. Account links, usage data and credentials stay out of the layout.
 
 ### GigaCode activity and estimates
 
